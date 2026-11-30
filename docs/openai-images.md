@@ -57,6 +57,8 @@ with OpenAI(base_url="http://192.0.2.10:8787/v1", api_key="local", timeout=135, 
 
 ## 超时与重试
 
+Bridge 最多用 60 秒读取请求体。上传超时返回 `408 image_upload_timeout` 并关闭连接，任务尚未入队。可沿用原幂等键重传。
+
 每个逻辑操作先生成并保存一个 `Idempotency-Key`，使用 1–128 个 ASCII 字母、数字、点、下划线或短横线。服务端以该键识别原任务。收到等待超时 `504` 或连接中断时，重发同一请求，保留原键、参数及参考图顺序，即可继续等待或取回结果。同一键改用其他参数返回 `409 request_conflict`。省略键时，每次 POST 独立受理。将客户端超时设得略大于 Bridge 的同步等待时长。
 
 已受理的响应通过 `X-Request-Id` 返回任务 UUID。`429 image_concurrency_limited` 表示两个同步请求名额已满，`429 queue_full` 表示与 MCP 共用的任务队列已满，`503 backend_unavailable` 表示 ComfyUI 尚未就绪，`410 result_expired` 表示任务结果已达到保留上限并被回收。

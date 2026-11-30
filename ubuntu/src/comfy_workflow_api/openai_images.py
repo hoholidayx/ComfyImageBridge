@@ -27,6 +27,7 @@ MAX_EDIT_BODY = 48 * 1024**2
 MAX_GENERATION_BODY = 128 * 1024
 _IDEMPOTENCY_KEY = re.compile(r'[A-Za-z0-9._-]{1,128}')
 _NAMESPACE = uuid5(NAMESPACE_URL, 'urn:comfy-image-bridge:openai-images')
+_UPLOAD_SECONDS = 60
 _POLL_SECONDS = 0.5
 _FORM_VALUES = {'n': ('1', 1), 'stream': ('false', False), 'partial_images': ('0', 0)}
 _JOB_ERROR_STATUS = {
@@ -236,7 +237,13 @@ class _SubmitImages:
                 raise _ImagesError(400, 'invalid_request', 'Invalid Idempotency-Key', 'Idempotency-Key')
             if not self.worker_ready():
                 raise _ImagesError(503, 'worker_unavailable', 'Image job worker is unavailable')
-            params, images = await self.read_input(request)
+            try:
+                async with asyncio.timeout(_UPLOAD_SECONDS):
+                    params, images = await self.read_input(request)
+            except TimeoutError:
+                response = _ImagesError(408, 'image_upload_timeout', 'Timed out reading image request body').response()
+                response.headers['Connection'] = 'close'
+                return response
             task_id = str(uuid5(_NAMESPACE, key) if key is not None else uuid4())
             job = await asyncio.to_thread(_admit, self.jobs, task_id, key, params, images)
             admitted_id = job['task_id']

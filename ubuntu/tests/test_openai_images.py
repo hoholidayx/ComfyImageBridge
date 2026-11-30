@@ -206,6 +206,44 @@ class OpenAIImagesTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(file.closed for file in spools))
         self.assertEqual(self.backend.posts, [])
 
+    async def test_stalled_uploads_time_out_close_spools_and_release_both_slots(self):
+        async def stalled(chunk):
+            yield chunk
+            await asyncio.Event().wait()
+
+        partial_edit = (b'--sample\r\nContent-Disposition: form-data; name="image"; filename="sample.png"\r\n\r\n'
+                        + ROBOT)
+        spools = []
+
+        def spool(*args, **kwargs):
+            file = tempfile.SpooledTemporaryFile(*args, **kwargs)
+            spools.append(file)
+            return file
+
+        async with self.serve() as (_, http):
+            with patch('starlette.formparsers.SpooledTemporaryFile', side_effect=spool), \
+                    patch('comfy_workflow_api.openai_images._UPLOAD_SECONDS', 0.1):
+                timed_out = await asyncio.wait_for(asyncio.gather(
+                    http.post(GENERATE, content=stalled(b'{"prompt":'), headers={'Content-Type': 'application/json'}),
+                    http.post(EDIT, content=stalled(partial_edit),
+                              headers={'Content-Type': 'multipart/form-data; boundary=sample'}),
+                ), timeout=2)
+            for response in timed_out:
+                self.check_error(response, 408, 'image_upload_timeout')
+                self.assertEqual(response.headers['Connection'], 'close')
+                self.assertNotIn('X-Request-Id', response.headers)
+            self.assertEqual(len(spools), 1)
+            self.assertTrue(spools[0].closed)
+            self.assertEqual(self.backend.posts, [])
+
+            completed = await asyncio.gather(
+                http.post(GENERATE, json={'prompt': PROMPT}),
+                http.post(EDIT, data={'prompt': PROMPT}, files={'image': ('ref.png', ROBOT)}),
+            )
+            for response in completed:
+                self.check_image(response)
+        self.assertEqual(len(self.backend.posts), 2)
+
     async def test_timeout_then_concurrent_replay_after_rebuilding_the_service(self):
         self.backend.finish_on_submit = False
         key = str(uuid4())
