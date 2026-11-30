@@ -1,0 +1,10 @@
+{
+  "workflow": "h3-omni-hybrid-v1",
+  "snapshot_sha256": "0f66956bd73d17bb11916fcc4ed580094c7a0a3d54144b4342dd44ed6aff9808",
+  "source_template_sha256": "f13fec2c9389bfc40f3e5a73302c143db19b4cceb2620779c134d1769814d553",
+  "source_compiler_sha256": "df5a3938b8a4831e50a92b6ca35ec04fb3e6c4985df6455b1f9f20e271ac7142",
+  "width": 768,
+  "height": 448,
+  "frames": 124,
+  "fps": 24
+}

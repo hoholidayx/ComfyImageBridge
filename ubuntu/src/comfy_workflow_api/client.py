@@ -75,7 +75,7 @@ class Client:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
 
-    def request(self, path, method="GET", body=None, content_type=None, binary=False, *, timeout=None):
+    def request(self, path, method="GET", body=None, content_type=None, binary=False, *, timeout=None, max_bytes=None):
         headers = {}
         if isinstance(body, dict):
             body = json.dumps(body).encode()
@@ -93,7 +93,7 @@ class Client:
             connection.request(method, urllib.parse.urlunsplit(('', '', target.path or '/', target.query, '')),
                                body=body, headers=headers)
             response = connection.getresponse()
-            data = self._read(response, deadline)
+            data = self._read(response, deadline, max_bytes)
             if response.status >= 300:
                 raise APIError(response.status, data.decode(errors='replace'))
         finally:
@@ -101,8 +101,9 @@ class Client:
         return data if binary else json.loads(data)
 
     @staticmethod
-    def _read(response, deadline):
+    def _read(response, deadline, max_bytes=None):
         chunks = []
+        size = 0
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -117,17 +118,20 @@ class Client:
             chunk = response.read1(65536)
             if not chunk:
                 return b''.join(chunks)
+            size += len(chunk)
+            if max_bytes is not None and size > max_bytes:
+                raise ValueError('ComfyUI response exceeds the size limit')
             chunks.append(chunk)
 
     def workflow(self, filename):
         return self.request("/userdata/" + urllib.parse.quote("workflows/" + filename, safe=""))
 
-    def upload(self, path, task_id, index):
+    def upload(self, path, task_id, index, *, namespace="comfy-workflow-api"):
         data = Path(path).read_bytes()
         png_size(data)
         boundary = "comfy-workflow-" + uuid.uuid4().hex
         parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="{index}.png"\r\nContent-Type: image/png\r\n\r\n'.encode(), data, b"\r\n"]
-        for key, value in (("type", "input"), ("overwrite", "false"), ("subfolder", "comfy-workflow-api/" + task_id)):
+        for key, value in (("type", "input"), ("overwrite", "false"), ("subfolder", namespace + "/" + task_id)):
             parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode())
         parts.append(f"--{boundary}--\r\n".encode())
         result = self.request("/upload/image", "POST", b"".join(parts), f"multipart/form-data; boundary={boundary}")

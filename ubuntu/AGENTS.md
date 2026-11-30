@@ -1,7 +1,7 @@
 # Ubuntu 端维护约定
 
 - MCP 只提供生图提交、状态和取图。监听指定可信内网地址，校验 Host 和 Origin。启动、唤醒和恢复由独立运维入口负责，MCP 仅做只读就绪检查。
-- 生产网关通过 Ubuntu 的局域网 IPv4 直连 Bridge。监听解析只在启动时执行，状态与停止使用已记录的实际地址。ComfyUI 继续使用本机回环地址。
+- 客户端通过 Ubuntu 的局域网 IPv4 直连 Bridge。监听解析只在启动时执行，状态与停止使用已记录的实际地址。ComfyUI 继续使用本机回环地址。
 - ComfyUI 通过 `config/settings.toml` 的 `service.run_script` 启动；默认是 `service.comfy_dir` 下的 `run_comfyui.sh`。运行前先读脚本实时内容，保留其中 HSA、MIOpen、uv 及其他设备配置。
 - 不得绕过原脚本直接执行 `python main.py`，不得修改 ComfyUI 的 uv.lock 或受保护的 PyTorch、ROCm 依赖。SDK 使用自己的 uv 环境，不需要这些依赖。
 - 原启动脚本不一定有 stop/restart 参数，不得虚构。管理操作使用本包 `scripts/comfyui-service.sh`，先核实进程归属与启动标识，禁止按进程名批量结束。
@@ -16,10 +16,15 @@
 
 - `image_jobs.py` 和 `generation.py` 通过 `GenerationRuntime` 获取就绪、提交保护和实例证据。Ubuntu 适配写在 `operations/runtime.py`，服务启停、挂起恢复和 GPU 探测留在运维入口。
 - 运维烟测与生图共用快照校验、编译器和 ComfyUI 客户端，单独保存烟测状态。新增影响诊断图或就绪判定的依赖时，同步检查 `operations/service_readiness.py` 的 `workflow_hash` 和边界回归测试。
-- 任务结果保留逻辑放在 `retention.py`，全局清理与日志轮转放在 `operations/`；生产 MCP 入口负责组装清理线程与 worker 的生命周期。
+- `server.py` 组装协议和 worker，`gateway/` 持有原生任务队列与派发，`workflows/` 按工作流维护 runner 和编译器。温控在 `operations/` 内实现。任务结果保留逻辑放在 `retention.py`，全局清理与日志轮转放在 `operations/`。
 
 ## Qwen uni 工作流
 
-- 本项目只维护 `qwen-image-2.1-unified.json`。文生图和编辑保留各自的接口别名，共用一份快照。仓库的 `ubuntu/workflows/` 和 Bridge 部署的 `workflows/` 只放当前 uni 及清单。测试导出、单档位副本和部署临时文件用后清理。清理限于 Bridge 项目和部署目录，保留 ComfyUI 用户工作流、自定义节点及其他项目文件。
+- Qwen UNI 模块维护 `qwen-image-2.1-unified.json`。文生图和编辑保留各自的接口别名，共用一份快照。保留 `ubuntu/workflows/` 作为 UNI SDK 的快照和清单目录。测试导出、单档位副本和部署临时文件用后清理。清理限于 Bridge 项目和部署目录，保留 ComfyUI 用户工作流、自定义节点及其他项目文件。
 - 两个入口和两个档位均使用 uni 原生 KSampler、Euler/simple、CFG 1、denoise 1。默认 quality 关闭加速 LoRA、运行 40 步，fast 启用加速 LoRA、运行 6 步。
 - 改动工作流、预设或编译器后，离线比较同一输入的两档执行图。获准实机验收时，用 MCP 分别跑 fast 和默认 quality 的文生图和图生图，解码 PNG，并核对 ComfyUI 执行记录中的采样器、步数、LoRA 分支和参考图数。
+
+## H3 Omni 工作流
+
+- Bridge 自有 H3 Omni hybrid 执行图、编译与守护代码。模块只开放已核验的 768×448、124 帧、24 fps，首帧兼作角色参考。
+- 发布时在目标 Comfy 服务器检出固定提交，用独立 Python 环境和锁文件构建。目标机配置、模型、ComfyUI 依赖与运行数据由部署环境提供。

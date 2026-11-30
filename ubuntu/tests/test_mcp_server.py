@@ -8,7 +8,7 @@ from io import BytesIO
 from pathlib import Path
 import shutil
 import tempfile
-from threading import Event
+from threading import Event, current_thread
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -21,7 +21,8 @@ if MCP_INSTALLED:
     from mcp.client.streamable_http import streamable_http_client
     from PIL import Image
     from comfy_workflow_api.image_jobs import ImageJobError
-    from comfy_workflow_api.mcp_server import MAX_HTTP_BODY, create_app, create_managed_app
+    from comfy_workflow_api.mcp_server import MAX_HTTP_BODY
+    from comfy_workflow_api.server import create_app, create_managed_app
 
 
 def png_bytes(color):
@@ -152,6 +153,32 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
 
 @unittest.skipUnless(MCP_INSTALLED, 'requires the optional mcp extra')
 class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
+    async def test_health_and_submission_share_worker_readiness(self):
+        jobs = FakeImageJobs()
+        base = 'http://127.0.0.1:8787'
+        exited = Event()
+        worker = None
+
+        def run(_stop):
+            nonlocal worker
+            worker = current_thread()
+            exited.set()
+
+        app = create_app(jobs, host='127.0.0.1', port=8787, run_worker=run)
+        async with app.router.lifespan_context(app):
+            self.assertTrue(await asyncio.to_thread(exited.wait, 3))
+            await asyncio.to_thread(worker.join, 3)
+            async with AsyncClient(transport=ASGITransport(app), base_url=base, trust_env=False) as http:
+                self.assertEqual((await http.get('/healthz')).status_code, 503)
+                async with Client(streamable_http_client(f'{base}/mcp', http_client=http)) as client:
+                    task_id = str(uuid4())
+                    result = await client.call_tool('image_submit', {'request_id': task_id, 'prompt': 'A square'})
+                    self.assertTrue(result.is_error)
+                    self.assertEqual(result.structured_content['error_code'], 'worker_unavailable')
+                    status = await client.call_tool('image_status', {'task_id': task_id})
+                    self.assertEqual(status.structured_content['state'], 'completed')
+        self.assertEqual(jobs.received, [])
+
     async def test_maintenance_runs_under_the_worker_lock_and_exits_on_shutdown(self):
         entered, exited = Event(), Event()
 

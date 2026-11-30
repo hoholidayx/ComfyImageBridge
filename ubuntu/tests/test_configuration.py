@@ -33,6 +33,24 @@ class ConfigurationTest(unittest.TestCase):
             self.assertEqual(module_root(), self.root)
             self.assertEqual(module_root(self.root/'other'), self.root/'other')
 
+    def test_image_job_limit_preserves_legacy_config_and_prefers_the_queue_table(self):
+        path = self.root/'config/settings.toml'
+        for config, limit in (
+            ('', 8),
+            ('[mcp]\nmax_pending_tasks = 3\n', 3),
+            ('[image_jobs]\nmax_pending_tasks = 2\n', 2),
+            ('[mcp]\nmax_pending_tasks = 3\n[image_jobs]\nmax_pending_tasks = 2\n', 2),
+        ):
+            with self.subTest(config=config):
+                path.write_text(config)
+                self.assertEqual(load_settings(self.root)['image_jobs']['max_pending_tasks'], limit)
+        for config in ('image_jobs = 2\n', '[image_jobs]\nmax_pending_tasks = true\n',
+                       '[image_jobs]\nmax_pending_tasks = 0\n'):
+            with self.subTest(config=config):
+                path.write_text(config)
+                with self.assertRaisesRegex(ValueError, 'image_jobs'):
+                    load_settings(self.root)
+
     def test_lan_uses_one_rfc1918_address_on_a_connected_physical_link(self):
         def link(name, ip, flags=('UP', 'LOWER_UP')):
             return {'ifname': name, 'flags': flags, 'addr_info': [{'family': 'inet', 'scope': 'global', 'local': ip}]}

@@ -1,4 +1,4 @@
-"""Manage the Ubuntu MCP process independently from ComfyUI."""
+"""Manage the Ubuntu Bridge process independently from ComfyUI."""
 import argparse
 from contextlib import contextmanager
 import fcntl
@@ -119,8 +119,8 @@ class ServiceControl:
         self.state_file = self.directory/'state.json'
         self.log = self.directory/'mcp.log'
 
-    def command(self, host, port):
-        return [str(self.root/'.venv/bin/python'), '-m', 'comfy_workflow_api.mcp_server',
+    def command(self, host, port, *, module='comfy_workflow_api.server'):
+        return [str(self.root/'.venv/bin/python'), '-m', module,
                 '--root', str(self.root), '--host', host, '--port', str(port)]
 
     @contextmanager
@@ -138,12 +138,14 @@ class ServiceControl:
         try:
             process = value['process']
             host, port = mcp_listen({'mcp': {'host': value['host'], 'port': value['port']}})
+            commands = (self.command(host, port),
+                        self.command(host, port, module='comfy_workflow_api.mcp_server'))
             valid = (host != 'lan' and value['phase'] in ('starting', 'running', 'stopped') and
                      type(process['pid']) is int and process['pid'] > 1 and
                      type(process['uid']) is int and process['uid'] == os.getuid() and
                      isinstance(process['start_ticks'], str) and process['start_ticks'].isdigit() and
                      isinstance(process['boot_id'], str) and bool(process['boot_id']) and
-                     process['command'] == self.command(host, port))
+                     process['command'] in commands)
         except (KeyError, TypeError, ValueError):
             valid = False
         if not valid:

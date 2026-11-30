@@ -2,7 +2,9 @@
 from ipaddress import IPv4Address, IPv4Network
 import os
 from pathlib import Path
+import re
 import shutil
+import stat
 import tomllib
 
 
@@ -50,9 +52,26 @@ def service_paths(root, settings):
 
 
 def load_settings(root):
-    settings = tomllib.loads((Path(root)/'config/settings.toml').read_text())
+    config = os.environ.get('COMFY_BRIDGE_CONFIG')
+    settings = tomllib.loads((Path(config) if config else Path(root)/'config/settings.toml').read_text())
     comfy, _, _ = service_paths(root, settings)
     settings['data_dir'] = str(resolve_path(settings.get('data_dir', 'data'), root))
+    image_jobs = settings.setdefault('image_jobs', {})
+    if not isinstance(image_jobs, dict):
+        raise ValueError('image_jobs must be a configuration table')
+    mcp = settings.get('mcp')
+    legacy_limit = mcp.get('max_pending_tasks', 8) if isinstance(mcp, dict) else 8
+    max_pending = image_jobs.setdefault('max_pending_tasks', legacy_limit)
+    if type(max_pending) is not int or max_pending < 1:
+        raise ValueError('image_jobs.max_pending_tasks must be a positive integer')
+    omni = settings.setdefault('omni', {})
+    if not isinstance(omni, dict) or type(omni.setdefault('enabled', False)) is not bool:
+        raise ValueError('omni.enabled must be a boolean')
+    if omni['enabled'] and not re.fullmatch(r'[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]', str(omni.get('gpu_pci', ''))):
+        raise ValueError('omni.gpu_pci must be a PCI address such as 0000:03:00.0')
+    gateway = settings.setdefault('gateway', {})
+    if not isinstance(gateway, dict) or type(gateway.setdefault('max_pending_tasks', 8)) is not int or gateway['max_pending_tasks'] < 1:
+        raise ValueError('gateway.max_pending_tasks must be a positive integer')
     retention = settings.setdefault('retention', {})
     for key, default in (('max_tasks', 100), ('log_max_bytes', 8 * 1024**2), ('log_backups', 3)):
         value = retention.setdefault(key, default)
@@ -67,3 +86,23 @@ def load_settings(root):
         # Preserve symlinks for retention._safe_root to reject before deleting.
         retention[key] = str((path if path.is_absolute() else Path(root)/path).absolute())
     return settings
+
+
+def gateway_clients(root, settings):
+    clients = settings['gateway'].get('client_tokens')
+    if not isinstance(clients, dict) or not clients:
+        raise ValueError('Enabled native workflows require gateway.client_tokens')
+    secrets = {}
+    for name, filename in clients.items():
+        if not re.fullmatch(r'[a-zA-Z0-9._-]{1,64}', name) or not isinstance(filename, str) or not filename:
+            raise ValueError('Invalid Bridge client name or token file')
+        path = resolve_path(filename, root)
+        with path.open('r', encoding='ascii') as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.geteuid():
+                raise ValueError('Bridge token files must be private to the service user')
+            secret = stream.read(257).strip()
+        if not re.fullmatch(r'[A-Za-z0-9._~-]{32,256}', secret) or secret in secrets.values():
+            raise ValueError('Invalid or duplicate Bridge credential')
+        secrets[name] = secret
+    return secrets

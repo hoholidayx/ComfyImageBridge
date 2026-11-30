@@ -1,6 +1,11 @@
 # 变更记录
 
-## 未发布 · UNI edit 强制随机 seed
+## 0.10.0 · 统一工作流网关
+
+- Qwen UNI 和 H3 Omni 分模块维护。目标 Ubuntu 主机从锁定检出构建，Omni 执行图与 runner 随包发布。
+- 新增 Omni 原生 HTTP 任务接口、持久排队、等待撤回和 MP4 取回。保留旧 MCP 生图契约。
+- SDK、CLI 和 MCP 的 Qwen UNI 随机 seed 规则沿用此前调整。
+
 
 - SDK、CLI 和 MCP 的每个新 UNI edit 统一分配随机 seed，即使请求显式提供固定值；文生图保留固定 seed 和默认 0。
 - 实际执行图、采样记录、状态及输出回执使用同一 seed。编辑预览独立随机，批次记录各子任务的实际值；原请求重放和状态对账不会重新分配。

@@ -1,17 +1,22 @@
 # Ubuntu MCP 上线与实机验收
 
+## 2026-11-27 · Bridge 服务入口切换
+
+Ubuntu Bridge 0.9.3 切换到 `server.py`。保留原监听地址，将共享队列上限 8 迁到 `image_jobs.max_pending_tasks`。候选包在 Ubuntu 的 276 项离线测试及快照校验通过。独立连接复核 Bridge 已脱离启动会话，监听归属与 `/healthz` 正常。ComfyUI 沿用原进程，验收前后均报告渲染就绪。
+
+从 Mac 直连内网 `/mcp`，使用 `fast` 提交一条 512×512 合成图请求。提交在 0.061 秒返回 `pending`。重新连接后按原 ID 查到 `queued`、`running` 和 `completed`，5.04 秒取回 PNG。解码尺寸、内容 SHA-256、Bridge 持久记录和 ComfyUI 执行记录均通过核对。验收结束时 ComfyUI 队列为空。
+
 ## 2026-11-23 · 0.9.3 局域网直连与 Qwen 实机验收
 
 Ubuntu 从 0.8.2 升级到 0.9.3（`6658fe0`）。部署前备份了原配置和 12 条任务记录，核对了 uni 快照与发布版的文件内容。私有配置只改了 `mcp.host`。Bridge 监听有线网卡的私网 IPv4，ComfyUI 监听本机回环地址。Ubuntu 的 264 项包测试和当前启动周期的 GPU 渲染探测均通过。部署结束后另开会话复查，两项服务的监听进程均归各自管理脚本所有。[升级说明](configuration.md)
 
-- Mac 上的隔离 Maus 用普通聊天 API 提交任务，统一网关显式选择 `comfy`，经局域网直连 Ubuntu。后续文字消息在 1.79 秒时收到回复，生成的 512×512 PNG 在提交后 12.07 秒回到原卡。两个配对客户端、独立的 Bridge 客户端和重新连接的网关客户端取回了逐字节相同的图片，PNG 解码通过。[验收命令](mcp.md#独立验收)
+- 独立 Bridge 客户端经局域网取回 512×512 PNG，与原结果逐字节一致，解码通过。[验收命令](mcp.md#独立验收)
 - ComfyUI 执行记录确认使用 Qwen Image 2.1 INT8 和 uni 文生图工作流。默认 `quality` 经过关闭加速 LoRA 的模型分支，实际执行 KSampler 40 步、Euler/simple、CFG 1、denoise 1。文生图和图生图在两个档位的实测结果见下方 11 月 21 日记录。
 - 现场定时休眠关闭，部署保留了原有 `sleep_guard.enabled = false`。启用定时休眠后的授锁及拒绝行为见下方 0.9.2 的隔离验收。
 
 ## 2026-11-22 · 0.9.2 自动防睡眠验收
 
 - 使用隔离的任务库、真实 uni 编译器与模拟 ComfyUI 验证文生图和参考图编辑。休眠关闭、会话或电源总线不可访问时，任务正常提交并取回 PNG。确认定时休眠但授锁被拒时，上传数和 GPU 提交数均为零。桌面在授锁时退出的用例提交一次。
-- 在回环网络上，由隔离 Maus 通过统一网关调用 Bridge。配置开启自动防睡眠，系统与会话电源总线不可访问，Comfy 请求交付到原消息卡。OpenAI 官方和 AiWave 路由也交付了模拟供应商的 PNG。[Maus 验收记录](https://github.com/hoholidayx/OpenMausBot/blob/main/docs/verification/async-image-mcp.md)
 - logind 与 GNOME 两种正向策略和锁的判定使用离线用例。Ubuntu 主机当时 SSH 不可达，本次没有现场授锁或 GPU 回执。
 
 ## 2026-11-21 · 0.9.1 生图与运维边界验收
@@ -53,9 +58,6 @@ Ubuntu Bridge 0.8.1 使用同一个 uni 快照，客户端两次都省略 `prese
 | ComfyUI 文生图 | `fast`，512×512 PNG，客户端从提交到取图约 3.4 秒，默认 seed 为 0。 |
 | ComfyUI 双参考编辑 | `fast`，512×512 PNG，约 16.7 秒。保留立方体和球的构图并应用第二张参考图的背景配色，冲突 seed 自动替换。 |
 | 重放和取图 | 关闭第一条客户端连接后，用同一 ID 重放并续查。两个任务各对应一次 ComfyUI 执行。参数变更触发冲突，重复下载的 SHA-256 一致，客户端每个任务只保存一份图片和一份回执。 |
-| OpenAI Images 兼容供应商 | 复用原有 Sunburst 连接和凭据，通过本机独立 MCP 适配器实际调用供应商的 `/images/generations`。模型 `gpt-image-2.6-sunburst` 返回 1536×1024 PNG，约 26.2 秒。重连和重复取图通过。 |
-
-Ubuntu 的 Comfy MCP 提供 `/mcp`。在该服务上探测 `/v1/images/generations` 和 `/v1/images/edits` 均返回 404。OpenAI 兼容实测覆盖独立适配器的供应商文生图路径。该适配器的临时测试实例在验收结束后已关闭。
 
 后续使用[独立 MCP 验收入口](mcp.md#独立验收)，项目停止 Aion 专用适配。若日后接入其他宿主框架，原会话投递由该宿主独立验收。
 

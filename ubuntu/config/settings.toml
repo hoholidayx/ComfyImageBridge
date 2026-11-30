@@ -8,7 +8,18 @@ wait_timeout = 1200
 # Use the single private IPv4 on an active hardware interface, or set an explicit address.
 host = "lan"
 port = 8787
+
+[image_jobs]
 max_pending_tasks = 8
+
+[gateway]
+max_pending_tasks = 8
+# [gateway.client_tokens]
+# toonflow = "/absolute/path/to/private/toonflow.token"
+
+[omni]
+enabled = false
+# gpu_pci = "0000:03:00.0"
 
 [service]
 comfy_dir = "~/workspace/ComfyUI"

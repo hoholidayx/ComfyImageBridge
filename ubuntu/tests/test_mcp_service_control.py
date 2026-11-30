@@ -104,6 +104,18 @@ class ServiceControlTests(unittest.TestCase):
             self.control.run('stop')
             stop.assert_called_once()
 
+    def test_accepts_recorded_previous_entrypoint_and_rejects_other_commands(self):
+        process = self.saved['process']
+        previous = self.control.command(self.saved['host'], self.saved['port'], module='comfy_workflow_api.mcp_server')
+        self.assertIn('comfy_workflow_api.server', process['command'])
+        process['command'] = previous
+        service.write_json(self.control.state_file, self.saved)
+        self.assertEqual(self.control.saved(), self.saved)
+        process['command'] = [*previous, '--unknown']
+        service.write_json(self.control.state_file, self.saved)
+        with self.assertRaisesRegex(RuntimeError, 'refusing to manage'):
+            self.control.saved()
+
     def test_unassigned_address_or_busy_new_port_leaves_current_listener_running(self):
         service.write_json(self.control.state_file, self.saved)
         with patch.object(self.control, 'stop') as stop, patch.object(service.socket, 'socket') as probe, \

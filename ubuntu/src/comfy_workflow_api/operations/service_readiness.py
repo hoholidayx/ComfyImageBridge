@@ -133,6 +133,9 @@ def workflow_hash(root, run_script):
     for name in ('_edit.py', 'client.py', 'compiler.py', 'contract.py', 'sampling.py', 'snapshots.py',
                  'storage.py', 'operations/service_readiness.py', 'operations/process_identity.py', 'operations/render_probe.py'):
         inputs.append((name, package/name))
+    for name in ('_edit.py', 'compiler.py', 'contract.py', 'sampling.py', 'snapshots.py'):
+        path = package/'workflows/qwen_uni'/name
+        inputs.append((path.relative_to(package).as_posix(), path))
     value = hashlib.sha256()
     for label, path in inputs:
         value.update(label.encode() + b'\0' + path.read_bytes() + b'\0')

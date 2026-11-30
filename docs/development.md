@@ -22,9 +22,12 @@ uv run --project ubuntu --locked --extra mcp python ubuntu/scripts/check.py
 
 | 修改目标 | 位置 |
 | --- | --- |
-| MCP 工具协议与生产服务组装 | `ubuntu/src/comfy_workflow_api/mcp_server.py` |
+| Bridge HTTP 路由、健康检查和 worker 生命周期 | `server.py` |
+| 原生任务与共用派发 | `gateway/jobs.py`、`gateway/http.py` |
+| Omni runner、执行图与结果校验 | `workflows/h3_omni/`、`operations/thermal_guard.py` |
+| MCP 工具协议 | `mcp_server.py` |
 | 任务队列、去重、seed 来源与结果保留 | `image_jobs.py`、`retention.py` |
-| SDK 公开入口、执行流程与编译 | `api.py`、`generation.py`、`seed_policy.py`、`compiler.py` |
+| SDK 公开入口、UNI 执行流程与编译 | `api.py`、`workflows/qwen_uni/` |
 | 运行时接口与 Ubuntu 实现 | `backend.py`、`operations/runtime.py` |
 | 只读就绪检查与真实烟测 | `operations/service_readiness.py`、`operations/render_probe.py` |
 | 服务启停、睡眠恢复和定时清理 | `ubuntu/scripts/comfyui-service.py`、`ubuntu/scripts/mcp-service.sh`、`sleep_cycle.py`、`operations/maintenance.py` |
@@ -36,7 +39,7 @@ uv run --project ubuntu --locked --extra mcp python ubuntu/scripts/check.py
 
 ## 发布步骤
 
-1. 保持 Python 3.12 和独立 uv 环境。SDK 基础安装使用标准库，MCP 依赖放在 `mcp` 可选组。
+1. 从目标 Comfy 主机检出固定提交并按[部署步骤](native-jobs.md)构建。保持 Python 3.12 和独立 uv 环境。SDK 基础安装使用标准库，MCP 依赖放在 `mcp` 可选组。
 2. 更新 Ubuntu 包版本和必要文档，运行根检查脚本与 `git diff --check`。部署后的真实生成使用[独立 MCP 验收入口](mcp.md#独立验收)，结果记入[实机验收记录](mcp-rollout.md)。
 3. 发布前核对内容只包含源码、文档和合成示例，排除用户实际配置、图片、任务、模型及密钥。
 

@@ -13,12 +13,15 @@
 | `service.comfy_dir` | `~/workspace/ComfyUI`；在 Ubuntu 用户环境中展开 |
 | `service.run_script` | 相对 ComfyUI 根目录的 `run_comfyui.sh`，也可用绝对路径 |
 | `service.uv_bin` | 空值时按环境变量、PATH 与用户 uv 路径查找 |
-| `retention.auto_cleanup` | 默认开启，MCP 工作期间每 5 分钟执行一次维护，启动时立即执行 |
+| `retention.auto_cleanup` | 默认开启，Bridge 服务启动时执行一次维护，此后每 5 分钟执行一次 |
 | `retention.log_max_bytes` / `log_backups` | 单份 8 MiB，每个日志保留 3 份归档 |
 | `retention.max_tasks` | 100；清理模块管理的旧任务及其专用产物 |
 | `retention.comfy_input_dir` / `comfy_output_dir` | 默认从 ComfyUI 根目录推导 `input/comfy-workflow-api`、`output/comfy-workflow-api` |
 | `sleep_guard` | 默认自动检测主机定时休眠，空闲宽限期 10 秒。设为 `false` 可跳过检测和自动持锁。[策略判定](../ubuntu/README.md#按主机策略防睡眠) |
 | `mcp.host` / `mcp.port` | 随包配置为 `lan:8787`，启动时选择已连接物理网卡上唯一的 RFC 1918 地址。也可显式指定私网或回环 IPv4。旧配置缺少 `host` 时沿用回环地址。[MCP 部署](mcp.md) |
+| `image_jobs.max_pending_tasks` | 8，Bridge 服务共享队列允许的最大活跃任务数，取正整数。升级时可把原 `mcp.max_pending_tasks` 的值移到此处。加载时优先使用新键，其次读取原键。 |
+
+原生工作流与调用方凭据配置见[任务接口部署](native-jobs.md)。
 
 配置文件本身不含密钥。实际主机的配置应单独备份，升级时人工合并新增键，避免覆盖。`COMFY_WORKFLOW_HOME` 可指定模块根目录；脚本与 SDK 必须指向同一根目录，以免使用不同数据和状态文件。
 

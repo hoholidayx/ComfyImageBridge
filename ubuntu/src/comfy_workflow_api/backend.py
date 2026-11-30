@@ -28,6 +28,10 @@ class OutputUnavailable(RuntimeError):
     """A completed workflow produced no saved image to fetch."""
 
 
+class BackendBusy(RuntimeError):
+    """A workflow runner proved that it did not submit the task."""
+
+
 class GenerationRuntime(Protocol):
     """Host services a workflow may use during submission, observation and result fetch."""
 

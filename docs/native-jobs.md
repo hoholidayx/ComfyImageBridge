@@ -1,0 +1,50 @@
+# ComfyBridge 原生任务接口
+
+原生服务和 `/mcp` 共用 Ubuntu 上的 Bridge 监听端口。首版原生工作流为 `h3-omni-hybrid-v1`。首帧兼作角色参考，尾帧为末尾引导。输出为 768×448、124 帧、24 fps 的 MP4。两张参考 PNG 每张最大 16 MiB，请求体最大 48 MiB，成片最大 128 MiB。
+
+## 在目标 Comfy 主机部署
+
+1. 在目标主机检出固定的 ComfyBridge 提交，执行 `uv sync --project ubuntu --locked --extra mcp --no-editable`。完整检出提供 Qwen 的 SDK 配置和快照，以及全部 Python 模块。Omni 的 API 执行图作为包数据安装。
+2. 在主机维护独立私有配置。可把 `COMFY_BRIDGE_CONFIG` 指向绝对路径，并在 `scripts/mcp-service.sh` 的所有调用沿用它。配置 `data_dir` 为固定的部署数据路径。命令和日志由现有管理脚本记录。
+3. 按目标卡填写 `omni.gpu_pci`，并将 `omni.enabled` 设为 `true`。给每个调用方设置一个不同的 Bearer 密钥文件。密钥文件须由 Bridge 运行用户拥有，权限为 `0600`，至少 32 个 ASCII 字符。只让可信内网客户端访问监听端口。
+
+```toml
+[gateway]
+max_pending_tasks = 8
+
+[gateway.client_tokens]
+toonflow = "/path/to/private/toonflow.token"
+
+[omni]
+enabled = true
+gpu_pci = "0000:03:00.0"
+```
+
+构建后的离线验收运行 `ubuntu/.venv/bin/python ubuntu/scripts/check.py`。人员确认原 ComfyUI 就绪后，管理 Bridge 用 `ubuntu/scripts/mcp-service.sh start`、`status`、`stop`、`restart`。切换版本前先处理在途任务，CLI 指定所检出的 `ubuntu/` 为 `--root`。Qwen 的管理器渲染凭据绑定编译器源码变更，运行服务的正式渲染就绪需要按既有运维约定重新核对。
+
+Omni 依赖目标 ComfyUI 已装的对应节点与模型权重、可读 AMD 温控和任务级取消。取片使用现有 `ffprobe`，缺少时使用配置中 ComfyUI 环境自带的 PyAV。包的依赖、工作流和代码从同一检出生成。
+
+## 请求与恢复
+
+所有原生请求使用 `Authorization: Bearer …`。提交还需 `Idempotency-Key`，为不超过 128 字符的字母、数字、点、下划线或短横线。提交使用 JSON，字段如下。
+
+```json
+{
+  "workflow": "h3-omni-hybrid-v1",
+  "input": {
+    "prompt": "A blue cube moves across a white surface.",
+    "first_frame": "<PNG Base64>",
+    "last_frame": "<PNG Base64>"
+  }
+}
+```
+
+| 接口 | 响应 |
+| --- | --- |
+| `POST /api/v1/jobs` | 持久接单后返回 HTTP 202 和 `task_id`、`state`。同一调用方和幂等键重放原参数返回原任务，改参数返回 409。等待和运行任务达到配置上限时返回 429。 |
+| `GET /api/v1/jobs` | 返回 `items` 和 `next_cursor`。支持 `limit`、`cursor`，或按精确的 `request_key` 找回丢失受理响应的任务。 |
+| `GET /api/v1/jobs/{id}` | 返回已持久化状态，包括 `queued`、`dispatching`、`submitted`、`running`、`collecting`、`completed`、`failed`、`cancelled`、`unknown`。 |
+| `POST /api/v1/jobs/{id}/cancel` | 取消等待派发的任务，保留任务记录。已进入派发返回 409。 |
+| `GET /api/v1/jobs/{id}/result` | 取回 MP4 文件流。响应带 `X-Content-SHA256`，任务回执的 `result` 带字节数和哈希。 |
+
+Bridge 按同一任务 ID 恢复。调用方断连后查询原 ID 或原幂等键。生成提交不确定时观察原 prompt 的队列或历史，客户端可按原任务继续查。媒体转存和分镜归属由调用方处理。

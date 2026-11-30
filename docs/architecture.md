@@ -1,5 +1,15 @@
 # 执行流程与数据流
 
+## 网关与工作流模块
+
+Ubuntu 上的 `server.py` 组装一个 HTTP 应用。原生任务接口和 MCP 共享 Bridge worker。原生任务由 `gateway/jobs.py` 持久受理，Qwen 历史任务和 seed 来源继续由原 `ImageJobs` 数据表管理。先保存任务再派发。ComfyUI 的 `/prompt` 负责执行队列，Bridge 的 SQLite 保存调用方的受理和恢复信息。
+
+`workflows/qwen_uni` 持有 UNI 编译器、SDK 执行流程、采样与快照处理。现有 `ubuntu/workflows/` 为 Qwen UNI 专用快照目录，原 SDK 导入保持可用。`workflows/h3_omni` 持有版本化 hybrid API 图、编译器、runner 和 MP4 校验。原生任务注册表通过工作流 ID 选择 runner。H3 子进程从同一已安装包启动，持有 GPU 准入锁与自己的任务锁。温控规则由 `operations/thermal_guard.py` 提供。
+
+Bridge 先核对已派发任务，再按收单顺序处理等待项。Omni 排到前面后等待既有 Comfy 队列清空。Qwen 提交使用同一把 GPU 锁，Omni 的子进程持续持锁到执行结束。子进程写入原 prompt ID 后只提交一次。丢失回执时根据该 ID 查询，缺少证据时保留未知状态。
+
+原生接口接入客户端见[任务接口](native-jobs.md)。Asset Studio 已从 Bridge 构建和运行依赖中移除。
+
 ## 内网 MCP
 
 自研框架调用 `image_submit` 后保存任务 ID，由后台客户端查询状态和取回 PNG。服务端的 MCP 适配层只处理协议和输入输出转换，持久任务和 seed 来源由独立生图模块管理。实际出图复用 `WorkflowAPI` 和本机快照。ComfyUI 运维从独立入口进行，生图用例仅消费只读就绪状态。
@@ -10,7 +20,8 @@
 
 | 谁负责 | 代码 | 职责 |
 | --- | --- | --- |
-| MCP 服务 | `mcp_server.py` | 校验协议输入、转换结果、组装后台 worker 和定时清理 |
+| Bridge 服务 | `server.py` | 组装 HTTP 路由和健康检查，管理共享 worker 和定时清理 |
+| MCP 适配层 | `mcp_server.py` | 校验 MCP 输入并转换工具响应 |
 | 生图任务 | `image_jobs.py`、`generation.py`、`seed_policy.py` | 请求去重、持久化队列、编辑 seed 分配、编译、单次提交、进度核对和 PNG 回收 |
 | 共享工作流 | `snapshots.py`、`compiler.py`、`client.py` | 校验 uni 快照、生成执行图、访问 ComfyUI HTTP 接口，供用户任务和运维烟测共同使用 |
 | 运行时适配 | `backend.py` 的 `GenerationRuntime`、`operations/runtime.py` | 为任务提供就绪判断、提交保护、取图保护和实例退役证据 |
@@ -22,7 +33,11 @@ Ubuntu 的 `operations/sleep_policy.py` 负责识别当前定时休眠，`operat
 
 运维烟测直接读取经校验的快照，使用独立的 prompt ID、输出目录和回执。就绪凭据绑定实例、恢复纪元、启动脚本以及构建和验证诊断图所需的代码与工作流清单。修改邮件或日志轮转代码可沿用现有凭据。
 
-任务取图时的清理在结果保护锁内进行。MCP 服务将周期清理绑定到持有单实例锁的 worker，服务退出时会等待清理线程结束。完整清理协调任务保留、批次回收、退役回执和日志轮转。
+任务取图时的清理在结果保护锁内进行。Bridge 服务将周期清理绑定到持有单实例锁的 worker，服务退出时会等待清理线程结束。完整清理协调任务保留、批次回收、退役回执和日志轮转。
+
+## OpenAI Images 兼容入口
+
+计划把 `/v1/images/generations` 和 `/v1/images/edits` 放在 `openai_images.py`，由 `server.py` 和 `/healthz` 一起注册 HTTP 路由。兼容层负责参数映射、错误响应和请求内的有界等待，复用同一 `ImageJobs` 实例、队列上限和 worker。等待出图的 HTTP 请求需要独立并发上限，为 MCP 的提交和查询保留容量。ComfyUI 特有工作流继续通过原生工具暴露。当前图片业务入口是 `/mcp`。Omni 使用原生任务接口。
 
 ## 参数与快照
 
@@ -34,6 +49,6 @@ Ubuntu 的 `operations/sleep_policy.py` 负责识别当前定时休眠，`operat
 
 ## 任务与结果
 
-MCP 用 SQLite 持久化请求 ID、请求指纹、任务状态及已验证的 PNG。执行图和工作流回执由 SDK 保存在 Ubuntu 的任务目录。提交超时后沿用原 ID 查询。取图完成前，MCP 固定对应 SDK 结果以便异常退出后恢复。MCP 完成事务后才释放固定标记。
+生图队列用 SQLite 持久化请求 ID、请求指纹、任务状态及已验证的 PNG。执行图和工作流回执由 SDK 保存在 Ubuntu 的任务目录。提交超时后沿用原 ID 查询。任务模块固定对应 SDK 结果以便异常退出后恢复，完成事务后才释放固定标记。
 
 每个新 UNI edit 在公共预览或提交准备时只分配一次随机 seed，覆盖合法的调用者固定值；底层图编译保持确定性，状态、历史和结果查询不重新分配。预览不为后续提交预留 seed，文生图固定 seed 不变。MCP 另按参考图 SHA-256 查询已知生成 seed 作为排除项，提交前把实际值写入日志。批次按子任务记录实际 seed，编辑批次不存在单个父 seed。图片过期后保留轻量来源和请求指纹。保留范围和日志轮转见 [Ubuntu 运维说明](../ubuntu/README.md#产物防睡眠与清理)。

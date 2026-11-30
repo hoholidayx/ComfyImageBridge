@@ -1,4 +1,4 @@
-"""Exercise durable MCP use cases with the real workflow compiler and fake ComfyUI."""
+"""Exercise durable image jobs with the real workflow compiler and fake ComfyUI."""
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -186,7 +186,7 @@ class ImageJobsTest(unittest.TestCase):
         self.assertEqual(self.client.downloads, 1)
 
     def test_backend_status_outage_releases_queue_slot_after_reconciliation_window(self):
-        self.api.settings['mcp']['max_pending_tasks'] = 1
+        self.api.settings['image_jobs']['max_pending_tasks'] = 1
         self.api.settings['wait_timeout'] = 10
         self.jobs = self.reopen()
         with patch('comfy_workflow_api.image_jobs.time.time', return_value=100) as clock:

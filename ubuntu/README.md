@@ -1,6 +1,6 @@
 # Ubuntu：ComfyUI 工作流 SDK 与运行管理
 
-这是运行在 ComfyUI 同一台 Ubuntu 主机上的独立包。提供可选的内网 MCP 生图服务，以及 Python SDK、JSON CLI、工作流编译器、任务记录、数量清理、防睡眠和独立服务管理。接入自研框架时按 [MCP 部署与工具契约](../docs/mcp.md) 安装可选依赖。
+这是运行在 ComfyUI 同一台 Ubuntu 主机上的独立包。提供 Qwen UNI 的 MCP 生图和 H3 Omni 的原生 HTTP 任务接口，以及 Python SDK、JSON CLI 和本机运维。网关安装与工作流模块部署见[原生任务接口](../docs/native-jobs.md)。
 
 本包不安装 PyTorch、ROCm 或 ComfyUI，不复制模型、用户图片、历史任务、原机启动脚本，也不新增 HTTP 常驻服务。
 

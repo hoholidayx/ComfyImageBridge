@@ -104,10 +104,8 @@ class ImageJobs:
         self.home = api.data / 'image-jobs'
         self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.database = self.home / 'jobs.sqlite3'
-        self.max_pending = api.settings.get('mcp', {}).get('max_pending_tasks', 8)
+        self.max_pending = api.settings['image_jobs']['max_pending_tasks']
         self.max_results = api.settings['retention']['max_tasks']
-        if type(self.max_pending) is not int or self.max_pending < 1:
-            raise ValueError('mcp.max_pending_tasks must be a positive integer')
         if type(self.max_results) is not int or self.max_results < 1:
             raise ValueError('retention.max_tasks must be a positive integer')
         self.poll_interval = api.settings['poll_interval']
@@ -410,11 +408,15 @@ class ImageJobs:
         else:
             self._record_state(task_id, 'submission_uncertain', 'submission_uncertain')
 
-    def tick(self):
+    def next_job(self, *, pending=None):
+        restriction = '' if pending is None else " AND state='pending'" if pending else " AND state!='pending'"
         with self._db() as db:
-            job = db.execute('SELECT task_id, state, request, backend_id, prompt_id, chosen_seed, error_code FROM jobs '
-                             'WHERE state IN (?, ?, ?, ?, ?) AND next_check<=? ORDER BY next_check, created LIMIT 1',
+            return db.execute('SELECT task_id, state, request, backend_id, prompt_id, chosen_seed, error_code, created FROM jobs '
+                              'WHERE state IN (?, ?, ?, ?, ?) AND next_check<=?' + restriction + ' ORDER BY next_check, created LIMIT 1',
                              (*ACTIVE, time.time())).fetchone()
+
+    def tick(self, *, pending=None):
+        job = self.next_job(pending=pending)
         if job is None:
             return False
         if job['state'] == 'pending':
@@ -423,7 +425,8 @@ class ImageJobs:
             self._observe(job)
         return True
 
-    def run(self, stop, *, worker_lifespan=nullcontext):
+    def run(self, stop, *, worker_lifespan=nullcontext, tick=None):
+        tick = tick or self.tick
         with (self.home / 'worker.lock').open('a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             with self._db() as db:
@@ -441,7 +444,7 @@ class ImageJobs:
             with worker_lifespan():
                 while not stop.is_set():
                     try:
-                        self.tick()
+                        tick()
                     except (OSError, sqlite3.Error):
                         LOG.error('Unable to access image job storage; the worker will retry')
                     stop.wait(self.poll_interval)
