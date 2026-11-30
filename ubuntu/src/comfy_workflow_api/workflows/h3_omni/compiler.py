@@ -10,6 +10,34 @@ from ...storage import is_job_id
 
 workflow_id = 'h3-omni-hybrid-v1'
 output_namespace = 'video/comfy-bridge-omni'
+default_dimensions = (768, 448)
+default_resolution = '{}x{}'.format(*default_dimensions)
+
+
+def parse_resolution(value):
+    match = re.fullmatch(r'\s*([0-9]{1,9})\s*[xX×]\s*([0-9]{1,9})\s*', value) if isinstance(value, str) else None
+    if match:
+        width, height = map(int, match.groups())
+        if width > 0 and height > 0:
+            return width, height
+    raise ValueError('H3 Omni resolution must be a positive integer width and height, such as 768x448')
+
+
+def normalize_resolution(payload):
+    if 'resolution' not in payload:
+        return {}
+    width, height = parse_resolution(payload['resolution'])
+    return {} if (width, height) == default_dimensions else {'resolution': f'{width}x{height}'}
+
+
+def dimensions_allowed(dimensions, limits):
+    if limits is None:
+        return dimensions == default_dimensions
+    for axis, value in zip(('width', 'height'), dimensions, strict=True):
+        minimum = limits[f'min_{axis}']
+        if not minimum <= value <= limits[f'max_{axis}'] or (value - minimum) % limits[f'{axis}_step']:
+            return False
+    return True
 
 
 def snapshot():
@@ -22,22 +50,31 @@ def snapshot():
     return manifest, json.loads(content)
 
 
-def compile_graph(task_id, prompt, seed, first, last):
+def compile_guided_graph(task_id, prompt, seed, first, last, references=(), *, resolution=default_resolution):
+    """Compile both frame guides and set the output dimensions on node 136 for the dispatch receipt."""
     if not (is_job_id(task_id) and isinstance(prompt, str) and 0 < len(prompt.strip()) <= 8000
             and type(seed) is int and 0 <= seed < 2**53):
         raise ValueError('Invalid H3 Omni task ID, prompt or seed')
-    if any(value.lstrip('0') != '1' for value in re.findall(r'<Picture\s+(\d+)>', prompt, re.I)):
-        raise ValueError('This H3 Omni workflow provides only <Picture 1>')
-    for name in (first, last):
+    for name in (first, last, *references):
         path = PurePosixPath(name)
         if path.is_absolute() or '..' in path.parts or str(path) != name or path.suffix != '.png':
             raise ValueError('Expected a relative ComfyUI PNG input filename')
     _, graph = snapshot()
     graph['92']['inputs']['filename_prefix'] = f'{output_namespace}/{task_id}/clip'
     graph['129']['inputs']['noise_seed'] = seed
-    graph['136']['inputs']['prompt'] = prompt.strip()
-    graph['1000']['inputs']['image'] = graph['1090']['inputs']['image'] = first
+    inputs = graph['136']['inputs']
+    inputs['prompt'] = prompt.strip()
+    inputs['width'], inputs['height'] = parse_resolution(resolution)
+    graph['1090']['inputs']['image'] = first
     graph['1091']['inputs']['image'] = last
+    return graph
+
+
+def compile_graph(task_id, prompt, seed, first, last, *, resolution=default_resolution):
+    graph = compile_guided_graph(task_id, prompt, seed, first, last, resolution=resolution)
+    if any(value.lstrip('0') != '1' for value in re.findall(r'<Picture\s+(\d+)>', prompt, re.I)):
+        raise ValueError('This H3 Omni workflow provides only <Picture 1>')
+    graph['1000']['inputs']['image'] = first
     return graph
 
 
@@ -82,6 +119,12 @@ def check_live(client, graph):
             if spec is None:
                 raise ValueError(f'{node_type}.{key} is unavailable')
             kind = spec[0]
+            if node_type == 'MiniMaxH3ReferenceToVideo' and key in ('width', 'height'):
+                bounds = spec[1] if len(spec) > 1 else {}
+                if (kind != 'INT' or type(value) is not int or not isinstance(bounds, dict)
+                        or value < bounds.get('min', value) or value > bounds.get('max', value)):
+                    raise ValueError(f'{node_type}.{key} is outside the live integer bounds')
+                continue
             if isinstance(value, list) and len(value) == 2 and isinstance(value[0], str) and type(value[1]) is int:
                 outputs = schemas[graph[value[0]]['class_type']]['output']
                 if not 0 <= value[1] < len(outputs) or kind not in (outputs[value[1]], '*'):

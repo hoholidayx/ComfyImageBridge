@@ -67,6 +67,18 @@ def load_settings(root):
     omni = settings.setdefault('omni', {})
     if not isinstance(omni, dict) or type(omni.setdefault('enabled', False)) is not bool:
         raise ValueError('omni.enabled must be a boolean')
+    if type(omni.setdefault('multiref_enabled', False)) is not bool:
+        raise ValueError('omni.multiref_enabled must be a boolean')
+    if 'output_dimensions' in omni:
+        from .workflows.h3_omni.compiler import default_dimensions, default_resolution, dimensions_allowed
+
+        limits = omni['output_dimensions']
+        keys = {'min_width', 'max_width', 'width_step', 'min_height', 'max_height', 'height_step'}
+        if (not isinstance(limits, dict) or limits.keys() != keys
+                or any(type(value) is not int or value < 1 for value in limits.values())):
+            raise ValueError('omni.output_dimensions requires positive integer min, max and step for width and height')
+        if not dimensions_allowed(default_dimensions, limits):
+            raise ValueError(f'omni.output_dimensions must include the default {default_resolution} on its grid')
     if omni['enabled'] and not re.fullmatch(r'[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]', str(omni.get('gpu_pci', ''))):
         raise ValueError('omni.gpu_pci must be a PCI address such as 0000:03:00.0')
     gateway = settings.setdefault('gateway', {})

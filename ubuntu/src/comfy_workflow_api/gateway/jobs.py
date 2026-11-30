@@ -67,6 +67,12 @@ class Jobs:
             item['result'] = json.loads(row['result'])
         return item
 
+    @staticmethod
+    def _check_admission(runner, payload):
+        check = getattr(runner, 'check_admission', None)
+        if check is not None:
+            check(payload)
+
     def submit(self, owner, request_key, workflow, payload):
         if workflow not in self.runners:
             raise JobError(400, 'unknown_workflow', 'Workflow is not enabled')
@@ -85,6 +91,7 @@ class Jobs:
                 if row['fingerprint'] != fingerprint:
                     raise JobError(409, 'request_conflict', 'Idempotency key is already bound to other inputs')
                 return self._public(row)
+            self._check_admission(runner, normalized)
             pending = db.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','dispatching','submitted','running','collecting')").fetchone()[0]
             if pending >= self.max_pending:
                 raise JobError(429, 'queue_full', 'The Bridge native task queue is full')
@@ -167,10 +174,12 @@ class Jobs:
                       db.execute('SELECT name, data FROM inputs WHERE task_id=?', (task_id,))}
         try:
             runner = self.runners[row['workflow']]
-            if runner.version != row['version']:
+            if row['version'] not in getattr(runner, 'compatible_versions', (runner.version,)):
                 self._update(task_id, 'queued', 'workflow_version_unavailable', delay=30)
                 return
-            runner.start(row, json.loads(row['payload']), inputs, slot)
+            payload = json.loads(row['payload'])
+            self._check_admission(runner, payload)
+            runner.start(row, payload, inputs, slot)
         except BackendBusy:
             self._update(task_id, 'queued', 'gpu_busy')
         except BackendUnavailable:

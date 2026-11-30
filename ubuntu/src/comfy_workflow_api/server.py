@@ -98,10 +98,12 @@ def create_managed_app(root, base_url, *, host, port):
     if api.settings['omni']['enabled']:
         from .gateway.jobs import Jobs
         from .settings import gateway_clients
+        from .workflows.h3_omni.multiref import OmniMultirefRunner
         from .workflows.h3_omni.runner import OmniRunner
 
         clients = gateway_clients(root, api.settings)
-        native_jobs = Jobs(api.data, [OmniRunner(api)], api.settings['gateway']['max_pending_tasks'])
+        runners = [OmniRunner(api), OmniMultirefRunner(api)]
+        native_jobs = Jobs(api.data, runners, api.settings['gateway']['max_pending_tasks'])
         run_worker = partial(jobs.run, worker_lifespan=worker_lifespan, tick=partial(native_jobs.tick, jobs))
         return create_app(jobs, host=host, port=port, run_worker=run_worker, native_jobs=native_jobs, clients=clients)
     return create_app(jobs, host=host, port=port, run_worker=partial(jobs.run, worker_lifespan=worker_lifespan))

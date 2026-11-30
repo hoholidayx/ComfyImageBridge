@@ -1,4 +1,4 @@
-"""Local guarded executor for the versioned H3 Omni hybrid workflow."""
+"""Local guarded executor shared by the versioned H3 Omni workflows."""
 import argparse
 import fcntl
 from hashlib import file_digest, sha256
@@ -15,17 +15,27 @@ from urllib.parse import urlencode
 
 from ...api import WorkflowAPI
 from ...backend import BackendBusy
+from ...client import APIError
+from ...gateway.jobs import JobError
 from ...image_jobs import MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE
 from ...media_input import decode_pngs
 from ...operations import thermal_guard
 from ...settings import service_paths
 from ...storage import is_job_id, read_json, write_json
-from .compiler import check_live, compile_graph, output_namespace, snapshot, workflow_id
+from .compiler import (
+    check_live, compile_graph, default_dimensions, default_resolution, dimensions_allowed, normalize_resolution,
+    output_namespace, parse_resolution, snapshot, workflow_id,
+)
 from .video import verify_mp4
 
 input_namespace = 'comfy-bridge-omni'
 max_png_bytes = 16 * 1024**2
 max_mp4_bytes = 128 * 1024**2
+
+
+def decode_omni_pngs(images):
+    return decode_pngs(images, max_image_bytes=max_png_bytes, max_total_bytes=2 * max_png_bytes,
+                       max_side=MAX_IMAGE_SIDE, max_pixels=MAX_IMAGE_PIXELS)
 
 
 def queue_ids(queue, key):
@@ -52,14 +62,22 @@ def write_video(scope, data):
 
 class OmniRunner:
     workflow = workflow_id
+    compiler_revision = 1
 
     def __init__(self, api):
         self.api = api
         self.client = api.client
         self.home = api.data / 'omni-runs'
         self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.version = snapshot()[0]['snapshot_sha256']
-        self.pci = Path('/sys/bus/pci/devices') / api.settings['omni']['gpu_pci']
+        snapshot_hash = snapshot()[0]['snapshot_sha256']
+        self.version = sha256(f'{self.workflow}:{self.compiler_revision}:{snapshot_hash}'.encode('ascii')).hexdigest()
+        self.compatible_versions = (self.version, self._legacy_version(snapshot_hash))
+        config = api.settings['omni']
+        self.output_dimensions = config.get('output_dimensions')
+        self.pci = Path('/sys/bus/pci/devices') / config['gpu_pci']
+
+    def _legacy_version(self, snapshot_hash):
+        return snapshot_hash
 
     def scope(self, task_id):
         if not is_job_id(task_id):
@@ -71,19 +89,28 @@ class OmniRunner:
 
     @staticmethod
     def normalize(payload):
-        if not isinstance(payload, dict) or set(payload) != {'prompt', 'first_frame', 'last_frame'}:
+        required = {'prompt', 'first_frame', 'last_frame'}
+        if not isinstance(payload, dict) or not required <= payload.keys() or payload.keys() - required - {'resolution'}:
             raise ValueError('Expected prompt, first_frame and last_frame')
-        if not all(isinstance(value, str) for value in payload.values()):
+        if not all(isinstance(payload[key], str) for key in required):
             raise ValueError('Expected text and two base64 PNGs')
         prompt = payload['prompt'].strip()
         if not 0 < len(prompt) <= 8000 or any(
             value.lstrip('0') != '1' for value in re.findall(r'<Picture\s+(\d+)>', prompt, re.I)
         ):
             raise ValueError('H3 Omni requires a prompt up to 8000 characters with at most <Picture 1>')
-        first, last = decode_pngs((payload['first_frame'], payload['last_frame']),
-                                  max_image_bytes=max_png_bytes, max_total_bytes=2*max_png_bytes,
-                                  max_side=MAX_IMAGE_SIDE, max_pixels=MAX_IMAGE_PIXELS)
-        return {'prompt': prompt}, {'first_png': first, 'last_png': last}
+        normalized = {'prompt': prompt, **normalize_resolution(payload)}
+        first, last = decode_omni_pngs((payload['first_frame'], payload['last_frame']))
+        return normalized, {'first_png': first, 'last_png': last}
+
+    def check_admission(self, payload):
+        resolution = payload.get('resolution', default_resolution)
+        if not dimensions_allowed(parse_resolution(resolution), self.output_dimensions):
+            raise JobError(400, 'invalid_request', f'H3 Omni resolution {resolution} is not enabled on this Bridge')
+
+    def compile_task(self, job, payload, paths):
+        return compile_graph(job['task_id'], payload['prompt'], job['seed'], paths['first_png'], paths['last_png'],
+                             resolution=payload.get('resolution', default_resolution))
 
     def _require_ready(self):
         self.api.runtime.require_ready(None)
@@ -106,24 +133,26 @@ class OmniRunner:
         if scope.exists():
             raise ValueError('Omni already has a dispatch record')
         self._require_ready()
-        first, last = (sha256(inputs[name]).hexdigest() + '.png' for name in ('first_png', 'last_png'))
+        filenames = {role: sha256(data).hexdigest() + '.png' for role, data in inputs.items()}
         folder = f'{input_namespace}/{task_id}'
-        graph = compile_graph(task_id, payload['prompt'], job['seed'], f'{folder}/{first}', f'{folder}/{last}')
+        graph = self.compile_task(job, payload, {role: f'{folder}/{name}' for role, name in filenames.items()})
         check_live(self.client, graph)
         self._require_ready()
         scope.mkdir(mode=0o700)
-        for filename, data in {first: inputs['first_png'], last: inputs['last_png']}.items():
+        for filename, data in {name: inputs[role] for role, name in filenames.items()}.items():
             (scope / filename).write_bytes(data)
         write_json(scope / 'graph.json', graph)
         write_json(scope / 'receipt.json', {
             'task_id': task_id, 'state': 'staged', 'template_version': self.version,
             'graph_sha256': sha256(json.dumps(graph, sort_keys=True, separators=(',', ':')).encode()).hexdigest(),
-            'inputs': [first, last],
+            'inputs': list(filenames.values()),
+            'width': graph['136']['inputs']['width'],
+            'height': graph['136']['inputs']['height'],
         })
         try:
             with (scope / 'worker.lock').open('ab') as owner:
                 fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                subprocess.Popen([sys.executable, '-m', __name__, '--root', str(self.api.root),
+                subprocess.Popen([sys.executable, '-m', type(self).__module__, '--root', str(self.api.root),
                                   '--base-url', self.client.base_url, task_id],
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                  start_new_session=True, pass_fds=(slot.fileno(), owner.fileno()))
@@ -200,7 +229,7 @@ class OmniRunner:
         monitor = Thread(target=supervise, name='omni-thermal')
         dispatched = False
         try:
-            if receipt['state'] != 'staged' or receipt['template_version'] != self.version:
+            if receipt['state'] != 'staged' or receipt['template_version'] not in self.compatible_versions:
                 raise ValueError('Unexpected Omni dispatch state')
             graph = read_json(scope / 'graph.json')
             digest = sha256(json.dumps(graph, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
@@ -231,7 +260,11 @@ class OmniRunner:
                     if ack.get('prompt_id') != task_id or ack.get('node_errors'):
                         raise ValueError('ComfyUI acknowledgment does not identify the original task')
                     self._set_state(scope, 'submitted')
-                except Exception:
+                except Exception as exc:
+                    if isinstance(exc, APIError) and exc.status == 400:
+                        dispatched = False
+                        self._set_state(scope, 'failed', 'prompt_rejected')
+                        return
                     self._set_state(scope, 'unknown', 'submission_uncertain')
                 finally:
                     dispatch_finished.set()
@@ -303,7 +336,9 @@ class OmniRunner:
             temporary = write_video(scope, data)
             try:
                 comfy_dir, _, _ = service_paths(self.api.root, self.api.settings)
-                verify_mp4(temporary, comfy_dir / '.venv/bin/python')
+                width = receipt.get('width', default_dimensions[0])
+                height = receipt.get('height', default_dimensions[1])
+                verify_mp4(temporary, comfy_dir / '.venv/bin/python', width, height)
                 os.replace(temporary, result)
             finally:
                 temporary.unlink(missing_ok=True)
@@ -311,13 +346,13 @@ class OmniRunner:
             return {'bytes': result.stat().st_size, 'sha256': file_digest(stream, 'sha256').hexdigest()}
 
 
-def main():
+def main(runner_type=OmniRunner):
     parser = argparse.ArgumentParser()
     parser.add_argument('--root', required=True)
     parser.add_argument('--base-url', required=True)
     parser.add_argument('task_id')
     args = parser.parse_args()
-    OmniRunner(WorkflowAPI(args.root, base_url=args.base_url)).worker(args.task_id)
+    runner_type(WorkflowAPI(args.root, base_url=args.base_url)).worker(args.task_id)
 
 
 if __name__ == '__main__':
