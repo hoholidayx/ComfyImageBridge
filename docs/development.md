@@ -22,20 +22,23 @@ uv run --project ubuntu --locked --extra mcp python ubuntu/scripts/check.py
 
 | 修改目标 | 位置 |
 | --- | --- |
-| Bridge HTTP 路由、健康检查和 worker 生命周期 | `server.py` |
-| 原生任务与共用派发 | `gateway/jobs.py`、`gateway/http.py` |
-| Omni runner、执行图与结果校验 | `workflows/h3_omni/`、`operations/thermal_guard.py` |
-| MCP 工具协议 | `mcp_server.py` |
-| 任务队列、去重、seed 来源与结果保留 | `image_jobs.py`、`retention.py` |
-| SDK 公开入口、UNI 执行流程与编译 | `api.py`、`workflows/qwen_uni/` |
+| HTTP 应用、装配与共享 GPU 派发 | `gateway/app.py`、`gateway/bootstrap.py`、`gateway/dispatch.py` |
+| MCP、OpenAI Images 与原生 HTTP 适配 | `gateway/protocols/` |
+| 原生任务服务与 SQLite | `gateway/native/jobs.py`、`gateway/native/store.py` |
+| 生图任务与 SQLite | `workflows/qwen_uni/jobs/service.py`、`workflows/qwen_uni/jobs/store.py` |
+| UNI 编译、执行、seed 和结果保留 | `workflows/qwen_uni/` |
+| H3 输入、runner、执行图与 MP4 校验 | `workflows/h3_omni/` |
+| SDK 与 CLI | `api.py`、`cli.py` |
 | 运行时接口与 Ubuntu 实现 | `backend.py`、`operations/runtime.py` |
-| 只读就绪检查与真实烟测 | `operations/service_readiness.py`、`operations/render_probe.py` |
-| 服务启停、睡眠恢复和定时清理 | `ubuntu/scripts/comfyui-service.py`、`ubuntu/scripts/mcp-service.sh`、`sleep_cycle.py`、`operations/maintenance.py` |
-| 快照读取与允许拓扑 | `snapshots.py`、`ubuntu/workflows/` |
+| Bridge 监听与启停 | `operations/bridge/` |
+| ComfyUI 管理器、准入、就绪与烟测 | `operations/comfyui/` |
+| 睡眠门禁、恢复与防睡眠 | `operations/power/` |
+| 探测、告警事件、SMTP 与温控 | `operations/hardware/` |
+| 周期清理和日志轮转 | `operations/maintenance/` |
 
-表中 Python 模块的相对路径从 `ubuntu/src/comfy_workflow_api/` 起算。修改模块边界后，运行上面的离线检查。`ubuntu/tests/test_generation_boundaries.py` 验证两侧可以独立加载，并使用替代运行时覆盖文生图和参考图编辑。依赖方向和提交时序见[架构说明](architecture.md#生图与-ubuntu-运维的边界)。
+表中 Python 模块路径从 `ubuntu/src/comfy_workflow_api/` 起算。`ubuntu/scripts/` 提供现有管理入口，root systemd 协调器独立安装。测试在 `ubuntu/tests/` 内按 `gateway/`、`qwen_uni/`、`h3_omni/` 和 `operations/` 分组，替身与合成素材加载器位于 `support/`。原检查命令会递归运行各组。依赖方向和提交时序见[架构说明](architecture.md#生图与-ubuntu-运维的边界)。
 
-`ubuntu/tests/test_edit_seed_policy.py` 从 SDK、CLI 和 MCP 任务入口捕获替身 `/prompt`，核对固定输入 seed 的两次编辑使用不同实际节点值、回执一致、重放不重抽，以及文生图固定 seed 不变。`compile` 的编辑预览独立随机，不作为后续提交的 seed 预约；低层 `compile_graph` 不负责随机化。
+`ubuntu/tests/qwen_uni/test_edit_seed_policy.py` 从 SDK、CLI 和 MCP 任务入口捕获替身 `/prompt`，核对固定输入 seed 的两次编辑使用不同实际节点值、回执一致、重放不重抽，以及文生图固定 seed 不变。编辑预览在 `compile` 时独立抽取，提交时再次由执行层准备 seed。
 
 ## 发布步骤
 

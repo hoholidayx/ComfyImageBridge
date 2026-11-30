@@ -13,5 +13,5 @@ class WorkflowAPI(WorkflowRuns):
         super().__init__(root, base_url, client, runtime_factory)
 
     def cleanup(self, dry_run=False):
-        from .operations.maintenance import cleanup
+        from .operations.maintenance.cleanup import cleanup
         return cleanup(self, dry_run=dry_run)

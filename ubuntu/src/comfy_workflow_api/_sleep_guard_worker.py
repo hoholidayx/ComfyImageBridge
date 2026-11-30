@@ -1,4 +1,4 @@
-from .sleep_guard import main
+from .operations.power.guard import main
 
 if __name__ == '__main__':
     main()

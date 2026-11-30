@@ -1,0 +1,160 @@
+"""Admission, dispatch and recovery for registered native workflow runners."""
+from hashlib import sha256
+import json
+import secrets
+import uuid
+
+from ...backend import BackendBusy, BackendUnavailable, WorkflowRejected
+from .store import NativeJobStore
+
+
+class JobError(ValueError):
+    def __init__(self, status, code, message):
+        super().__init__(message)
+        self.status, self.code = status, code
+
+
+class Jobs:
+    def __init__(self, data, runners, max_pending):
+        self.home = data / 'gateway'
+        self.home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.slot = self.home / 'gpu.lock'
+        self.runners = {runner.workflow: runner for runner in runners}
+        self.max_pending = max_pending
+        self.store = NativeJobStore(self.home)
+
+    @staticmethod
+    def _public(row):
+        item = {key: row[key] for key in ('task_id', 'workflow', 'version', 'state', 'created')}
+        if row['error_code'] is not None:
+            item['error_code'] = row['error_code']
+        if row['result'] is not None:
+            item['result'] = json.loads(row['result'])
+        return item
+
+    @staticmethod
+    def _check_admission(runner, payload):
+        check = getattr(runner, 'check_admission', None)
+        if check is not None:
+            check(payload)
+
+    def submit(self, owner, request_key, workflow, payload):
+        if workflow not in self.runners:
+            raise JobError(400, 'unknown_workflow', 'Workflow is not enabled')
+        runner = self.runners[workflow]
+        try:
+            normalized, inputs = runner.normalize(payload)
+        except ValueError as exc:
+            raise JobError(400, 'invalid_request', str(exc)) from exc
+        signature = json.dumps([workflow, normalized, {key: sha256(data).hexdigest() for key, data in inputs.items()}],
+                               sort_keys=True, separators=(',', ':'))
+        fingerprint = sha256(signature.encode()).hexdigest()
+        with self.store.transaction(immediate=True) as db:
+            row = self.store.by_key(db, owner, request_key)
+            if row:
+                if row['fingerprint'] != fingerprint:
+                    raise JobError(409, 'request_conflict', 'Idempotency key is already bound to other inputs')
+                return self._public(row)
+            try:
+                self._check_admission(runner, normalized)
+            except WorkflowRejected as exc:
+                raise JobError(400, exc.code, str(exc)) from exc
+            if self.store.pending_count(db) >= self.max_pending:
+                raise JobError(429, 'queue_full', 'The Bridge native task queue is full')
+            task_id = str(uuid.uuid4())
+            self.store.insert(db, task_id, owner, request_key, fingerprint, workflow, runner.version,
+                              normalized, secrets.randbelow(2**31), inputs)
+            return self._public(self._owned(db, owner, task_id))
+
+    def _owned(self, db, owner, task_id):
+        row = self.store.owned(db, owner, task_id)
+        if row is None:
+            raise JobError(404, 'task_not_found', 'Task was not found')
+        return row
+
+    def status(self, owner, task_id):
+        with self.store.transaction() as db:
+            return self._public(self._owned(db, owner, task_id))
+
+    def list(self, owner, limit, before, request_key):
+        rows = self.store.list(owner, limit, before, request_key)
+        if request_key is not None:
+            return {'items': [self._public(row) for row in rows], 'next_cursor': None}
+        return {'items': [self._public(row) for row in rows[:limit]],
+                'next_cursor': rows[limit-1]['rowid'] if len(rows) > limit else None}
+
+    def cancel(self, owner, task_id):
+        with self.store.transaction(immediate=True) as db:
+            row = self._owned(db, owner, task_id)
+            if row['state'] == 'cancelled':
+                return self._public(row)
+            if row['state'] != 'queued':
+                raise JobError(409, 'task_already_dispatched', 'Only waiting tasks can be cancelled')
+            self.store.cancel(db, task_id)
+            return self._public(self._owned(db, owner, task_id))
+
+    def result(self, owner, task_id):
+        with self.store.transaction() as db:
+            row = self._owned(db, owner, task_id)
+            if row['state'] != 'completed':
+                raise JobError(409, 'result_not_ready', 'The task result is not ready')
+            path = self.runners[row['workflow']].result_path(task_id)
+            metadata = json.loads(row['result'])
+        if path.is_symlink() or not path.is_file() or path.stat().st_size != metadata['bytes']:
+            raise JobError(409, 'result_unavailable', 'The verified result is unavailable')
+        return path, metadata
+
+    def _update(self, task_id, state, error=None, *, delay=0, result=None):
+        self.store.update(task_id, state, error, delay, result)
+
+    def pending(self):
+        row = self.store.pending()
+        return (row['task_id'], row['created']) if row is not None else None
+
+    def dispatch(self, task_id, slot):
+        claimed = self.store.claim(task_id)
+        if not claimed:
+            return
+        row, inputs = claimed
+        try:
+            runner = self.runners[row['workflow']]
+            if row['version'] not in getattr(runner, 'compatible_versions', (runner.version,)):
+                self._update(task_id, 'queued', 'workflow_version_unavailable', delay=30)
+                return
+            payload = json.loads(row['payload'])
+            self._check_admission(runner, payload)
+            runner.start(row, payload, inputs, slot)
+        except BackendBusy:
+            self._update(task_id, 'queued', 'gpu_busy')
+        except BackendUnavailable:
+            self._update(task_id, 'queued', 'backend_unavailable')
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+            self._update(task_id, 'failed', 'workflow_unavailable')
+
+    def _observe(self, row):
+        task_id = row['task_id']
+        try:
+            runner = self.runners[row['workflow']]
+            receipt = runner.status(task_id)
+            state = receipt['state']
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+            self._update(task_id, 'unknown', 'backend_status_unavailable', delay=5)
+            return
+        if state == 'collecting':
+            try:
+                result = runner.result(task_id, receipt)
+            except ValueError:
+                self._update(task_id, 'failed', 'result_invalid')
+            except (OSError, RuntimeError, KeyError, TypeError):
+                self._update(task_id, 'collecting', 'output_unavailable', delay=5)
+            else:
+                self._update(task_id, 'completed', result=result)
+        elif state == 'staged':
+            self._update(task_id, 'dispatching', delay=1)
+        else:
+            self._update(task_id, state, receipt.get('error_code'), delay=5 if state == 'unknown' else 1)
+
+    def observe_next(self):
+        row = self.store.observing()
+        if row is not None:
+            self._observe(row)

@@ -6,7 +6,7 @@
 - 不得绕过原脚本直接执行 `python main.py`，不得修改 ComfyUI 的 uv.lock 或受保护的 PyTorch、ROCm 依赖。SDK 使用自己的 uv 环境，不需要这些依赖。
 - 原启动脚本不一定有 stop/restart 参数，不得虚构。管理操作使用本包 `scripts/comfyui-service.sh`，先核实进程归属与启动标识，禁止按进程名批量结束。
 - 后台实例必须独立于 SSH 和工具会话，记录 PID、启动标识、命令和日志，正确处理 stdin/stdout/stderr、进程组及 SIGHUP。启动后从独立连接复核 PID、LISTEN 端口和生成烟测。
-- `status` 只读；HTTP 应答不等于 GPU 可推理。恢复后要以当前进程、恢复纪元和工作流版本对应的真实烟测确认 ready。GPU 指标不可读时保留 unknown，不当作 0%。
+- `status` 只读。就绪以当前进程和监听归属、恢复纪元、成功烟测与后续失效记录为准。GPU 指标不可读时保留 unknown。
 - 普通停止不会中断健康的活动生成。恢复仅处理已验证归属的异常实例；优雅停止超时按既有策略升级信号，不结束无归属进程。
 - 防睡眠是 Ubuntu 运维适配。只有实测 logind 或当前 GNOME 电源档位启用了定时休眠，提交和取图才要求获得对应 inhibitor。策略关闭、探测超时或不可读时继续生图。已进入挂起或恢复的门禁独立生效。
 - 防睡眠 lease 关联持有进程身份；年龄只报警，不能按时间强行释放活跃 lease。队列清空且无持有者后按宽限期释放。
@@ -14,9 +14,9 @@
 
 ## 模块边界
 
-- `image_jobs.py` 和 `generation.py` 通过 `GenerationRuntime` 获取就绪、提交保护和实例证据。Ubuntu 适配写在 `operations/runtime.py`，服务启停、挂起恢复和 GPU 探测留在运维入口。
-- 运维烟测与生图共用快照校验、编译器和 ComfyUI 客户端，单独保存烟测状态。新增影响诊断图或就绪判定的依赖时，同步检查 `operations/service_readiness.py` 的 `workflow_hash` 和边界回归测试。
-- `server.py` 组装协议和 worker，`gateway/` 持有原生任务队列与派发，`workflows/` 按工作流维护 runner 和编译器。温控在 `operations/` 内实现。任务结果保留逻辑放在 `retention.py`，全局清理与日志轮转放在 `operations/`。
+- Qwen 生图任务与执行通过 `GenerationRuntime` 获取就绪、提交保护和实例证据。Ubuntu 适配位于 `operations/runtime.py`。启停、睡眠恢复和 GPU 探测通过各自的运维入口运行。
+- `operations/comfyui/render_probe.py` 共用生图的快照校验、编译器和 ComfyUI 客户端，单独保存烟测状态。改动烟测或就绪行为时，同步核对当前实例、恢复纪元和失效记录的回归测试。
+- `gateway/` 管理协议、原生任务队列与派发。`workflows/` 管理各工作流执行，Qwen 结果保留归 `workflows/qwen_uni/`。`operations/` 的子包分别负责 Bridge、ComfyUI、睡眠门禁、硬件和周期维护。
 
 ## Qwen uni 工作流
 

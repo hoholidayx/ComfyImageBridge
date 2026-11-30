@@ -1,5 +1,6 @@
 """Regression checks for code shared across generation and Ubuntu operations."""
 from contextlib import nullcontext
+from importlib.util import find_spec
 from pathlib import Path
 import shutil
 import subprocess
@@ -12,18 +13,25 @@ import uuid
 from comfy_workflow_api import WorkflowAPI
 from comfy_workflow_api.backend import GenerationRuntime
 from comfy_workflow_api.image_jobs import ImageJobs
-from comfy_workflow_api.operations.service_readiness import workflow_hash
-from test_image_jobs import FakeComfyUI, ROBOT, ROOT
+from support.fixtures import FakeComfyUI, ROBOT, ROOT
 
 
 class GenerationBoundaryTests(unittest.TestCase):
     def test_generation_and_operations_can_be_loaded_independently(self):
         checks = [
-            (('api', 'generation', 'image_jobs'), ('operations', 'sleep_guard', 'sleep_cycle', 'hardware_monitor')),
-            (('operations.render_probe', 'operations.runtime', 'operations.maintenance',
-              'sleep_cycle', 'sleep_guard', 'hardware_monitor'), ('api', 'generation', 'image_jobs', 'mcp_server')),
-            (('operations.service_readiness',), ('operations.service_manager', 'operations.render_probe', 'sleep_guard')),
+            (('api', 'generation', 'workflows.qwen_uni.jobs.service'),
+             ('operations', 'gateway')),
+            (('operations.comfyui.render_probe', 'operations.runtime', 'operations.maintenance.cleanup',
+              'operations.power.cycle', 'operations.hardware.smtp_setup'),
+             ('api', 'generation', 'gateway', 'workflows.qwen_uni.jobs.service',
+              'operations.hardware.monitor', 'operations.hardware.sender')),
+            (('operations.comfyui.readiness',),
+             ('operations.comfyui.manager', 'operations.comfyui.render_probe', 'operations.power.guard')),
+            (('gateway.dispatch', 'gateway.native.jobs'), ('gateway.protocols', 'workflows.qwen_uni.jobs.service')),
         ]
+        if find_spec('PIL') is not None:
+            checks.append((('workflows.h3_omni.runner', 'workflows.h3_omni.multiref'),
+                           ('gateway', 'workflows.qwen_uni.jobs')))
         for imports, forbidden in checks:
             with self.subTest(imports=imports):
                 script = (
@@ -63,24 +71,3 @@ class GenerationBoundaryTests(unittest.TestCase):
             self.assertEqual(client.uploads, [ROBOT])
             self.assertFalse((api.data/'comfyui-service').exists())
             self.assertFalse((api.data/'sleep-guard').exists())
-
-    def test_ready_evidence_tracks_render_inputs(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            for name in ('src', 'scripts', 'workflows'):
-                shutil.copytree(ROOT/name, root/name, ignore=shutil.ignore_patterns('__pycache__'))
-            launcher = root/'run_comfyui.sh'
-            launcher.touch()
-            original = workflow_hash(root, launcher)
-            package = root/'src/comfy_workflow_api'
-            for path, relevant in (
-                (package/'hardware_monitor.py', False), (package/'operations/log_retention.py', False),
-                (package/'version.py', False), (package/'compiler.py', True),
-                (package/'operations/render_probe.py', True), (root/'workflows/manifest.json', True),
-                (launcher, True),
-            ):
-                with self.subTest(path=path.name):
-                    content = path.read_bytes()
-                    path.write_bytes(content + b'\n')
-                    self.assertEqual(workflow_hash(root, launcher) != original, relevant)
-                    path.write_bytes(content)

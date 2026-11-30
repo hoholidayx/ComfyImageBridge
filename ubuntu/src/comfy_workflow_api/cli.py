@@ -40,7 +40,7 @@ def main():
 
 def dispatch(args):
     if args.command == 'sleep-guard':
-        from . import sleep_guard
+        from .operations.power import guard as sleep_guard
         backend = BackendContext(args.root, args.base_url)
         if args.action == 'restart':
             sleep_guard.stop(backend, force=args.force)
@@ -49,7 +49,7 @@ def dispatch(args):
             return sleep_guard.stop(backend, force=args.force)
         return getattr(sleep_guard, args.action)(backend)
     if args.command == 'cleanup':
-        from .operations.maintenance import cleanup
+        from .operations.maintenance.cleanup import cleanup
         return cleanup(BackendContext(args.root, args.base_url), dry_run=args.dry_run)
 
     from .api import WorkflowAPI

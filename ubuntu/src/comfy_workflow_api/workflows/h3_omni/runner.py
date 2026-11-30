@@ -14,28 +14,20 @@ import time
 from urllib.parse import urlencode
 
 from ...api import WorkflowAPI
-from ...backend import BackendBusy
+from ...backend import BackendBusy, WorkflowRejected
 from ...client import APIError
-from ...gateway.jobs import JobError
-from ...image_jobs import MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE
-from ...media_input import decode_pngs
-from ...operations import thermal_guard
+from ...operations.hardware import thermal_guard
 from ...settings import service_paths
 from ...storage import is_job_id, read_json, write_json
 from .compiler import (
-    check_live, compile_graph, default_dimensions, default_resolution, dimensions_allowed, normalize_resolution,
+    check_live, compile_graph, default_dimensions, default_resolution, dimensions_allowed,
     output_namespace, parse_resolution, snapshot, workflow_id,
 )
+from .inputs import max_png_bytes, normalize_guides
 from .video import verify_mp4
 
 input_namespace = 'comfy-bridge-omni'
-max_png_bytes = 16 * 1024**2
 max_mp4_bytes = 128 * 1024**2
-
-
-def decode_omni_pngs(images):
-    return decode_pngs(images, max_image_bytes=max_png_bytes, max_total_bytes=2 * max_png_bytes,
-                       max_side=MAX_IMAGE_SIDE, max_pixels=MAX_IMAGE_PIXELS)
 
 
 def queue_ids(queue, key):
@@ -87,26 +79,12 @@ class OmniRunner:
     def result_path(self, task_id):
         return self.scope(task_id) / 'result.mp4'
 
-    @staticmethod
-    def normalize(payload):
-        required = {'prompt', 'first_frame', 'last_frame'}
-        if not isinstance(payload, dict) or not required <= payload.keys() or payload.keys() - required - {'resolution'}:
-            raise ValueError('Expected prompt, first_frame and last_frame')
-        if not all(isinstance(payload[key], str) for key in required):
-            raise ValueError('Expected text and two base64 PNGs')
-        prompt = payload['prompt'].strip()
-        if not 0 < len(prompt) <= 8000 or any(
-            value.lstrip('0') != '1' for value in re.findall(r'<Picture\s+(\d+)>', prompt, re.I)
-        ):
-            raise ValueError('H3 Omni requires a prompt up to 8000 characters with at most <Picture 1>')
-        normalized = {'prompt': prompt, **normalize_resolution(payload)}
-        first, last = decode_omni_pngs((payload['first_frame'], payload['last_frame']))
-        return normalized, {'first_png': first, 'last_png': last}
+    normalize = staticmethod(normalize_guides)
 
     def check_admission(self, payload):
         resolution = payload.get('resolution', default_resolution)
         if not dimensions_allowed(parse_resolution(resolution), self.output_dimensions):
-            raise JobError(400, 'invalid_request', f'H3 Omni resolution {resolution} is not enabled on this Bridge')
+            raise WorkflowRejected('invalid_request', f'H3 Omni resolution {resolution} is not enabled on this Bridge')
 
     def compile_task(self, job, payload, paths):
         return compile_graph(job['task_id'], payload['prompt'], job['seed'], paths['first_png'], paths['last_png'],

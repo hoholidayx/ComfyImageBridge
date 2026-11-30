@@ -1,13 +1,15 @@
 import json
 import os
 from pathlib import Path
+
+from support.fixtures import ROOT
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from comfy_workflow_api.operations import mcp_listener
+from comfy_workflow_api.operations.bridge import listener as mcp_listener
 from comfy_workflow_api.settings import load_settings, mcp_listen, module_root, service_paths
-from comfy_workflow_api.retention import _safe_root
+from comfy_workflow_api.workflows.qwen_uni.retention import _safe_root
 from comfy_workflow_api._edit import parameters
 
 
@@ -105,7 +107,7 @@ class ConfigurationTest(unittest.TestCase):
             _safe_root(settings['retention']['comfy_output_dir'], 'output')
 
     def test_distributed_snapshot_defaults_use_only_public_examples(self):
-        distribution = Path(__file__).resolve().parents[1]
+        distribution = ROOT
         expected = json.loads((distribution/'examples/t2i.json').read_text())['prompt']
         manifest = json.loads((distribution/'workflows/manifest.json').read_text())
         for record in manifest.values():

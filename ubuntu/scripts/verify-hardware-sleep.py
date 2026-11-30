@@ -20,7 +20,7 @@ import uuid
 USER_CODE = r'''
 import json, sys
 from comfy_workflow_api.backend import BackendContext
-from comfy_workflow_api.operations.service_manager import manager_for
+from comfy_workflow_api.operations.comfyui.manager import ComfyUIManager
 from comfy_workflow_api import sleep_cycle, sleep_guard
 from comfy_workflow_api.storage import write_json
 root, action, payload = sys.argv[1:]
@@ -36,7 +36,7 @@ elif action == 'write':
     write_json(path, json.loads(payload))
     print(json.dumps({'success': True, 'receipt_path': str(path)}))
 else:
-    manager = manager_for(api.root)
+    manager = ComfyUIManager(api.root, settings=api.settings)
     if action in ('stop', 'ensure_ready'):
         if action == 'ensure_ready':
             with sleep_guard.hold(api, purpose='sleep_acceptance_start'):

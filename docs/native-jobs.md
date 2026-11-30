@@ -34,7 +34,7 @@ multiref_enabled = false
 
 新提交超出启用尺寸返回 `400 invalid_request`。关闭能力前已经受理的等待任务，在派发检查时记为 `failed/workflow_unavailable`。已有回执、在途任务状态和已完成的成片仍可查询。
 
-构建后的离线验收运行 `ubuntu/.venv/bin/python ubuntu/scripts/check.py`。人员确认原 ComfyUI 就绪后，管理 Bridge 用 `ubuntu/scripts/mcp-service.sh start`、`status`、`stop`、`restart`。切换版本前先处理在途任务，CLI 指定所检出的 `ubuntu/` 为 `--root`。Qwen 的管理器渲染凭据绑定编译器源码变更，运行服务的正式渲染就绪需要按既有运维约定重新核对。
+构建后的离线验收运行 `ubuntu/.venv/bin/python ubuntu/scripts/check.py`。人员确认原 ComfyUI 就绪后，管理 Bridge 用 `ubuntu/scripts/mcp-service.sh start`、`status`、`stop`、`restart`。切换版本前先处理在途任务，CLI 指定所检出的 `ubuntu/` 为 `--root`。使用 `scripts/comfyui-service.sh status` 复核当前实例的渲染就绪，并按版本涉及的工作流运行实机验收。
 
 Omni 依赖目标 ComfyUI 已装的对应节点与模型权重、可读 AMD 温控和任务级取消。取片使用现有 `ffprobe`，缺少时使用配置中 ComfyUI 环境自带的 PyAV。包的依赖、工作流和代码从同一检出生成。
 

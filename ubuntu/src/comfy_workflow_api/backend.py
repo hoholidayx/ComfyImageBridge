@@ -32,6 +32,14 @@ class BackendBusy(RuntimeError):
     """A workflow runner proved that it did not submit the task."""
 
 
+class WorkflowRejected(ValueError):
+    """The requested workflow or inputs are disabled by the deployment."""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
 class GenerationRuntime(Protocol):
     """Host services a workflow may use during submission, observation and result fetch."""
 

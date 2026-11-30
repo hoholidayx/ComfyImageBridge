@@ -13,7 +13,7 @@ from ...client import APIError, png_size
 from ...backend import BackendContext, GenerationRuntime, OutputUnavailable
 from .compiler import compile_graph, digest
 from ...storage import cleanup_lock, now, read_json, write_json
-from ...retention import cleanup_after_fetch, result_pin
+from .retention import cleanup_after_fetch, result_pin
 from .seed_policy import prepare_request, seed_policy
 from ...metadata import backend_metadata
 from .sampling import configuration as sampling_configuration
@@ -162,6 +162,10 @@ class WorkflowRuns(BackendContext):
         state.update(state='failed', ended_at=now(), error='Worker stopped before dispatch')
         self._save(directory, state, 'Abandoned before dispatch')
         self.runtime.ticket(task_id, remove=True)
+
+    def effective_seed(self, task_id):
+        """Read the seed saved with the request prepared for a reserved submission."""
+        return read_json(self._directory(task_id) / 'effective-request.json')['seed']
 
     def pin_result(self, task_id, pinned, *, discarded=False):
         """Keep this run outside count-based cleanup until its consumer archives it."""
