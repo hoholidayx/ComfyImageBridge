@@ -198,4 +198,4 @@ uv run comfy-workflow cleanup
 
 `uv run python scripts/check.py` 执行离线单元测试和快照完整性检查，不启动 ComfyUI、生成图片或触碰电源设置。
 
-`uv run python scripts/verify_live.py` 会提交三个真实生成任务，并验证跨进程查询/等待/下载与输出尺寸；只能在部署完成、允许生成时手动运行。`scripts/verify_sleep_guard.py` 使用隔离模拟队列验证本机策略。存在定时休眠时验证实际授锁和释放，同时模拟电源策略不可访问时的提交。此次仓库整理只做离线验证，未重新验证当前 GPU 状态或部署到远端。
+`uv run python scripts/verify_live.py` 会提交三个真实生成任务，并验证跨进程查询、等待、下载与输出尺寸。部署完成且获准生成时手动运行。`scripts/verify_sleep_guard.py` 使用隔离模拟队列验证本机策略。存在定时休眠时验证实际授锁和释放，同时模拟电源策略不可访问时的提交。
