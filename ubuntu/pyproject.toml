@@ -6,7 +6,14 @@ requires-python = ">=3.12,<3.13"
 dependencies = []
 
 [project.optional-dependencies]
-mcp = ["mcp>=2.3,<3", "Pillow>=11.3", "pydantic>=2.12", "starlette>=0.27", "uvicorn>=0.31.1"]
+mcp = [
+    "mcp>=2.3,<3",
+    "Pillow>=11.3",
+    "pydantic>=2.12",
+    "python-multipart>=0.0.33",
+    "starlette>=1.10.0",
+    "uvicorn>=0.31.1",
+]
 
 [project.scripts]
 comfy-workflow = "comfy_workflow_api.cli:main"

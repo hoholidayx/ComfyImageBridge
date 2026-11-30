@@ -51,6 +51,20 @@ class ConfigurationTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'image_jobs'):
                     load_settings(self.root)
 
+    def test_openai_images_is_opt_in_and_validates_wait_timeout(self):
+        path = self.root/'config/settings.toml'
+        path.write_text('')
+        self.assertEqual(load_settings(self.root)['openai_images'], {'enabled': False, 'wait_timeout_seconds': 120})
+        path.write_text('[openai_images]\nenabled = true\nwait_timeout_seconds = 60\n')
+        self.assertEqual(load_settings(self.root)['openai_images'], {'enabled': True, 'wait_timeout_seconds': 60})
+        for config in ('openai_images = true', '[openai_images]\nenabled = 1',
+                       '[openai_images]\nwait_timeout_seconds = true', '[openai_images]\nwait_timeout_seconds = 0',
+                       '[openai_images]\nwait_timeout_seconds = 1201'):
+            with self.subTest(config=config):
+                path.write_text(config)
+                with self.assertRaisesRegex(ValueError, 'openai_images'):
+                    load_settings(self.root)
+
     def test_lan_uses_one_rfc1918_address_on_a_connected_physical_link(self):
         def link(name, ip, flags=('UP', 'LOWER_UP')):
             return {'ifname': name, 'flags': flags, 'addr_info': [{'family': 'inet', 'scope': 'global', 'local': ip}]}

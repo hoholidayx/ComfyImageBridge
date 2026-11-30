@@ -20,6 +20,8 @@
 | `sleep_guard` | 默认自动检测主机定时休眠，空闲宽限期 10 秒。设为 `false` 可跳过检测和自动持锁。[策略判定](../ubuntu/README.md#按主机策略防睡眠) |
 | `mcp.host` / `mcp.port` | 随包配置为 `lan:8787`，启动时选择已连接物理网卡上唯一的 RFC 1918 地址。也可显式指定私网或回环 IPv4。旧配置缺少 `host` 时沿用回环地址。[MCP 部署](mcp.md) |
 | `image_jobs.max_pending_tasks` | 8，Bridge 服务共享队列允许的最大活跃任务数，取正整数。升级时可把原 `mcp.max_pending_tasks` 的值移到此处。加载时优先使用新键，其次读取原键。 |
+| `openai_images.enabled` | `false`。设为 `true` 后，同一 Bridge 监听提供可信内网免密的模型列表和生图接口。 |
+| `openai_images.wait_timeout_seconds` | 120 秒，取 1–1200 的整数。控制 OpenAI Images 在受理任务后同步等待的时长。[OpenAI Images 接入](openai-images.md) |
 
 原生工作流与调用方凭据配置见[任务接口部署](native-jobs.md)。
 

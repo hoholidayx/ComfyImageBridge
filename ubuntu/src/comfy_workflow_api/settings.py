@@ -64,6 +64,12 @@ def load_settings(root):
     max_pending = image_jobs.setdefault('max_pending_tasks', legacy_limit)
     if type(max_pending) is not int or max_pending < 1:
         raise ValueError('image_jobs.max_pending_tasks must be a positive integer')
+    openai_images = settings.setdefault('openai_images', {})
+    if not isinstance(openai_images, dict) or type(openai_images.setdefault('enabled', False)) is not bool:
+        raise ValueError('openai_images.enabled must be a boolean')
+    image_wait = openai_images.setdefault('wait_timeout_seconds', 120)
+    if type(image_wait) is not int or not 1 <= image_wait <= 1200:
+        raise ValueError('openai_images.wait_timeout_seconds must be an integer from 1 to 1200')
     omni = settings.setdefault('omni', {})
     if not isinstance(omni, dict) or type(omni.setdefault('enabled', False)) is not bool:
         raise ValueError('omni.enabled must be a boolean')

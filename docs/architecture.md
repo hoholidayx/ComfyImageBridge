@@ -21,7 +21,7 @@ Bridge 先核对已派发任务，再按收单顺序处理等待项。Omni 排�
 | 谁负责 | 代码 | 职责 |
 | --- | --- | --- |
 | Bridge 服务 | `server.py` | 组装 HTTP 路由和健康检查，管理共享 worker 和定时清理 |
-| MCP 适配层 | `mcp_server.py` | 校验 MCP 输入并转换工具响应 |
+| 生图协议适配 | `mcp_server.py`、`openai_images.py` | 校验协议输入并将共享任务结果转换为 MCP 或 OpenAI Images 响应 |
 | 生图任务 | `image_jobs.py`、`generation.py`、`seed_policy.py` | 请求去重、持久化队列、编辑 seed 分配、编译、单次提交、进度核对和 PNG 回收 |
 | 共享工作流 | `snapshots.py`、`compiler.py`、`client.py` | 校验 uni 快照、生成执行图、访问 ComfyUI HTTP 接口，供用户任务和运维烟测共同使用 |
 | 运行时适配 | `backend.py` 的 `GenerationRuntime`、`operations/runtime.py` | 为任务提供就绪判断、提交保护、取图保护和实例退役证据 |
@@ -37,7 +37,7 @@ Ubuntu 的 `operations/sleep_policy.py` 负责识别当前定时休眠，`operat
 
 ## OpenAI Images 兼容入口
 
-计划把 `/v1/images/generations` 和 `/v1/images/edits` 放在 `openai_images.py`，由 `server.py` 和 `/healthz` 一起注册 HTTP 路由。兼容层负责参数映射、错误响应和请求内的有界等待，复用同一 `ImageJobs` 实例、队列上限和 worker。等待出图的 HTTP 请求需要独立并发上限，为 MCP 的提交和查询保留容量。ComfyUI 特有工作流继续通过原生工具暴露。当前图片业务入口是 `/mcp`。Omni 使用原生任务接口。
+启用 `openai_images.enabled` 后，`server.py` 注册模型列表、文生图和编辑路由。兼容层复用 MCP 的 `ImageJobs`、SQLite、队列上限和 worker，在 HTTP 请求内有界等待 PNG。文生图和编辑的 HTTP 请求合计最多两个，为 MCP 提交和查询留出处理容量。HTTP 超时和断线后，已受理任务继续执行。相同幂等键和输入可用来续等或取回原结果。[OpenAI Images 接入](openai-images.md)
 
 ## 参数与快照
 

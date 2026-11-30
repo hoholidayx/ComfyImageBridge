@@ -42,7 +42,7 @@ class _CheckHTTPHeaders:
         await self.app(scope, receive, send)
 
 
-def create_app(jobs, *, host, port, run_worker=None, native_jobs=None, clients=None):
+def create_app(jobs, *, host, port, run_worker=None, native_jobs=None, clients=None, openai_images_wait=None):
     """Assemble the HTTP routes and manage their shared worker."""
     if run_worker is None:
         run_worker = jobs.run
@@ -80,6 +80,9 @@ def create_app(jobs, *, host, port, run_worker=None, native_jobs=None, clients=N
         Route('/healthz', health, methods=['GET']),
         Route(MCP_PATH, mcp_app),
     ]
+    if openai_images_wait is not None:
+        from .openai_images import routes as openai_images_routes
+        routes.extend(openai_images_routes(jobs, worker_ready, wait_timeout=openai_images_wait))
     if native_jobs is not None:
         from .gateway.http import routes as native_routes
         routes.extend(native_routes(native_jobs, clients, worker_ready))
@@ -95,6 +98,10 @@ def create_managed_app(root, base_url, *, host, port):
     api = WorkflowAPI(root=root, base_url=base_url)
     jobs = ImageJobs(api)
     worker_lifespan = partial(automatic_cleanup, api)
+    run_worker = partial(jobs.run, worker_lifespan=worker_lifespan)
+    openai_images = api.settings['openai_images']
+    openai_images_wait = openai_images['wait_timeout_seconds'] if openai_images['enabled'] else None
+    native_jobs = clients = None
     if api.settings['omni']['enabled']:
         from .gateway.jobs import Jobs
         from .settings import gateway_clients
@@ -105,8 +112,8 @@ def create_managed_app(root, base_url, *, host, port):
         runners = [OmniRunner(api), OmniMultirefRunner(api)]
         native_jobs = Jobs(api.data, runners, api.settings['gateway']['max_pending_tasks'])
         run_worker = partial(jobs.run, worker_lifespan=worker_lifespan, tick=partial(native_jobs.tick, jobs))
-        return create_app(jobs, host=host, port=port, run_worker=run_worker, native_jobs=native_jobs, clients=clients)
-    return create_app(jobs, host=host, port=port, run_worker=partial(jobs.run, worker_lifespan=worker_lifespan))
+    return create_app(jobs, host=host, port=port, run_worker=run_worker, native_jobs=native_jobs, clients=clients,
+                      openai_images_wait=openai_images_wait)
 
 
 def main(argv=None):

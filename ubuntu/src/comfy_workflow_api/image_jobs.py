@@ -190,14 +190,15 @@ class ImageJobs:
     def _admission_ready(self, instance_id):
         return self.api.runtime.admission_ready(instance_id, self.readiness)
 
-    def submit(self, request_id, prompt, preset=None, size='auto', seed=None, images=()):
+    def submit(self, request_id, prompt, preset=None, size='auto', seed=None, images=(), *, idempotency_context=None):
         task_id = _task_id(request_id)
         images = tuple(images)
         payload = _request(prompt, DEFAULT_PRESET if preset is None else preset, size, seed, images)
         request = json.dumps(payload, sort_keys=True)
-        fingerprint = hashlib.sha256(request.encode()).hexdigest()
+        identity = request if idempotency_context is None else json.dumps([payload, idempotency_context], sort_keys=True)
+        fingerprint = hashlib.sha256(identity.encode()).hexdigest()
         fingerprints = {fingerprint}
-        if preset is None:
+        if preset is None and idempotency_context is None:
             # Before 0.8.1 an omitted preset was persisted as fast.
             legacy = json.dumps({**payload, 'preset': 'fast'}, sort_keys=True)
             fingerprints.add(hashlib.sha256(legacy.encode()).hexdigest())
@@ -235,16 +236,19 @@ class ImageJobs:
             raise ImageJobError('task_not_found', 'Image task was not found')
         return self._public(row)
 
-    def result(self, task_id):
+    def result(self, task_id, *, include_created=False):
         with self._db() as db:
-            row = db.execute('SELECT state, result, png FROM jobs WHERE task_id=?', (_task_id(task_id),)).fetchone()
+            row = db.execute('SELECT state, result, png, ended FROM jobs WHERE task_id=?', (_task_id(task_id),)).fetchone()
         if row is None:
             raise ImageJobError('task_not_found', 'Image task was not found')
         if row['state'] == 'expired':
             raise ImageJobError('result_expired', 'Image result has expired')
         if row['state'] != 'completed':
             raise ImageJobError('result_not_ready', 'Image result is unavailable for this task state')
-        return json.loads(row['result']), row['png']
+        metadata = json.loads(row['result'])
+        if include_created:
+            metadata['created'] = int(row['ended'])
+        return metadata, row['png']
 
     def _seed_exclusions(self, db, request):
         forbidden = set()

@@ -12,6 +12,10 @@ port = 8787
 [image_jobs]
 max_pending_tasks = 8
 
+[openai_images]
+enabled = false
+wait_timeout_seconds = 120
+
 [gateway]
 max_pending_tasks = 8
 # [gateway.client_tokens]

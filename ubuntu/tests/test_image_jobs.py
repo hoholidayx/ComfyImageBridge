@@ -55,8 +55,8 @@ class FakeComfyUI:
             return ROBOT
         raise AssertionError(path)
 
-    def complete(self, with_output=True):
-        prompt_id = self.posts[-1]['prompt_id']
+    def complete(self, with_output=True, *, prompt_id=None):
+        prompt_id = prompt_id or self.posts[-1]['prompt_id']
         outputs = {'save': {'images': [{'filename': 'robot.png', 'subfolder': '', 'type': 'output'}]}}
         self.histories[prompt_id] = {
             'status': {'completed': True, 'status_str': 'success'},
