@@ -1,5 +1,26 @@
 # Ubuntu MCP 上线与实机验收
 
+## 2026-12-01 · Bridge 0.12.0 原生 stdio 与共享 worker
+
+北京时间 23:35，Ubuntu 正式实例从 `0.11.0 / 67e88d5` 切换到已推送至 `main` 的固定提交 `bcfc4f7`。切换前两次确认 Qwen、H3 和 ComfyUI 队列为空。新目录使用 Python 3.12.3，按锁文件安装非 editable wheel。目标机共运行 338 项离线测试，336 项通过，两项 H3 视频用例因缺少 FFmpeg 命令行工具跳过，工作流快照校验通过。
+
+旧 HTTP 停止后，单独启动 stdio 完成工具发现并拉起 worker。当时 HTTP 端口空闲。随后启动 HTTP，确认它复用同一 worker。从开始停止旧版到新 HTTP 健康共 1.94 秒。独立 SSH 会话复核进程身份、监听、会话与进程组、标准流和 SIGHUP 状态。ComfyUI 沿用原进程和渲染就绪凭据。
+
+Mac 分别通过 SSH stdio 和局域网 Streamable HTTP 进行以下四次请求。每条任务均在另一种传输上按原 ID 重放、续查并取图。两端解码的 512×512 PNG 字节、回执 SHA-256 和 ComfyUI 输出一致。修改提示词重放均返回 `request_conflict`。
+
+| 档位 | 请求 | 首次提交 | 核对的 ComfyUI 执行记录 |
+| --- | --- | --- | --- |
+| `fast` | 文生图 | stdio 同步等待 1 秒超时，HTTP 按原 ID 取图 | 6 步，启用 LoRA，0 张参考图 |
+| `fast` | 双参考图编辑 | HTTP 异步提交 | 6 步，启用 LoRA，2 张参考图 |
+| 省略 `preset` | 文生图 | HTTP 同步取图 | 40 步，关闭 LoRA，0 张参考图 |
+| 省略 `preset` | 双参考图编辑 | stdio 同步取图 | 40 步，关闭 LoRA，2 张参考图 |
+
+四次实际推理均使用原生 KSampler、Euler/simple、CFG 1、denoise 1。编辑的第一张参考图来自同档文生图，第二张为合成色板，实际上传顺序及内容哈希均已核对。[接入与回滚](mcp.md)
+
+OpenAI Images 的 `quality=low` 文生图通过同键重放，并用响应中的任务 ID 从 stdio 取回相同的 PNG。H3 原生入口提交一条合成首尾帧任务，按同一幂等键重放并找回原任务。共享 worker 完成派发，MP4 的响应哈希、回执和 ComfyUI 执行记录一致，使用目标机已有的 PyAV 解码得到 768×448、124 帧、24 fps。升级前两条 H3 成片也通过取片和哈希核对。
+
+验收后按 ID 清理六条合成任务的素材、产物、执行历史和任务记录。逐项对比切换前备份，原有 136 条 Qwen 记录和两条 H3 记录的状态及结果一致。向已核实身份的 HTTP 进程和 worker 分别发送 SIGHUP 后，两者保持原 PID 和健康状态。23:43 复核时三处队列均无在途任务，ComfyUI 渲染就绪。
+
 ## 2026-12-01 · Bridge 0.11.0 与 H3 Omni 音视频参考
 
 Ubuntu 正式实例从 `a4dca5d` 切换到固定检出 `67e88d5`，从锁文件安装非 editable wheel，沿用上一版的监听地址、任务库和 ComfyUI 实例。切换后从独立连接确认 Bridge 监听归属、SIGHUP 处理、`/healthz`、Images 模型列表和 MCP 三个工具。两条旧 H3 任务的取片响应哈希标头与原回执一致。
