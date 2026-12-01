@@ -1,9 +1,10 @@
-"""The optional Streamable HTTP adapter for persistent single-image jobs."""
+"""MCP tools for persistent image jobs, shared by HTTP and stdio."""
 import asyncio
 import base64
 import json
 from typing import Literal
 
+import anyio
 from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.server.transport_security import TransportSecuritySettings
@@ -17,6 +18,7 @@ from ...workflows.qwen_uni.jobs.request import (
 )
 from ...media_input import decode_pngs
 from ...version import VERSION
+from .mcp_slots import CallSlots
 
 
 MCP_PATH = '/mcp'
@@ -67,10 +69,10 @@ def _error(code, message, *, job=None):
     return _structured(data, error=True)
 
 
-def create_mcp_app(jobs, *, name, worker_ready, hosts, origins):
-    """Expose image tools over Streamable HTTP using the supplied queue."""
-    upload_slots = asyncio.Semaphore(2)
-    generate_slots = asyncio.BoundedSemaphore(2)
+def create_mcp_server(jobs, *, name, worker_ready):
+    home = getattr(jobs, 'home', None)
+    upload_slots = CallSlots(home, 'upload')
+    generate_slots = CallSlots(home, 'generate')
 
     def enqueue(request):
         try:
@@ -83,10 +85,14 @@ def create_mcp_app(jobs, *, name, worker_ready, hosts, origins):
                            request.size, request.seed, images)
 
     async def accept(request):
-        if not worker_ready():
-            raise ImageJobError('worker_unavailable', 'Image job worker is unavailable')
-        async with upload_slots:
-            return await asyncio.to_thread(enqueue, request)
+        while True:
+            if not worker_ready():
+                raise ImageJobError('worker_unavailable', 'Image job worker is unavailable')
+            with upload_slots.claim() as acquired:
+                if acquired:
+                    # Retain the slot until decoding/admission finishes, even on client cancellation.
+                    return await anyio.to_thread.run_sync(enqueue, request)
+            await asyncio.sleep(.05)
 
     def fetch_png(task_id):
         metadata, png = jobs.result(task_id)
@@ -108,9 +114,9 @@ def create_mcp_app(jobs, *, name, worker_ready, hosts, origins):
 
     async def generate(ctx, args):
         request = _GenerateArguments.model_validate(args)
-        if generate_slots.locked():
-            return _error('image_concurrency_limited', 'Too many synchronous image calls. Retry with the same request ID')
-        async with generate_slots:
+        with generate_slots.claim() as acquired:
+            if not acquired:
+                return _error('image_concurrency_limited', 'Too many synchronous image calls. Retry with the same request ID')
             job = await accept(request)
             task_id = job['task_id']
             try:
@@ -163,9 +169,12 @@ def create_mcp_app(jobs, *, name, worker_ready, hosts, origins):
         except ValidationError:
             return _error('invalid_request', 'Arguments do not match the image tool schema')
 
-    server = Server(name, version=VERSION, instructions=SERVER_INSTRUCTIONS,
-                    on_list_tools=list_tools, on_call_tool=call_tool,
-                    get_tool_input_schema=input_schema)
+    return Server(name, version=VERSION, instructions=SERVER_INSTRUCTIONS,
+                  on_list_tools=list_tools, on_call_tool=call_tool, get_tool_input_schema=input_schema)
+
+
+def create_mcp_app(jobs, *, name, worker_ready, hosts, origins):
+    server = create_mcp_server(jobs, name=name, worker_ready=worker_ready)
     return server.streamable_http_app(
         streamable_http_path=MCP_PATH, json_response=True, stateless_http=True, max_request_body_size=MAX_HTTP_BODY,
         transport_security=TransportSecuritySettings(allowed_hosts=hosts, allowed_origins=origins),

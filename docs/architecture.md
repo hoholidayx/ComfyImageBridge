@@ -2,7 +2,7 @@
 
 ## 网关与工作流模块
 
-Ubuntu 运行一个 Bridge HTTP 应用。`gateway/bootstrap.py` 装配服务，`gateway/app.py` 管理 HTTP 和 worker 生命周期。三个协议位于 `gateway/protocols/`。MCP 与 OpenAI Images 共用 `workflows/qwen_uni/jobs/`，原生任务由 `gateway/native/` 受理。两套任务库分别持久化受理和恢复信息，ComfyUI 的 `/prompt` 接收实际执行图。
+Ubuntu 的 Bridge HTTP 应用与每个 stdio 子进程分别装配协议。HTTP MCP 和 stdio 共用同一份 MCP Server 定义。两者与 OpenAI Images 通过 `workflows/qwen_uni/jobs/` 访问同一 SQLite 队列，H3 原生任务由 `gateway/native/` 受理。独立的 `gateway/worker.py` 持有数据目录的 worker 锁，恢复任务、协调两套队列并向 ComfyUI 的 `/prompt` 提交执行图。
 
 `workflows/qwen_uni/` 管理 UNI 编译、执行、采样和结果保留。执行器从已保存的有效请求提供实际 seed。生图队列在提交前记录 prompt ID、固定结果，并用原 ID 续查。Qwen 快照位于 `ubuntu/workflows/`。
 
@@ -34,7 +34,7 @@ MCP 接单时先检查就绪。worker 即将提交时，在准入锁内重新核
 
 运维烟测读取并校验当前快照，使用独立的 prompt ID、输出目录和回执。就绪检查读取当前进程与监听归属、恢复纪元、成功烟测及后续失效记录。旧回执仍可读取，新回执省去源码指纹。受保护的 ComfyUI 启动脚本和依赖文件仍在启动前后核对。
 
-任务取图时的清理在结果保护锁内进行。Bridge 服务将周期清理绑定到持有单实例锁的 worker，服务退出时会等待清理线程结束。完整清理协调任务保留、批次回收、退役回执和日志轮转。
+任务取图时的清理在结果保护锁内进行。持有单实例锁的 worker 负责周期清理，停止 worker 时会等待清理线程结束。完整清理协调任务保留、批次回收、退役回执和日志轮转。
 
 ## OpenAI Images 兼容入口
 

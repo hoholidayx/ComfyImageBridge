@@ -46,3 +46,15 @@ def cleanup_lock(data):
     with (data / '.cleanup.lock').open('a') as stream:
         fcntl.flock(stream, fcntl.LOCK_EX)
         yield
+
+
+@contextmanager
+def try_file_lock(path, *, shared=False):
+    # Closing only this descriptor preserves locks inherited by a guarded child.
+    with path.open('ab') as lock:
+        try:
+            fcntl.flock(lock, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield None
+        else:
+            yield lock

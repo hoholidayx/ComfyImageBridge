@@ -12,6 +12,7 @@ import socket
 import struct
 import subprocess
 import sys
+from threading import Thread
 import time
 
 from .listener import mcp_bind_host
@@ -23,7 +24,21 @@ from ...storage import now, read_json, write_json
 PROC = Path('/proc')
 NOHUP = '/usr/bin/nohup'
 START_SECONDS = 20
+WORKER_START_SECONDS = 20
 STOP_SECONDS = 120
+
+
+def reap_on_exit(process):
+    # A frontend can outlive a detached child that was stopped by another manager.
+    Thread(target=process.wait, name='bridge-child-wait', daemon=True).start()
+
+
+@contextmanager
+def control_lock(directory):
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (directory/'control.lock').open('a') as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        yield
 
 
 def listeners(port):
@@ -123,12 +138,8 @@ class ServiceControl:
         return [str(self.root/'.venv/bin/python'), '-m', module,
                 '--root', str(self.root), '--host', host, '--port', str(port)]
 
-    @contextmanager
     def lock(self):
-        self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with (self.directory/'control.lock').open('a') as stream:
-            fcntl.flock(stream, fcntl.LOCK_EX)
-            yield
+        return control_lock(self.directory)
 
     def saved(self):
         try:
@@ -191,7 +202,8 @@ class ServiceControl:
         with self.log.open('ab', buffering=0) as log:
             process = subprocess.Popen([NOHUP, *command], cwd=self.root, stdin=subprocess.DEVNULL,
                                        stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-        deadline = time.monotonic() + START_SECONDS
+        reap_on_exit(process)
+        deadline = time.monotonic() + WORKER_START_SECONDS + START_SECONDS
         saved = None
         while time.monotonic() < deadline:
             if process.poll() is not None:

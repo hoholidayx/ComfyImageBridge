@@ -2,7 +2,7 @@
 
 这是运行在 ComfyUI 同一台 Ubuntu 主机上的独立包。提供 Qwen UNI 的 MCP 生图和可选的 OpenAI Images 兼容接口、H3 Omni 的原生 HTTP 任务接口，以及 Python SDK、JSON CLI 和本机运维。[原生任务接口](../docs/native-jobs.md) · [OpenAI Images 接入](../docs/openai-images.md)
 
-本包不安装 PyTorch、ROCm 或 ComfyUI，不复制模型、用户图片、历史任务、原机启动脚本，也不新增 HTTP 常驻服务。
+工作流 SDK 使用独立的 Python 环境，ComfyUI、模型和 GPU 依赖由原部署提供。安装 `mcp` extra 后，Ubuntu 宿主可通过原生 stdio 启动连接，也可部署 HTTP 监听供内网客户端使用。两个入口共用独立后台 worker。[MCP 客户端配置与启停](../docs/mcp.md)
 
 ## 安装与配置
 
@@ -156,7 +156,8 @@ data/
 ├── runs/<task_id>/       # 请求、快照、执行图、提交回执、历史、结果、日志、outputs/
 ├── batches/<task_id>/
 ├── comfyui-service/     # 服务状态、日志与烟测记录
-├── mcp-service/        # MCP 进程状态和日志
+├── mcp-service/        # HTTP 进程状态和日志
+├── bridge-worker/      # HTTP/stdio 共享 worker 的状态和日志
 ├── image-jobs/         # MCP 请求、图片与 seed 来源的 SQLite 数据库
 └── sleep-guard/         # supervisor、lease、运行观测
 ```
@@ -178,7 +179,7 @@ uv run comfy-workflow cleanup
 | 普通日志 | MCP、ComfyUI、预检、防睡眠、清理日志及任务日志，每份 8 MiB，每个日志保留 3 份归档。轮转保留当前文件的 inode，持续写入的进程可继续使用已打开的描述符。每次归档最近一个分片，检查间隔内允许临时超限。复制并截短的瞬间可能丢失并发写入的少量日志。 |
 | 其他 | 就绪烟测按最近 10 份管理。硬件监控已发送邮件保留 30 天，内核去重游标保留 7 天。监控标准输出由系统 journal 管理。人工保存的验收报告、图片及旧版运维回执由维护者管理。 |
 
-`retention.auto_cleanup` 默认开启。MCP 工作进程启动时执行维护，随后每 5 分钟检查一次，即使没有成功任务也会执行。SDK 成功取图也会触发任务数量清理。关闭 `auto_cleanup` 可停用自动文件维护，MCP 数据库仍按 `max_tasks` 淘汰图片。只运行 SDK 或停用 MCP 时，可用上方 CLI 执行完整维护。队列不可读取时推迟任务删除，本机日志仍可轮转。配置项见[配置说明](../docs/configuration.md)。
+`retention.auto_cleanup` 默认开启。共享 worker 启动时执行维护，随后每 5 分钟检查一次，即使没有成功任务也会执行。SDK 成功取图也会触发任务数量清理。关闭 `auto_cleanup` 可停用自动文件维护，MCP 数据库仍按 `max_tasks` 淘汰图片。只运行 SDK 或已停止共享 worker 时，可用上方 CLI 执行完整维护。队列不可读取时推迟任务删除，本机日志仍可轮转。配置项见[配置说明](../docs/configuration.md)。
 
 ### 按主机策略防睡眠
 

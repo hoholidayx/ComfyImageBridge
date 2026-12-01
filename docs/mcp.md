@@ -1,6 +1,6 @@
 # MCP 生图部署与接入
 
-`/mcp` 提供 Qwen UNI 文生图和有序参考图编辑，支持单次调用等待出图与后台提交。支持服务说明的 MCP 客户端会在连接时看到工具用途和续查方法。使用 OpenAI SDK 可连接启用后的 `/v1`，所有生图入口共用同一个队列。[OpenAI Images 接入](openai-images.md)
+Streamable HTTP 的 `/mcp` 与 Ubuntu 原生 stdio 提供同一组 Qwen UNI 工具，支持单次调用等待出图、后台提交和有序参考图编辑。使用 OpenAI SDK 可连接启用后的 `/v1`，所有生图入口共用同一个队列。[OpenAI Images 接入](openai-images.md)
 
 H3 Omni 视频使用同一 Bridge 的 `/api/v1/jobs`。调用方需要独立的 Bearer 凭据，提交时保存 `Idempotency-Key`，断线后按原任务 ID 或 `request_key` 续查。图片、音频、视频参考的可用范围取决于该实例的版本与配置。[H3 原生任务接口](native-jobs.md)
 
@@ -14,7 +14,7 @@ scripts/mcp-service.sh start
 scripts/mcp-service.sh status
 ```
 
-`scripts/mcp-service.sh` 也提供 `stop` 和 `restart`。运行记录和日志位于 `<data_dir>/mcp-service/`。启动 MCP 时检查自身的 PID、监听归属和 `/healthz`。停止 MCP 会等待正在处理的后端调用收尾。等待超过 120 秒时，脚本返回超时，可用 `status` 和日志继续检查。ComfyUI 就绪由 `scripts/comfyui-service.sh status` 单独检查。
+`scripts/mcp-service.sh` 管理 HTTP 监听，支持 `start`、`stop`、`restart` 和 `status`。运行记录和日志位于 `<data_dir>/mcp-service/`。启动时验证 PID、监听归属和 `/healthz`。停止 HTTP 后，其他 stdio 会话和后台 worker 继续运行。ComfyUI 就绪由 `scripts/comfyui-service.sh status` 单独检查。
 
 ```toml
 [mcp]
@@ -28,6 +28,32 @@ max_pending_tasks = 8
 `lan` 在启动时选择已连接的物理网卡上唯一的 RFC 1918 IPv4。多地址、桥接网卡或 VLAN 环境可直接填写指定的私网 IP，可用 `ip -br -4 addr` 查看。已运行的 MCP 用 `scripts/mcp-service.sh restart` 应用设置。`status` 中的 `host` 是实际绑定的地址，`owned_listener` 和 `healthy` 均应为 `true`。ComfyUI 仍使用本机回环端口 8188。
 
 客户端使用 `http://<Ubuntu 内网地址>:8787/mcp` 通过局域网直连。可先从客户端机器用 `curl --noproxy '*' http://<Ubuntu 内网地址>:8787/healthz` 检查 Bridge 的 HTTP 与 worker，再用下文的默认命令发现工具。`/mcp` 使用明文 HTTP、免凭据，校验 Host 与浏览器 Origin。可访问该入口的设备均可提交生图任务，持有任务 ID 即可查询和取图。
+
+## Ubuntu 原生 stdio
+
+在 ComfyUI 所在的 Ubuntu 上安装同一固定检出和 `mcp` extra。宿主用部署账号启动前台子进程，以 stdin/stdout 交换 MCP 消息，日志写入 stderr。下面将 `/opt/comfybridge/ubuntu` 作为部署目录示例。
+
+```json
+{
+  "mcpServers": {
+    "comfy-image": {
+      "command": "/opt/comfybridge/ubuntu/.venv/bin/comfy-image-mcp",
+      "args": ["--transport", "stdio", "--root", "/opt/comfybridge/ubuntu"]
+    }
+  }
+}
+```
+
+默认读取部署目录的 `config/settings.toml`。使用私有配置时，在宿主的 `env` 里设置绝对路径 `COMFY_BRIDGE_CONFIG`，HTTP 和 worker 管理命令使用同一配置。stdio 在 HTTP 停止时也可启动。首个连接会拉起或复用后台 worker，可为宿主预留 30 秒启动时间。已有任务也会恢复处理。
+
+stdio 输入每行是一条 UTF-8 JSON-RPC 消息，最大 48 MiB。超限会关闭当前会话，诊断写入 stderr。宿主取消工具调用或关闭 stdin 会释放本次等待，已受理任务仍由 worker 执行。以原任务 ID 重连任一传输即可续查。
+
+## 共享 worker 与切换
+
+- 在部署目录执行 `scripts/bridge-worker.sh status` 查看 `healthy`、`lock_owner`、进程身份和日志位置。脚本支持 `start`、`stop`、`restart`。状态与轮转日志位于 `<data_dir>/bridge-worker/`。worker 独占 `image-jobs/worker.lock`，管理脚本按 Linux 内核锁归属、PID、启动标识和命令核对进程。
+- 关闭最后一个前端后，worker 继续运行。需要停整套 Bridge 时，暂停宿主重连、关闭 stdio 会话，停止 HTTP，再用同一检出的 worker 脚本停止 worker。再次建立 stdio 会话或启动 HTTP 会重新拉起 worker。
+- 从内置 worker 的旧版升级时，先暂停接入，等待 Qwen、H3 和 ComfyUI 队列排空，再用旧版脚本停 HTTP。确认锁释放，归档旧 HTTP 管理记录后切换固定检出。回滚时先停止新版前端和 worker，并确认 `lock_owner` 为 `null`，再用原检出、配置和同一数据目录启动。SQLite 和原有任务 ID 可直接沿用。
+- `lock_conflict` 表示实际锁持有者与当前部署记录不符。检查原检出、配置路径和持有进程，由其所属部署执行停止。`deployment_mismatch` 表示 worker 的执行配置已改变，待队列收尾后用同一检出重启 worker 并重连前端。`worker_unavailable` 时仍可查询已存任务和结果。
 
 ## 工具契约
 
@@ -65,11 +91,11 @@ ComfyUI 已完成但取图暂时失败时，服务在 `wait_timeout` 内重试�
 
 - 入队后默认等 60 秒，`wait_timeout_seconds` 可设为 1–120 的整数。将客户端的 MCP 调用超时和 HTTP 读取超时都设得更长，为提交与传输留出时间。
 - 等待超时返回 `image_wait_timeout`、`task_id` 和最近一次观察到的 `state`，已受理任务继续执行。收到超时或连接中断时，用原任务 ID 调用 `image_status` 和 `image_result`，或用原 `request_id` 和相同生图参数重调 `image_generate`。只调整等待时长也可续等。
-- 最多同时处理两个 `image_generate` 调用。`image_concurrency_limited` 表示同步名额已满，可稍后用原请求 ID 重试。后台提交和查询工具可继续使用。
+- 同一数据目录下，HTTP MCP 和所有 stdio 会话合计最多同时处理两个 `image_generate` 调用。参考图解码使用另外两个共享名额。`image_concurrency_limited` 表示同步名额已满，可稍后用原请求 ID 重试。后台提交和查询工具可继续使用。
 
 ## 自研框架侧
 
-将仓库的 [`comfy-image-mcp` Skill](../skills/comfy-image-mcp/SKILL.md) 目录放进客户端的 Skill 搜索路径，再配置 Streamable HTTP 的 `/mcp` 地址。Skill 指导模型用工具，后台跟踪和附件投递由宿主实现。
+将仓库的生图 Skill 目录放进客户端搜索路径，再配置 Streamable HTTP 地址或 Ubuntu stdio 启动命令。Skill 指导模型用工具，后台跟踪和附件投递由宿主实现。[客户端 Skill](../skills/comfy-image-mcp/SKILL.md)
 
 1. 保存调用归属的逻辑会话 ID 和生成的 `request_id`，把用户选定的会话附件按顺序解析成 PNG 字节。模型只选择提示词、档位、尺寸及附件引用。
 2. 用 MCP 客户端执行 `image_submit`。收到回执后保存 `task_id`，由框架后台用 `image_status` 观察状态；重连时恢复原 ID。提交响应丢失时沿用保存的请求 ID 和相同参数。
@@ -84,6 +110,13 @@ uv run --locked --extra mcp python examples/mcp_client.py --state-dir "$(mktemp 
 实际客户端可用 `--url` 显式连接部署好的 MCP 入口。该命令会提交真实生图请求。可重复传入 `--image` 指定有序参考图，也可传入 `--task-id` 续查已有任务。
 
 ## 独立验收
+
+在隔离的 Ubuntu 部署目录执行下列命令可验证 stdio 工具发现与未知任务查询。`--stdio-root` 和 `--url` 二选一。探测本身会建立 stdio 连接，依照该目录的配置启动或复用 worker。隔离验证须使用独立 `data_dir` 和测试配置。真实生图使用下文的 `--generate`，编辑还需 `--edit`。
+
+```bash
+/opt/comfybridge/ubuntu/.venv/bin/python /opt/comfybridge/ubuntu/examples/verify_image_mcp.py \
+  --stdio-root /opt/comfybridge/ubuntu
+```
 
 在生成命令中加 `--preset fast --edit` 可验证 fast 的文生图和图生图。省略 `--preset` 可验证服务端默认档位。
 

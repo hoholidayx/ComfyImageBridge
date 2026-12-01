@@ -1,4 +1,4 @@
-"""Run the Bridge HTTP service and its shared image worker."""
+"""Run the Bridge HTTP routes with a shared worker or an embedded job runner."""
 import asyncio
 from contextlib import asynccontextmanager
 import os
@@ -34,10 +34,9 @@ class _CheckHTTPHeaders:
         await self.app(scope, receive, send)
 
 
-def create_app(jobs, *, host, port, run_worker=None, native_jobs=None, clients=None, openai_images_wait=None):
-    """Assemble the HTTP routes and manage their shared worker."""
-    if run_worker is None:
-        run_worker = jobs.run
+def create_app(jobs, *, host, port, run_worker=None, shared_worker=None, native_jobs=None, clients=None,
+               openai_images_wait=None):
+    """Managed deployments attach to the same worker as the stdio frontends."""
     hosts = [f'{host}:{port}']
     if port == 80:
         hosts.append(host)
@@ -46,6 +45,8 @@ def create_app(jobs, *, host, port, run_worker=None, native_jobs=None, clients=N
     stop = Event()
 
     def worker_ready():
+        if shared_worker is not None:
+            return shared_worker.ready()
         return worker is not None and worker.is_alive() and not stop.is_set()
 
     async def health(_request):
@@ -59,8 +60,12 @@ def create_app(jobs, *, host, port, run_worker=None, native_jobs=None, clients=N
     async def lifespan(_application):
         nonlocal worker
         async with mcp_app.router.lifespan_context(mcp_app):
+            if shared_worker is not None:
+                await asyncio.to_thread(shared_worker.connect)
+                yield
+                return
             stop.clear()
-            worker = Thread(target=run_worker, args=(stop,), name='bridge-jobs')
+            worker = Thread(target=run_worker or jobs.run, args=(stop,), name='bridge-jobs')
             worker.start()
             try:
                 yield

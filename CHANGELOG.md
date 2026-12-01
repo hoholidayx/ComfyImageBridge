@@ -1,5 +1,11 @@
 # 变更记录
 
+## 0.12.0 · 原生 stdio 与共享 worker
+
+- Ubuntu 宿主可用 stdio 直接调用四个 Qwen UNI 工具。Streamable HTTP 仍是默认传输。同步调用与后台任务可跨连接、跨传输按原 ID 续查。
+- 首个入口启动独立 worker。HTTP 与多个 stdio 会话共用任务库、MCP 并发名额和 GPU 派发。关闭客户端或停止 HTTP 后，worker 继续处理任务。
+- 新增 `scripts/bridge-worker.sh` 管理 worker。验收脚本支持 `--stdio-root`，默认发现工具并查询未知任务。
+
 ## 0.11.0 · H3 Omni 音视频参考
 
 - H3 Omni 混合工作流可按部署配置接收独立 WAV、无声 MP4 或两者，沿用原生任务接口和收单恢复流程。

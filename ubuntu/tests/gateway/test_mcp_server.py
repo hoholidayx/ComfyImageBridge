@@ -26,7 +26,8 @@ if MCP_INSTALLED:
     from comfy_workflow_api.backend import GenerationRuntime
     from comfy_workflow_api.image_jobs import ImageJobError, ImageJobs
     from comfy_workflow_api.mcp_server import MAX_HTTP_BODY
-    from comfy_workflow_api.server import create_app, create_managed_app
+    from comfy_workflow_api.server import create_app
+    from comfy_workflow_api.gateway.worker import run_worker
 
 
 def png_bytes(color):
@@ -286,9 +287,14 @@ class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             shutil.copytree(ROOT/'config', root/'config')
-            with patch('comfy_workflow_api.operations.maintenance.cleanup.automatic_cleanup', maintenance):
-                app = create_managed_app(root, 'http://127.0.0.1:8188', host='127.0.0.1', port=8787)
-            async with app.router.lifespan_context(app):
-                self.assertTrue(await asyncio.to_thread(entered.wait, 3))
-                self.assertFalse(exited.is_set())
+            stop = Event()
+            with patch('comfy_workflow_api.gateway.worker.automatic_cleanup', maintenance), \
+                    patch('comfy_workflow_api.gateway.worker.WorkerControl.record'):
+                worker = asyncio.create_task(asyncio.to_thread(run_worker, root, stop))
+                try:
+                    self.assertTrue(await asyncio.to_thread(entered.wait, 3))
+                    self.assertFalse(exited.is_set())
+                finally:
+                    stop.set()
+                    await worker
             self.assertTrue(exited.is_set())

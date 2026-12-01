@@ -74,7 +74,8 @@ class OpenAIImagesTest(unittest.IsolatedAsyncioTestCase):
 
     def app(self, *, enabled=True, wait_timeout=2):
         self.api.settings['openai_images'].update(enabled=enabled, wait_timeout_seconds=wait_timeout)
-        with patch('comfy_workflow_api.api.WorkflowAPI', return_value=self.api):
+        with patch('comfy_workflow_api.gateway.bootstrap.WorkflowAPI', return_value=self.api), \
+                patch('comfy_workflow_api.gateway.bootstrap.WorkerControl', return_value=None):
             return create_managed_app(self.root, self.backend.base_url, host='127.0.0.1', port=8787)
 
     @asynccontextmanager

@@ -7,7 +7,7 @@ description: 用 ComfyImageBridge 的 MCP 进行 Qwen UNI 文生图和有序参�
 
 ## 连接
 
-使用宿主已配置的 Streamable HTTP MCP。直连时在可信内网使用 `http://<Ubuntu 内网地址>:8787/mcp`，以实际部署端口为准，无需凭据。通过工具发现查找 `image_generate`、`image_submit`、`image_status` 和 `image_result`，工具名可能带宿主配置的服务器前缀。
+使用宿主已配置的 MCP。可信内网可直连 `http://<Ubuntu 内网地址>:8787/mcp`，以实际部署端口为准。0.12.0 起，Ubuntu 宿主也可启动 `comfy-image-mcp --transport stdio --root <部署目录>`。两种传输共用任务 ID。通过工具发现查找 `image_generate`、`image_submit`、`image_status` 和 `image_result`，工具名可能带宿主配置的服务器前缀。
 
 ## 提交后继续会话
 

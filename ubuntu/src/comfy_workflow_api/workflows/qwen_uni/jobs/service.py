@@ -1,5 +1,5 @@
 """Durable single-image jobs shared by service adapters."""
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import fcntl
 import hashlib
 import json
@@ -19,6 +19,14 @@ from .store import ImageJobStore
 
 
 LOG = logging.getLogger('comfy_workflow_api.image_jobs')
+
+
+@contextmanager
+def worker_lock(home):
+    home.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (home / 'worker.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
 
 
 class ImageJobs:
@@ -254,22 +262,24 @@ class ImageJobs:
         return True
 
     def run(self, stop, *, worker_lifespan=nullcontext, tick=None):
+        with worker_lock(self.home):
+            self.run_locked(stop, worker_lifespan=worker_lifespan, tick=tick)
+
+    def run_locked(self, stop, *, worker_lifespan=nullcontext, tick=None):
+        """Recover and dispatch while the caller owns this data directory's worker lock."""
         tick = tick or self.tick
-        with (self.home / 'worker.lock').open('a') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            for job in self.store.results_to_unpin():
-                self._release_pin(job['backend_id'], job['error_code'])
-            # The worker may have been killed during input staging, before its temporary
-            # directory was closed. Its durable input copies are still in SQLite.
-            for folder in self.home.glob('submit-*'):
-                if folder.is_dir() and not folder.is_symlink():
-                    for path in folder.glob('*.png'):
-                        path.unlink()
-                    folder.rmdir()
-            with worker_lifespan():
-                while not stop.is_set():
-                    try:
-                        tick()
-                    except (OSError, sqlite3.Error):
-                        LOG.error('Unable to access image job storage; the worker will retry')
-                    stop.wait(self.poll_interval)
+        for job in self.store.results_to_unpin():
+            self._release_pin(job['backend_id'], job['error_code'])
+        # The durable input copies survive an interrupted staging directory.
+        for folder in self.home.glob('submit-*'):
+            if folder.is_dir() and not folder.is_symlink():
+                for path in folder.glob('*.png'):
+                    path.unlink()
+                folder.rmdir()
+        with worker_lifespan():
+            while not stop.is_set():
+                try:
+                    tick()
+                except (OSError, sqlite3.Error):
+                    LOG.error('Unable to access image job storage; the worker will retry')
+                stop.wait(self.poll_interval)

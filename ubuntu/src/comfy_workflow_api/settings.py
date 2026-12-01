@@ -6,6 +6,7 @@ import re
 import shutil
 import stat
 import tomllib
+from urllib.parse import urlsplit
 
 from .workflows.h3_omni import max_total_image_pixels
 
@@ -53,9 +54,21 @@ def service_paths(root, settings):
     return comfy, run, resolve_path(uv, root)
 
 
+def config_path(root):
+    return Path(os.environ.get('COMFY_BRIDGE_CONFIG') or Path(root)/'config/settings.toml').resolve()
+
+
+def bridge_base_url(settings):
+    value = settings.get('base_url')
+    target = urlsplit(value) if isinstance(value, str) else None
+    if (target is None or target.scheme != 'http' or target.hostname not in ('127.0.0.1', 'localhost', '::1')
+            or target.username is not None or target.query or target.fragment or target.port == 0):
+        raise ValueError('The Bridge service requires a configured loopback ComfyUI HTTP URL')
+    return value
+
+
 def load_settings(root):
-    config = os.environ.get('COMFY_BRIDGE_CONFIG')
-    settings = tomllib.loads((Path(config) if config else Path(root)/'config/settings.toml').read_text())
+    settings = tomllib.loads(config_path(root).read_text())
     comfy, _, _ = service_paths(root, settings)
     settings['data_dir'] = str(resolve_path(settings.get('data_dir', 'data'), root))
     image_jobs = settings.setdefault('image_jobs', {})

@@ -1,6 +1,6 @@
 # 故障排查
 
-先用 `scripts/mcp-service.sh status` 和 `/healthz` 检查 Bridge 进程与 worker，再用 `scripts/comfyui-service.sh status` 检查 ComfyUI 渲染就绪。提交结果不确定时，生图沿用原任务 UUID，H3 沿用原任务 ID 或提交时保存的 `request_key`。[MCP 接入](mcp.md) · [H3 请求与恢复](native-jobs.md#请求与恢复)
+stdio 和 HTTP 生图先用 `scripts/bridge-worker.sh status` 检查共享 worker，再用 `scripts/comfyui-service.sh status` 检查 ComfyUI 渲染就绪。HTTP 监听另查 `scripts/mcp-service.sh status` 和 `/healthz`。提交结果不确定时，生图沿用原任务 UUID，H3 沿用原任务 ID 或提交时保存的 `request_key`。[MCP 接入](mcp.md) · [H3 请求与恢复](native-jobs.md#请求与恢复)
 
 ## HTTP 正常但不出图
 

@@ -42,7 +42,7 @@ max_total_image_pixels = 48_000_000
 
 新提交使用被关闭的音视频参考或超出启用尺寸时，返回 `400 invalid_request`。关闭能力前已受理的等待任务，以及派发时发现所需节点或输入槽不可用的任务，记为 `failed/workflow_unavailable`。已有回执、在途任务状态和已完成的成片仍可查询。
 
-构建后的离线验收运行 `ubuntu/.venv/bin/python ubuntu/scripts/check.py`。人员确认原 ComfyUI 就绪后，管理 Bridge 用 `ubuntu/scripts/mcp-service.sh start`、`status`、`stop`、`restart`。切换版本前先处理在途任务，CLI 指定所检出的 `ubuntu/` 为 `--root`。使用 `scripts/comfyui-service.sh status` 复核当前实例的渲染就绪，并按版本涉及的工作流运行实机验收。
+构建后的离线验收运行 `ubuntu/.venv/bin/python ubuntu/scripts/check.py`。人员确认原 ComfyUI 就绪后，用 `ubuntu/scripts/mcp-service.sh` 管理 HTTP，用 `ubuntu/scripts/bridge-worker.sh` 管理 Qwen/H3 共享 worker。两者均支持 `start`、`status`、`stop`、`restart`。切换版本前处理在途任务，CLI 指定所检出的 `ubuntu/` 为 `--root`。使用 `scripts/comfyui-service.sh status` 复核渲染就绪。[共享 worker 与切换](mcp.md#共享-worker-与切换)
 
 Omni 依赖目标 ComfyUI 已装的对应节点与模型权重、可读 AMD 温控和任务级取消。取片使用现有 `ffprobe`，缺少时使用配置中 ComfyUI 环境自带的 PyAV。包的依赖、工作流和代码从同一检出生成。
 

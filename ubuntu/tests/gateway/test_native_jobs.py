@@ -1,16 +1,18 @@
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from threading import Barrier
+from threading import Barrier, Event
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from comfy_workflow_api.backend import BackendBusy
 from comfy_workflow_api.gateway.dispatch import dispatch_tick, gpu_slot
 from comfy_workflow_api.gateway.native.jobs import JobError, Jobs
+from comfy_workflow_api.gateway.worker import run_worker
 
 
 class TaskRunner:
@@ -67,6 +69,23 @@ class NativeJobsTests(unittest.TestCase):
         dispatch_tick(self.images, self.jobs)
         dispatch_tick(self.images, self.jobs)
         self.assertEqual([job[0] for job in self.runner.dispatched], [one['task_id'], two['task_id']])
+
+    def test_standalone_worker_dispatches_existing_native_queue_without_http(self):
+        task = self.submit()
+        config = self.root/'worker.toml'
+        config.write_text('data_dir="."\nbase_url="http://127.0.0.1:1"\nrequest_timeout=1\n'
+                          'poll_interval=0.01\nwait_timeout=2\n[retention]\nauto_cleanup=false\n'
+                          '[omni]\nenabled=true\ngpu_pci="0000:00:00.0"\n')
+        stop = Event()
+        with patch.dict(os.environ, {'COMFY_BRIDGE_CONFIG': str(config)}), \
+                patch('comfy_workflow_api.workflows.h3_omni.multiref.OmniMultirefRunner',
+                      return_value=Mock(workflow='fixture-multiref')), \
+                patch('comfy_workflow_api.workflows.h3_omni.runner.OmniRunner', return_value=self.runner), \
+                patch('comfy_workflow_api.gateway.worker.WorkerControl.record'), \
+                patch.object(stop, 'wait', side_effect=lambda _: stop.set()):
+            run_worker(self.root, stop)
+        self.assertEqual([row[0] for row in self.runner.dispatched], [task['task_id']])
+        self.assertEqual(self.jobs.status('client', task['task_id'])['state'], 'dispatching')
 
     def test_idempotency_ownership_capacity_and_cancel(self):
         one = self.submit()

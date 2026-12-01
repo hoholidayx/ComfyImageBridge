@@ -8,7 +8,7 @@ Ubuntu 使用自己的 Python 3.12 环境和 `uv.lock`。MCP 是可选依赖，�
 
 ## 接入
 
-生图客户端连接 `http://<Ubuntu 内网地址>:<端口>/mcp`。用 `image_generate` 在一次调用中等待并取回 PNG，或用 `image_submit` 提交后台任务，再调用 `image_status` 和 `image_result`。两个入口都支持文生图和最多 10 张有序参考图的编辑。
+内网客户端连接 `http://<Ubuntu 内网地址>:<端口>/mcp`。Ubuntu 上的宿主也可用 `comfy-image-mcp --transport stdio --root <部署目录>` 启动原生 stdio。两种传输共用后台 worker 和任务 ID。用 `image_generate` 在一次调用中取回 PNG，或用 `image_submit` 提交，再用 `image_status` 和 `image_result` 续查。两种方式均支持文生图和最多 10 张有序参考图的编辑。
 
 框架保存完整附件和任务记录，按需向模型提供简短回执或附件引用。MCP 只检查 ComfyUI 的渲染就绪状态，启停、恢复和唤醒由运维流程负责。
 
@@ -28,4 +28,4 @@ Ubuntu 使用自己的 Python 3.12 环境和 `uv.lock`。MCP 是可选依赖，�
 - [硬件监控与睡眠恢复](docs/hardware-monitor.md)
 - [故障排查](docs/troubleshooting.md)与[上线验收记录](docs/mcp-rollout.md)
 
-当前 Ubuntu 包版本为 **0.11.0**。
+当前 Ubuntu 源码包版本为 **0.12.0**。

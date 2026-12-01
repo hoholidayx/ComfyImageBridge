@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import base64
 from contextlib import asynccontextmanager
+from functools import partial
 import hashlib
 from io import BytesIO
 import json
@@ -17,7 +18,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from httpx2 import AsyncClient
-from mcp import Client
+from mcp import Client, StdioServerParameters
 from mcp.client.streamable_http import streamable_http_client
 from PIL import Image
 
@@ -156,7 +157,9 @@ async def run(connection, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--url", required=True, help="Full Streamable HTTP MCP endpoint URL")
+    transport = parser.add_mutually_exclusive_group(required=True)
+    transport.add_argument("--url", help="Full Streamable HTTP MCP endpoint URL")
+    transport.add_argument("--stdio-root", type=Path, help="Launch native stdio from this Ubuntu deployment")
     parser.add_argument("--token-env", help="Read the MCP bearer token from this environment variable")
     parser.add_argument("--backend", help="Select an advertised gateway backend, for example comfy")
     parser.add_argument("--generate", action="store_true", help="Submit a real synthetic generation request")
@@ -171,6 +174,28 @@ def main():
         parser.error("--size must be WIDTHxHEIGHT")
     if args.wait_seconds < 1:
         parser.error("--wait-seconds must be positive")
+    if args.stdio_root is not None:
+        if args.token_env:
+            parser.error("--token-env applies only to --url")
+        root = args.stdio_root.expanduser().resolve()
+        command = root/".venv/bin/comfy-image-mcp"
+        if not command.is_file() or not os.access(command, os.X_OK):
+            parser.error("--stdio-root must contain an executable .venv/bin/comfy-image-mcp")
+        config = os.environ.get("COMFY_BRIDGE_CONFIG")
+        server = StdioServerParameters(command=str(command),
+                                      args=["--root", str(root), "--transport", "stdio"],
+                                      env={"COMFY_BRIDGE_CONFIG": str(Path(config).resolve())} if config else {})
+        connection = partial(Client, server, read_timeout_seconds=30)
+    else:
+        connection = http_connection(args, parser)
+
+    try:
+        asyncio.run(run(connection, args))
+    except (OSError, RuntimeError, ValueError, TimeoutError) as exc:
+        parser.exit(1, f"Image MCP verification failed: {str(exc) or type(exc).__name__}\n")
+
+
+def http_connection(args, parser):
     try:
         url = urlsplit(args.url)
         _ = url.port  # Parse and validate the optional port.
@@ -185,10 +210,7 @@ def main():
     if token and url.scheme == "http" and url.hostname not in {"127.0.0.1", "::1", "localhost"}:
         parser.error("A bearer token requires HTTPS or a loopback HTTP endpoint")
 
-    try:
-        asyncio.run(run(lambda: connect(args.url, token), args))
-    except (RuntimeError, ValueError, TimeoutError) as exc:
-        parser.exit(1, f"Image MCP verification failed: {str(exc) or type(exc).__name__}\n")
+    return partial(connect, args.url, token)
 
 
 if __name__ == "__main__":

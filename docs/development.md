@@ -10,6 +10,8 @@ uv run --project ubuntu --locked --extra mcp python scripts/check.py
 
 脚本以锁定环境运行 Ubuntu MCP、SDK、管理器及快照测试与独立 MCP 客户端。测试使用本机替身或回环连接，不需要 GPU、SSH 或运行中的 ComfyUI。首次重建 uv 环境可能需要下载依赖。
 
+Linux 的 stdio 集成用例在临时部署目录启动宿主子进程、共享 worker 和回环 HTTP 监听，通过合成后端覆盖 EOF、取消、幂等重放和崩溃恢复。运行 `scripts/check.py --offline` 可使用缓存执行整套检查。Worker 进程归属与 pidfd 用例须在 Linux 上验收。
+
 同一检出在版本号未变时可能复用已构建的 wheel。验证当前源码的非 editable 安装，可在 `uv sync --project ubuntu --locked --extra mcp --no-editable` 后加 `--reinstall-package comfy-workflow-api`，或从 `uv build --project ubuntu --wheel` 的本次产物安装。
 
 单独验证 Ubuntu 包：
@@ -24,7 +26,7 @@ uv run --project ubuntu --locked --extra mcp python ubuntu/scripts/check.py
 
 | 修改目标 | 位置 |
 | --- | --- |
-| HTTP 应用、装配与共享 GPU 派发 | `gateway/app.py`、`gateway/bootstrap.py`、`gateway/dispatch.py` |
+| HTTP/stdio 装配、独立 worker 与 GPU 派发 | `gateway/bootstrap.py`、`gateway/worker.py`、`gateway/dispatch.py` |
 | MCP、OpenAI Images 与原生 HTTP 适配 | `gateway/protocols/` |
 | 原生任务服务与 SQLite | `gateway/native/jobs.py`、`gateway/native/store.py` |
 | 生图任务与 SQLite | `workflows/qwen_uni/jobs/service.py`、`workflows/qwen_uni/jobs/store.py` |
