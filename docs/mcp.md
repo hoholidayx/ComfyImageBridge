@@ -1,6 +1,6 @@
 # MCP 生图部署与接入
 
-`/mcp` 提供 Qwen UNI 文生图、有序参考图编辑、状态查询及 PNG 取回。支持服务说明的 MCP 客户端会在连接时看到工具用途和续查方法。使用 OpenAI SDK 可连接启用后的 `/v1`，两种生图入口共用同一个队列。[OpenAI Images 接入](openai-images.md)
+`/mcp` 提供 Qwen UNI 文生图和有序参考图编辑，支持单次调用等待出图与后台提交。支持服务说明的 MCP 客户端会在连接时看到工具用途和续查方法。使用 OpenAI SDK 可连接启用后的 `/v1`，所有生图入口共用同一个队列。[OpenAI Images 接入](openai-images.md)
 
 H3 Omni 视频使用同一 Bridge 的 `/api/v1/jobs`。调用方需要独立的 Bearer 凭据，提交时保存 `Idempotency-Key`，断线后按原任务 ID 或 `request_key` 续查。图片、音频、视频参考的可用范围取决于该实例的版本与配置。[H3 原生任务接口](native-jobs.md)
 
@@ -33,6 +33,7 @@ max_pending_tasks = 8
 
 | 工具 | 输入 | 输出 |
 | --- | --- | --- |
+| `image_generate` | 与 `image_submit` 相同，可选 `wait_timeout_seconds` | 等待并返回一张 PNG，结果格式同 `image_result` |
 | `image_submit` | `request_id`、`prompt`，可选 `preset`、`size`、`seed`、`images` | `task_id` 和 `state` |
 | `image_status` | `task_id` | `task_id`、`state`，有错误时附 `error_code` |
 | `image_result` | `task_id` | 一张 PNG 的 MCP `ImageContent`，结构化字段包括 `task_id`、`width`、`height`、`sha256` 和 `seed_used` |
@@ -48,6 +49,23 @@ max_pending_tasks = 8
 工具业务错误携带 `error_code`。`worker_unavailable` 时检查 Bridge worker，`backend_unavailable` 时单独检查 ComfyUI 的渲染就绪。`queue_full` 可稍后沿用原请求 ID 重试。遇到 `invalid_request` 或 `request_conflict` 时核对参数及原请求，取图时按 `task_not_found`、`result_not_ready` 或 `result_expired` 处理。
 
 ComfyUI 已完成但取图暂时失败时，服务在 `wait_timeout` 内重试取图。产物缺失或取图超时记录为 `output_unavailable`，校验失败记录为 `output_invalid`。
+
+### 单次调用等待出图
+
+工具发现列出 `image_generate` 时，即可在当前实例单次调用等待出图。由宿主为每个新任务生成并保存 `request_id`。以下是文生图示例，编辑时附上有序的 `images`。
+
+```json
+{
+  "request_id": "4a0c1992-d590-423a-b36b-dae2ec37c60b",
+  "prompt": "A blue circle on a white background",
+  "preset": "fast",
+  "wait_timeout_seconds": 60
+}
+```
+
+- 入队后默认等 60 秒，`wait_timeout_seconds` 可设为 1–120 的整数。将客户端的 MCP 调用超时和 HTTP 读取超时都设得更长，为提交与传输留出时间。
+- 等待超时返回 `image_wait_timeout`、`task_id` 和最近一次观察到的 `state`，已受理任务继续执行。收到超时或连接中断时，用原任务 ID 调用 `image_status` 和 `image_result`，或用原 `request_id` 和相同生图参数重调 `image_generate`。只调整等待时长也可续等。
+- 最多同时处理两个 `image_generate` 调用。`image_concurrency_limited` 表示同步名额已满，可稍后用原请求 ID 重试。后台提交和查询工具可继续使用。
 
 ## 自研框架侧
 

@@ -14,7 +14,7 @@ Ubuntu 运行一个 Bridge HTTP 应用。`gateway/bootstrap.py` 装配服务，`
 
 ## 内网 MCP
 
-自研框架调用 `image_submit` 后保存任务 ID，由后台客户端查询状态和取回 PNG。MCP 连接说明指明 Qwen UNI 的工具用途与 H3 原生接口路径。MCP 适配层处理协议和输入输出转换，持久任务和 seed 来源由独立生图模块管理。实际出图复用 `WorkflowAPI` 和本机快照。ComfyUI 运维从独立入口进行，生图用例消费只读就绪状态。
+自研框架调用 `image_submit` 后保存任务 ID，由后台客户端查询状态和取回 PNG。`image_generate` 复用相同的受理和取图流程，在单次调用内有界等待，并限制同时等待的请求数。MCP 连接说明指明 Qwen UNI 的工具用途与 H3 原生接口路径。MCP 适配层处理协议和输入输出转换，持久任务和 seed 来源由独立生图模块管理。实际出图复用 `WorkflowAPI` 和本机快照。ComfyUI 运维从独立入口进行，生图用例消费只读就绪状态。
 
 框架把 PNG 写入会话附件，再以原会话 ID 和任务 ID 写入完成记录。模型侧只看到简短回执和附件引用。断线或切换会话时，投递仍使用提交时保存的会话 ID。工具契约见 [MCP 接入](mcp.md)。
 

@@ -1,13 +1,13 @@
 ---
 name: comfy-image-mcp
-description: 使用 ComfyImageBridge 的 image_submit、image_status 和 image_result 提交 Qwen UNI 文生图与有序参考图编辑，续查任务并取回 PNG。遇到 H3 Omni 视频请求时指向原生任务接口。
+description: 用 ComfyImageBridge 的 MCP 进行 Qwen UNI 文生图和有序参考图编辑，支持一次调用取回 PNG、后台提交和任务续查。
 ---
 
 # ComfyImageBridge 生图
 
 ## 连接
 
-使用宿主已配置的 Streamable HTTP MCP。直连时在可信内网使用 `http://<Ubuntu 内网地址>:8787/mcp`，以实际部署端口为准，无需凭据。通过工具发现找到 `image_submit`、`image_status` 和 `image_result`，工具名可能带宿主配置的服务器前缀。
+使用宿主已配置的 Streamable HTTP MCP。直连时在可信内网使用 `http://<Ubuntu 内网地址>:8787/mcp`，以实际部署端口为准，无需凭据。通过工具发现查找 `image_generate`、`image_submit`、`image_status` 和 `image_result`，工具名可能带宿主配置的服务器前缀。
 
 ## 提交后继续会话
 
@@ -15,6 +15,12 @@ description: 使用 ComfyImageBridge 的 image_submit、image_status 和 image_r
 2. 传入 `prompt`，最多 8000 字符。文生图省略 `images` 或传空数组。编辑时，由宿主把 1–10 张附件按用户指定的顺序编码成 PNG Base64 字符串放入 `images`。第一张作底图，后续用 `<image2>` 等位置标记引用。传 PNG 文件字节的编码，省去 Data URL 前缀、文件路径和链接。每张最多 20 MiB，编码前文件字节合计最多 32 MiB。
 3. 默认 `preset=quality`，40 步且关闭加速 LoRA。快速草稿可用 `fast`，6 步且启用加速 LoRA。默认 `size=auto`，文生图为 1024×1024，编辑按第一张图经工作流处理后的尺寸出图。显式尺寸用 `宽x高`，每边为 64–2048 且是 32 的倍数，也可用工具支持的比例。文生图的 `seed` 用无符号 64 位整数的十进制字符串，默认 `"0"`。每个新的编辑任务会选随机 seed。
 4. 收到提交回执后告知用户任务已受理。宿主支持后台跟踪时，按原会话跟踪任务。只有交互式工具时，给出任务 ID 供后续查询。
+
+## 一次调用取图
+
+- 需要本次调用直接拿到 PNG，且工具列表提供 `image_generate` 时，使用与异步提交相同的参数和宿主保存的 `request_id`。默认等待 60 秒，可将 `wait_timeout_seconds` 设为 1–120 秒。宿主的 MCP 调用和 HTTP 读取超时都要比这段等待更长。
+- 需要后台交付，或实例只发现异步工具时，使用 `image_submit` 并按原 ID 续查。
+- 成功时从 `ImageContent` 取得 PNG。`image_wait_timeout` 时用返回的 `task_id` 续查，连接中断时使用已保存的 `request_id`。`image_concurrency_limited` 可用原 ID 重试。
 
 ## 续查与交付
 

@@ -62,7 +62,7 @@ async def inventory(connection):
         properties = tools["image_submit"]["properties"]
         require("n" not in properties, "The submit tool exposes an image count")
         await expect_error(client, "image_status", {"task_id": str(uuid4())}, "task_not_found")
-        emit(tools=sorted(TOOLS), unknown_task="task_not_found")
+        emit(tools=sorted((TOOLS | {"image_generate"}) & tools.keys()), unknown_task="task_not_found")
         return tools["image_submit"]
 
 

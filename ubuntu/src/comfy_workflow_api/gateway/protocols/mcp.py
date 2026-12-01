@@ -11,6 +11,7 @@ from mcp.shared.exceptions import MCPError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ...contract import DEFAULT_PRESET, MAX_PROMPT_LENGTH
+from ...workflows.qwen_uni.jobs import ACTIVE
 from ...workflows.qwen_uni.jobs.request import (
     ImageJobError, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, MAX_IMAGE_TOTAL_BYTES, MAX_IMAGES,
 )
@@ -21,10 +22,12 @@ from ...version import VERSION
 MCP_PATH = '/mcp'
 MAX_HTTP_BODY = 48 * 1024**2
 UUID_PATTERN = r'^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+_POLL_SECONDS = 0.5
 SERVER_INSTRUCTIONS = (
-    'Use image_submit, image_status and image_result for Qwen UNI image generation and editing. '
-    'Keep the host-generated request_id for submission retries and use the returned task_id '
-    'to check status and fetch the completed PNG. On deployments with H3 Omni enabled, submit video tasks '
+    'Use image_generate to submit and wait for one Qwen UNI image or edit in a single call. '
+    'Use image_submit, image_status and image_result for background work or to resume after a wait timeout. '
+    'Keep the host-generated request_id for submission retries. It is also the task_id. '
+    'On deployments with H3 Omni enabled, submit video tasks '
     'through the Bearer-authenticated native HTTP endpoint /api/v1/jobs.'
 )
 
@@ -42,6 +45,10 @@ class _SubmitArguments(_Arguments):
     images: list[str] = Field(default_factory=list, max_length=MAX_IMAGES, description='Ordered base64 PNGs supplied by the host.')
 
 
+class _GenerateArguments(_SubmitArguments):
+    wait_timeout_seconds: int = Field(default=60, ge=1, le=120, description='Seconds to wait after the task is accepted.')
+
+
 class _TaskArguments(_Arguments):
     task_id: str = Field(pattern=UUID_PATTERN)
 
@@ -53,36 +60,77 @@ def _structured(data, *, error=False):
     )
 
 
-def _error(code, message):
-    return _structured({'error_code': code, 'message': message}, error=True)
+def _error(code, message, *, job=None):
+    data = {'error_code': code, 'message': message}
+    if job is not None:
+        data.update(task_id=job['task_id'], state=job['state'])
+    return _structured(data, error=True)
 
 
 def create_mcp_app(jobs, *, name, worker_ready, hosts, origins):
     """Expose image tools over Streamable HTTP using the supplied queue."""
     upload_slots = asyncio.Semaphore(2)
+    generate_slots = asyncio.BoundedSemaphore(2)
 
-    def submit(args):
-        request = _SubmitArguments.model_validate(args)
+    def enqueue(request):
         try:
             images = decode_pngs(request.images, max_image_bytes=MAX_IMAGE_BYTES, max_total_bytes=MAX_IMAGE_TOTAL_BYTES,
                                  max_side=MAX_IMAGE_SIDE, max_pixels=MAX_IMAGE_PIXELS)
         except ValueError as exc:
             raise ImageJobError('invalid_request', str(exc)) from exc
-        return _structured(jobs.submit(request.request_id, request.prompt,
-                                       request.preset if 'preset' in request.model_fields_set else None,
-                                       request.size, request.seed, images))
+        return jobs.submit(request.request_id, request.prompt,
+                           request.preset if 'preset' in request.model_fields_set else None,
+                           request.size, request.seed, images)
 
-    def status(args):
-        request = _TaskArguments.model_validate(args)
-        return _structured(jobs.status(request.task_id))
+    async def accept(request):
+        if not worker_ready():
+            raise ImageJobError('worker_unavailable', 'Image job worker is unavailable')
+        async with upload_slots:
+            return await asyncio.to_thread(enqueue, request)
 
-    def result(args):
-        request = _TaskArguments.model_validate(args)
-        metadata, png = jobs.result(request.task_id)
+    def fetch_png(task_id):
+        metadata, png = jobs.result(task_id)
         return types.CallToolResult(
             structured_content=metadata,
             content=[types.ImageContent(type='image', mime_type='image/png', data=base64.b64encode(png).decode('ascii'))],
         )
+
+    async def submit(_ctx, args):
+        return _structured(await accept(_SubmitArguments.model_validate(args)))
+
+    async def status(_ctx, args):
+        request = _TaskArguments.model_validate(args)
+        return _structured(await asyncio.to_thread(jobs.status, request.task_id))
+
+    async def result(_ctx, args):
+        request = _TaskArguments.model_validate(args)
+        return await asyncio.to_thread(fetch_png, request.task_id)
+
+    async def generate(ctx, args):
+        request = _GenerateArguments.model_validate(args)
+        if generate_slots.locked():
+            return _error('image_concurrency_limited', 'Too many synchronous image calls. Retry with the same request ID')
+        async with generate_slots:
+            job = await accept(request)
+            task_id = job['task_id']
+            try:
+                async with asyncio.timeout(request.wait_timeout_seconds):
+                    while job['state'] in ACTIVE:
+                        if ctx.request is not None and await ctx.request.is_disconnected():
+                            return _error('client_disconnected', 'Continue with the same image task ID', job=job)
+                        await asyncio.sleep(_POLL_SECONDS)
+                        job = await asyncio.to_thread(jobs.status, task_id)
+                        if job['state'] in ACTIVE and not worker_ready():
+                            raise ImageJobError('worker_unavailable', 'Image job worker is unavailable')
+                if job['state'] == 'completed':
+                    return await asyncio.to_thread(fetch_png, task_id)
+                if job['state'] == 'expired':
+                    raise ImageJobError('result_expired', 'Image result has expired')
+                raise ImageJobError(job.get('error_code') or 'generation_failed', 'The image job failed')
+            except TimeoutError:
+                return _error('image_wait_timeout', 'Timed out waiting for the PNG. Continue with image_status', job=job)
+            except ImageJobError as exc:
+                return _error(exc.code, str(exc), job=job)
 
     tools = {
         'image_submit': (submit, 'Submit one Qwen UNI image. Use ordered reference PNGs to edit.',
@@ -90,6 +138,9 @@ def create_mcp_app(jobs, *, name, worker_ready, hosts, origins):
         'image_status': (status, 'Read the status of a submitted image task.', _TaskArguments.model_json_schema()),
         'image_result': (result, 'Retrieve the verified PNG for a completed image task.',
                          _TaskArguments.model_json_schema()),
+        'image_generate': (generate, 'Submit one Qwen UNI image or edit and wait for the verified PNG. '
+                            'On timeout, continue with image_status and image_result using the same task ID.',
+                           _GenerateArguments.model_json_schema()),
     }
 
     async def list_tools(_, params):
@@ -101,17 +152,12 @@ def create_mcp_app(jobs, *, name, worker_ready, hosts, origins):
     def input_schema(name):
         return tools[name][2] if name in tools else None
 
-    async def call_tool(_, params):
+    async def call_tool(ctx, params):
         if params.name not in tools:
             raise MCPError(code=types.INVALID_PARAMS, message='Unknown image tool')
         handler = tools[params.name][0]
         try:
-            if handler is submit:
-                if not worker_ready():
-                    return _error('worker_unavailable', 'Image job worker is unavailable')
-                async with upload_slots:
-                    return await asyncio.to_thread(handler, params.arguments or {})
-            return await asyncio.to_thread(handler, params.arguments or {})
+            return await handler(ctx, params.arguments or {})
         except ImageJobError as exc:
             return _error(exc.code, str(exc))
         except ValidationError:

@@ -1,18 +1,18 @@
 import asyncio
 import base64
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import fcntl
 import hashlib
 from importlib.util import find_spec
 from io import BytesIO
 from pathlib import Path
 
-from support.fixtures import ROOT
+from support.fixtures import FakeComfyUI, PALETTE, ROBOT, ROOT
 import shutil
 import tempfile
 from threading import Event, current_thread
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 
@@ -22,7 +22,9 @@ if MCP_INSTALLED:
     from mcp import Client
     from mcp.client.streamable_http import streamable_http_client
     from PIL import Image
-    from comfy_workflow_api.image_jobs import ImageJobError
+    from comfy_workflow_api import WorkflowAPI
+    from comfy_workflow_api.backend import GenerationRuntime
+    from comfy_workflow_api.image_jobs import ImageJobError, ImageJobs
     from comfy_workflow_api.mcp_server import MAX_HTTP_BODY
     from comfy_workflow_api.server import create_app, create_managed_app
 
@@ -39,6 +41,7 @@ class FakeImageJobs:
         self.received = []
         self.error = None
         self.png = png_bytes('orange')
+        self.state = 'completed'
 
     def run(self, stop):
         stop.wait()
@@ -50,7 +53,7 @@ class FakeImageJobs:
         return {'task_id': request_id, 'state': 'queued'}
 
     def status(self, task_id):
-        return {'task_id': task_id, 'state': 'completed'}
+        return {'task_id': task_id, 'state': self.state}
 
     def result(self, task_id):
         return ({'task_id': task_id, 'width': 4, 'height': 4, 'sha256': hashlib.sha256(self.png).hexdigest(),
@@ -61,6 +64,7 @@ class FakeImageJobs:
 class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.jobs = FakeImageJobs()
+        self.enterContext(patch('comfy_workflow_api.gateway.protocols.mcp._POLL_SECONDS', 0.01))
         self.base = 'http://127.0.0.1:8787'
         self.app = create_app(self.jobs, host='127.0.0.1', port=8787)
         started, stopped = asyncio.Event(), asyncio.Event()
@@ -90,12 +94,16 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
         references = (png_bytes('red'), png_bytes('blue'))
         async with self.client() as client:
             self.assertIn('Qwen UNI', client.instructions or '')
+            self.assertIn('image_generate', client.instructions or '')
             self.assertIn('/api/v1/jobs', client.instructions or '')
             tools = {tool.name: tool for tool in (await client.list_tools()).tools}
-            self.assertEqual(set(tools), {'image_submit', 'image_status', 'image_result'})
+            self.assertEqual(set(tools), {'image_submit', 'image_status', 'image_result', 'image_generate'})
             submit_schema = tools['image_submit'].input_schema
             self.assertNotIn('n', submit_schema['properties'])
             self.assertFalse(submit_schema['additionalProperties'])
+            generate_properties = dict(tools['image_generate'].input_schema['properties'])
+            self.assertEqual(generate_properties.pop('wait_timeout_seconds')['default'], 60)
+            self.assertEqual(generate_properties, submit_schema['properties'])
             response = await client.call_tool('image_submit', {
                 'request_id': request_id, 'prompt': 'Change the colors', 'preset': 'quality', 'size': 'auto',
                 'images': [base64.b64encode(png).decode('ascii') for png in references],
@@ -128,6 +136,29 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.structured_content['error_code'], 'backend_unavailable')
         self.assertEqual(self.jobs.received, [])
 
+    async def test_synchronous_wait_limit_leaves_background_tools_available(self):
+        self.jobs.state = 'running'
+        first, second, excess, background = (
+            {'request_id': str(uuid4()), 'prompt': 'A square'} for _ in range(4)
+        )
+        async with self.client() as client, asyncio.TaskGroup() as tasks:
+            one = tasks.create_task(client.call_tool('image_generate', first))
+            two = tasks.create_task(client.call_tool('image_generate', second))
+            async with asyncio.timeout(2):
+                while len(self.jobs.received) < 2:
+                    await asyncio.sleep(0.01)
+            busy = await client.call_tool('image_generate', excess)
+            self.assertTrue(busy.is_error)
+            self.assertEqual(busy.structured_content['error_code'], 'image_concurrency_limited')
+            submitted = await client.call_tool('image_submit', background)
+            self.assertEqual(submitted.structured_content['state'], 'queued')
+            status = await client.call_tool('image_status', {'task_id': first['request_id']})
+            self.assertEqual(status.structured_content['state'], 'running')
+            self.jobs.state = 'completed'
+        self.assertFalse(one.result().is_error)
+        self.assertFalse(two.result().is_error)
+        self.assertEqual(len(self.jobs.received), 3)
+
     async def test_health_origin_host_and_body_limits(self):
         healthy = await self.http.get('/healthz')
         self.assertEqual(healthy.status_code, 200)
@@ -153,11 +184,65 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
     async def test_legacy_client_can_discover_tools(self):
         async with self.client(mode='legacy') as client:
             self.assertIn('/api/v1/jobs', client.instructions or '')
-            self.assertEqual(len((await client.list_tools()).tools), 3)
+            self.assertIn('image_generate', {tool.name for tool in (await client.list_tools()).tools})
+            result = await client.call_tool('image_generate', {'request_id': str(uuid4()), 'prompt': 'A square'})
+            self.assertFalse(result.is_error)
 
 
 @unittest.skipUnless(MCP_INSTALLED, 'requires the optional mcp extra')
 class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
+    async def test_synchronous_timeout_and_edit_reuse_the_durable_async_queue(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for directory in ('config', 'workflows'):
+            shutil.copytree(ROOT/directory, root/directory)
+        backend = FakeComfyUI()
+        runtime = Mock(spec=GenerationRuntime)
+        runtime.submitting.side_effect = lambda *_: nullcontext('test-instance')
+        runtime.fetching.side_effect = lambda *_: nullcontext()
+        runtime.retired.return_value = None
+        api = WorkflowAPI(root, client=backend, runtime_factory=lambda _: runtime)
+        api.settings['poll_interval'] = 0.01
+        api.settings['retention']['auto_cleanup'] = False
+        app = create_app(ImageJobs(api), host='127.0.0.1', port=8787)
+        base = 'http://127.0.0.1:8787'
+        self.enterContext(patch('comfy_workflow_api.gateway.protocols.mcp._POLL_SECONDS', 0.01))
+
+        async with app.router.lifespan_context(app), AsyncClient(transport=ASGITransport(app), base_url=base) as http:
+            async with Client(streamable_http_client(f'{base}/mcp', http_client=http)) as client:
+                original = {'request_id': str(uuid4()), 'prompt': 'A square'}
+                task = {'task_id': original['request_id']}
+                waited = await client.call_tool('image_generate', {**original, 'wait_timeout_seconds': 1})
+                self.assertTrue(waited.is_error)
+                self.assertEqual(waited.structured_content['error_code'], 'image_wait_timeout')
+                self.assertEqual(waited.structured_content['task_id'], task['task_id'])
+                self.assertEqual(waited.structured_content['state'], 'queued')
+                self.assertEqual(len(backend.posts), 1)
+
+                backend.complete()
+                generated = await client.call_tool('image_generate', {**original, 'wait_timeout_seconds': 2})
+                self.assertFalse(generated.is_error)
+                self.assertEqual(generated.structured_content, (await client.call_tool('image_result', task)).structured_content)
+                self.assertEqual(base64.b64decode(generated.content[0].data), ROBOT)
+                self.assertEqual(len(backend.posts), 1)
+
+                edit = {'request_id': str(uuid4()), 'prompt': 'Change the colors', 'preset': 'fast',
+                        'images': [base64.b64encode(png).decode('ascii') for png in (ROBOT, PALETTE)]}
+                submission = await client.call_tool('image_submit', edit)
+                self.assertFalse(submission.is_error)
+                async with asyncio.TaskGroup() as tasks:
+                    edited = tasks.create_task(client.call_tool('image_generate', {**edit, 'wait_timeout_seconds': 2}))
+                    async with asyncio.timeout(2):
+                        while len(backend.posts) < 2:
+                            await asyncio.sleep(0.01)
+                    backend.complete()
+                result = edited.result()
+                self.assertFalse(result.is_error)
+                self.assertEqual(result.structured_content['task_id'], edit['request_id'])
+                self.assertEqual(result.content[0].mime_type, 'image/png')
+                self.assertEqual(base64.b64decode(result.content[0].data), ROBOT)
+        self.assertEqual(backend.uploads, [ROBOT, PALETTE])
+        self.assertEqual(len(backend.posts), 2)
+
     async def test_health_and_submission_share_worker_readiness(self):
         jobs = FakeImageJobs()
         base = 'http://127.0.0.1:8787'
