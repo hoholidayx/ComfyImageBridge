@@ -28,6 +28,7 @@ description: 用 ComfyImageBridge 的 MCP 选择 Qwen UNI 或 MiniMax H3 Image �
 ## 一次调用取图
 
 - 需要本次调用直接拿到 PNG，且工具列表提供 `image_generate` 时，使用与异步提交相同的参数和宿主保存的 `request_id`。默认等待 60 秒，可将 `wait_timeout_seconds` 设为 1–120 秒。宿主的 MCP 调用和 HTTP 读取超时都要比这段等待更长。
+- H3 Image 在已验收的 RX 7900 XTX 上，1376×2048 双参考图约 1 分钟，8 张约 3 分钟。多图任务可直接用异步提交，按原 ID 取图。[实机耗时](https://github.com/hoholidayx/ComfyImageBridge/blob/main/docs/mcp-rollout.md)
 - 需要后台交付，或实例只发现异步工具时，使用 `image_submit` 并按原 ID 续查。
 - 成功时从 `ImageContent` 取得 PNG。`image_wait_timeout` 时用返回的 `task_id` 续查，连接中断时使用已保存的 `request_id`。`image_concurrency_limited` 可用原 ID 重试。
 

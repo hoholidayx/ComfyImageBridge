@@ -9,7 +9,7 @@ Bridge 在现有 HTTP 监听上提供模型发现、Qwen UNI 和 MiniMax H3 Imag
 ```toml
 [openai_images]
 enabled = true
-wait_timeout_seconds = 120
+wait_timeout_seconds = 300
 
 [h3_image]
 enabled = true
@@ -17,6 +17,8 @@ max_images = 2
 max_reference_pixels = 4194304
 max_total_pixels = 12582912
 ```
+
+示例为 5 分钟的同步等待窗口，随包默认值为 120 秒。等待窗口只控制当前连接，排队和执行可以继续。
 
 ## 请求与结果
 
@@ -49,7 +51,7 @@ from pathlib import Path
 from uuid import uuid4
 from openai import OpenAI
 
-with OpenAI(base_url="http://192.0.2.10:8787/v1", api_key="local", timeout=135, max_retries=0) as client:
+with OpenAI(base_url="http://192.0.2.10:8787/v1", api_key="local", timeout=320, max_retries=0) as client:
     available = {entry.id for entry in client.models.list().data}
     assert "minimax-h3-image" in available
 
