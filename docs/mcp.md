@@ -96,7 +96,7 @@ ComfyUI 已完成但取图暂时失败时，服务在 `wait_timeout` 内重试�
 
 ## 自研框架侧
 
-将仓库的生图 Skill 目录放进客户端搜索路径，再配置 Streamable HTTP 地址或 Ubuntu stdio 启动命令。Skill 指导模型用工具，后台跟踪和附件投递由宿主实现。[客户端 Skill](../skills/comfy-image-mcp/SKILL.md)
+将同一检出的整个 `skills/comfy-image-mcp/` 复制到客户端的 Skill 搜索路径，保留 `references/` 与 `SKILL.md` 的相对位置。配置 Streamable HTTP 地址或 Ubuntu stdio 命令后，让 agent 从主 Skill 发现模型，再按本次工作流读取参考说明。后台跟踪和附件投递由宿主实现。[主 Skill](../skills/comfy-image-mcp/SKILL.md) · [Qwen UNI](../skills/comfy-image-mcp/references/qwen-uni.md) · [MiniMax H3 Image](../skills/comfy-image-mcp/references/h3-image.md)
 
 1. 保存调用归属的逻辑会话 ID 和生成的 `request_id`，把用户选定的会话附件按顺序解析成 PNG 字节。模型选择图片后端、提示词、档位、尺寸及附件引用。
 2. 用 MCP 客户端执行 `image_submit`。收到回执后保存 `task_id`，由框架后台用 `image_status` 观察状态；重连时恢复原 ID。提交响应丢失时沿用保存的请求 ID 和相同参数。
