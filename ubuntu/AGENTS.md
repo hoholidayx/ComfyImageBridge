@@ -1,6 +1,6 @@
 # Ubuntu 端维护约定
 
-- MCP 的 HTTP 和原生 stdio 共用 Qwen UNI 的四个工具与独立后台 worker。HTTP 监听指定可信内网地址，校验 Host 和 Origin。stdio 由 Ubuntu 宿主按会话启动，stdout 专用于协议。ComfyUI 启动、唤醒和恢复由独立运维入口负责，MCP 只检查 ComfyUI 就绪。
+- MCP 的 HTTP 和原生 stdio 共用四个生图工具和独立后台 worker，默认 Qwen UNI，可按部署启用 MiniMax H3 Image。HTTP 监听指定可信内网地址，校验 Host 和 Origin。stdio 由 Ubuntu 宿主按会话启动，stdout 专用于协议。ComfyUI 启动、唤醒和恢复由独立运维入口负责，MCP 只检查 ComfyUI 就绪。
 - 客户端通过 Ubuntu 的局域网 IPv4 直连 Bridge。监听解析只在启动时执行，状态与停止使用已记录的实际地址。ComfyUI 继续使用本机回环地址。
 - ComfyUI 通过 `config/settings.toml` 的 `service.run_script` 启动；默认是 `service.comfy_dir` 下的 `run_comfyui.sh`。运行前先读脚本实时内容，保留其中 HSA、MIOpen、uv 及其他设备配置。
 - 不得绕过原脚本直接执行 `python main.py`，不得修改 ComfyUI 的 uv.lock 或受保护的 PyTorch、ROCm 依赖。SDK 使用自己的 uv 环境，不需要这些依赖。
@@ -14,9 +14,14 @@
 
 ## 模块边界
 
-- Qwen 生图任务与执行通过 `GenerationRuntime` 获取就绪、提交保护和实例证据。Ubuntu 适配位于 `operations/runtime.py`。启停、睡眠恢复和 GPU 探测通过各自的运维入口运行。
+- Qwen UNI 和 MiniMax H3 Image 生图任务通过 `GenerationRuntime` 获取就绪、提交保护和实例证据。Ubuntu 适配位于 `operations/runtime.py`。启停、睡眠恢复和 GPU 探测通过各自的运维入口运行。
 - `operations/comfyui/render_probe.py` 共用生图的快照校验、编译器和 ComfyUI 客户端，单独保存烟测状态。改动烟测或就绪行为时，同步核对当前实例、恢复纪元和失效记录的回归测试。
 - `gateway/` 管理协议、原生任务队列与派发。`workflows/` 管理各工作流执行，Qwen 结果保留归 `workflows/qwen_uni/`。`operations/` 的子包分别负责 Bridge、ComfyUI、睡眠门禁、硬件和周期维护。
+
+## MiniMax H3 Image 工作流
+
+- `workflows/h3_image/` 维护静态图片执行图、参考图编码预算和派发前的节点检查。`minimax-h3-image` 走 OpenAI Images、HTTP MCP 和 stdio 的共享任务队列。两个档位都采用 6 步 Euler/simple、CFG 1。
+- 目标机通过 `h3_image.max_images` 和编码像素预算限定日常编辑。调整上限时对照同一硬件、画布、参考图规模和单张端到端耗时。当前正式机的配置见[实机验收记录](../docs/mcp-rollout.md)。
 
 ## Qwen uni 工作流
 

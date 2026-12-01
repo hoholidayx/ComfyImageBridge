@@ -170,9 +170,10 @@ class OpenAIImagesTest(unittest.IsolatedAsyncioTestCase):
                 if kind == 'MiniMaxH3ImageConditioning':
                     return {kind: {'input': {'optional': {'vae': [], 'images': ['COMFY_AUTOGROW_V3',
                             {'template': {'prefix': 'image_', 'max': 16}}]}}}}
-                for node, field in (('model', 'unet_name'), ('clip', 'clip_name'), ('vae', 'vae_name')):
+                for node in ('model', 'clip', 'vae'):
                     if template[node]['class_type'] == kind:
-                        return {kind: {'input': {'required': {field: [[template[node]['inputs'][field]]]}}}}
+                        fields = {key: [[value]] for key, value in template[node]['inputs'].items()}
+                        return {kind: {'input': {'required': fields}}}
             if path.startswith('/view?'):
                 return png
             return original(path, *args, **kwargs)

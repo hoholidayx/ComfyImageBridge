@@ -3,7 +3,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from comfy_workflow_api import WorkflowAPI
@@ -48,6 +48,18 @@ class H3ImageTest(unittest.TestCase):
                 with self.assertRaisesRegex(ImageJobError, '2 references, limit 1'):
                     jobs.submit(str(uuid4()), **fields)
             self.assertEqual(api.client.posts, [])
+
+    def test_clip_loader_with_weights_but_without_minimax_type(self):
+        graph, _ = backend.read_snapshot()
+        model, clip = graph['model'], graph['clip']
+        model_fields = {k: [[v]] for k, v in model['inputs'].items()}
+        clip_fields = {'clip_name': ['COMBO', {'options': [clip['inputs']['clip_name']]}],
+                       'type': [['stable_diffusion']], 'device': [['default']]}
+        client = Mock()
+        client.request.side_effect = [{model['class_type']: {'input': {'required': model_fields}}},
+                                      {clip['class_type']: {'input': {'required': clip_fields}}}]
+        with self.assertRaisesRegex(backend.H3ImageUnavailable, 'CLIPLoader.*type'):
+            backend.check_nodes(client, graph, 1)
 
     def test_missing_h3_nodes_fail_before_upload_or_submission(self):
         with tempfile.TemporaryDirectory() as tmp:

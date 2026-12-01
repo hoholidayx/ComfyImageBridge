@@ -1,6 +1,7 @@
 """Exercise durable image jobs with the real workflow compiler and fake ComfyUI."""
 
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 from pathlib import Path
 import shutil
 import tempfile
@@ -251,6 +252,45 @@ class ImageJobsTest(unittest.TestCase):
             self.jobs.result(first)
         self.assertEqual(expired.exception.code, 'result_expired')
         self.assertEqual(len(self.client.posts), 2)
+
+    def test_incomplete_or_corrupt_png_is_not_archived(self):
+        original = self.client.request
+        corrupt = bytearray(ROBOT)
+        corrupt[corrupt.index(b'IDAT') + 4] ^= 1
+        for damaged in (ROBOT[:24], ROBOT[:-12], bytes(corrupt)):
+            with self.subTest(length=len(damaged)):
+                task_id = self.submit()
+                self.jobs.tick()
+                self.client.complete()
+
+                def reply(path, *args, **kwargs):
+                    if path.startswith('/view?'):
+                        return damaged
+                    return original(path, *args, **kwargs)
+
+                with patch.object(self.client, 'request', side_effect=reply):
+                    self.jobs.tick()
+                self.assertEqual(self.jobs.status(task_id).get('error_code'), 'output_invalid')
+                self.assertIsNone(self.jobs.store.result(task_id)['png'])
+        self.assertEqual(len(self.client.posts), 3)
+
+    def test_recovery_rejects_truncated_png_even_with_matching_saved_hash(self):
+        task_id = self.submit()
+        self.jobs.tick()
+        self.client.complete()
+        with self.jobs.store.transaction() as db:
+            backend_id = self.jobs.store.progress(db, task_id)['backend_id']
+        receipt = self.api.fetch(backend_id)
+        output = receipt['outputs'][0]
+        truncated = ROBOT[:-12]
+        Path(output['path']).write_bytes(truncated)
+        output['sha256'] = hashlib.sha256(truncated).hexdigest()
+        write_json(self.api.data / 'runs' / backend_id / 'result.json', receipt)
+
+        self.reopen().tick()
+        self.assertEqual(self.jobs.status(task_id)['error_code'], 'output_invalid')
+        self.assertIsNone(self.jobs.store.result(task_id)['png'])
+        self.assertEqual(len(self.client.posts), 1)
 
     def test_missing_output_fails_without_repeating_the_post(self):
         for with_output, error in ((False, None), (True, APIError(404, 'gone')), (True, TimeoutError())):

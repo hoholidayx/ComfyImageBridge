@@ -65,20 +65,22 @@ def compile_graph(workflow, snapshot, request, uploaded=None, prefix='comfy-work
 def check_nodes(client, graph, count):
     """Check the running instance's local loaders and ordered conditioning slots before upload."""
     try:
-        for node, key in (('model', 'unet_name'), ('clip', 'clip_name'), ('vae', 'vae_name')):
+        for node in ('model', 'clip', 'vae'):
             kind = graph[node]['class_type']
-            fields = client.request('/object_info/' + kind)[kind]['input']['required']
-            choices = fields[key][0]
-            if not isinstance(choices, list):
-                choices = fields[key][1]['options']
-            if graph[node]['inputs'][key] not in choices:
-                raise ValueError(f'{kind} is missing the configured {key}')
+            inputs = client.request('/object_info/' + kind)[kind]['input']
+            fields = {**inputs.get('optional', {}), **inputs['required']}
+            for key, value in graph[node]['inputs'].items():
+                field = fields[key]
+                choices = field[0] if isinstance(field[0], list) else field[1]['options']
+                if not isinstance(choices, list) or value not in choices:
+                    raise ValueError(f'{kind} does not offer the configured {key}')
         kind = graph['encode']['class_type']
         inputs = client.request('/object_info/' + kind)[kind]['input']
         slots = inputs['optional']['images'][1]['template']
-        if slots.get('prefix') != 'image_' or count > slots['max'] or 'vae' not in inputs['optional']:
+        if (not isinstance(slots, dict) or slots.get('prefix') != 'image_'
+                or not slots.get('min', 0) <= count <= slots['max'] or 'vae' not in inputs['optional']):
             raise ValueError('Missing H3 Image reference slots or VAE input')
-    except (OSError, RuntimeError, KeyError, IndexError, TypeError, ValueError) as exc:
+    except (OSError, RuntimeError, AttributeError, KeyError, IndexError, TypeError, ValueError) as exc:
         raise H3ImageUnavailable(f'H3 Image backend unavailable: {exc}') from exc
 
 

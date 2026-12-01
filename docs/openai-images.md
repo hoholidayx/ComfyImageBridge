@@ -79,4 +79,4 @@ Bridge 最多用 60 秒读取请求体。上传超时返回 `408 image_upload_ti
 
 每个逻辑操作先生成并保存一个 `Idempotency-Key`，使用 1–128 个 ASCII 字母、数字、点、下划线或短横线。服务端以该键识别原任务。收到等待超时 `504` 或连接中断时，重发同一请求，保留原键、参数及参考图顺序，即可继续等待或取回结果。同一键改用另一模型、改变参考图顺序或更改参数返回 `409 request_conflict`。省略键时，每次 POST 独立受理。将客户端超时设得略大于 Bridge 的同步等待时长。
 
-已受理的响应通过 `X-Request-Id` 返回任务 UUID。可用任一 MCP 传输的 `image_status`、`image_result` 按此 ID 续查和取回同一 PNG。`404 model_not_found` 表示该模型未启用或未知。`503 h3_image_unavailable` 表示 H3 节点或模型检查失败，worker 日志记录具体检查项。`429 image_concurrency_limited` 表示两个同步请求名额已满，`429 queue_full` 表示与 MCP 共用的任务队列已满，`503 backend_unavailable` 表示 ComfyUI 尚未就绪，`410 result_expired` 表示任务结果已达到保留上限并被回收。
+已受理的响应通过 `X-Request-Id` 返回任务 UUID。可用任一 MCP 传输的 `image_status`、`image_result` 按此 ID 续查和取回同一 PNG。`404 model_not_found` 表示该模型未启用或未知。`503 h3_image_unavailable` 表示 H3 节点、权重或加载器选项检查失败，worker 日志记录具体检查项。`502 output_invalid` 表示后端 PNG 文件不完整或校验失败，可用 `X-Request-Id` 查询原任务。`429 image_concurrency_limited` 表示两个同步请求名额已满，`429 queue_full` 表示与 MCP 共用的任务队列已满，`503 backend_unavailable` 表示 ComfyUI 尚未就绪，`410 result_expired` 表示任务结果已达到保留上限并被回收。

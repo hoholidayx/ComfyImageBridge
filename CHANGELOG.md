@@ -1,5 +1,10 @@
 # 变更记录
 
+## 0.13.1 · 图片交付校验
+
+- SDK 下载时核对 PNG 数据块的 CRC 和文件完整性。共享 worker 归档及恢复任务时检查同一项，截断、损坏的产物记为 `output_invalid`。
+- H3 Image 派发前同时检查权重和加载器选项，包括 CLIP 的 `minimax` 类型。节点不兼容时返回 `h3_image_unavailable`。
+
 ## 0.13.0 · MiniMax H3 Image 生图
 
 - OpenAI Images、HTTP MCP 和 Ubuntu stdio 共用图片模型选择。默认 Qwen UNI，实例可启用 `minimax-h3-image` 进行文生图和有序参考图编辑。

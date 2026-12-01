@@ -28,4 +28,4 @@ Ubuntu 使用自己的 Python 3.12 环境和 `uv.lock`。MCP 是可选依赖，�
 - [硬件监控与睡眠恢复](docs/hardware-monitor.md)
 - [故障排查](docs/troubleshooting.md)与[上线验收记录](docs/mcp-rollout.md)
 
-当前 Ubuntu 源码包版本为 **0.13.0**。
+当前 Ubuntu 源码包版本为 **0.13.1**。

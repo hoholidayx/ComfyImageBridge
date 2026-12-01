@@ -1,3 +1,4 @@
+from binascii import crc32
 import http.client
 import io
 import json
@@ -154,3 +155,29 @@ def png_size(data):
     if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
         raise ValueError("Only PNG images are supported")
     return struct.unpack(">II", data[16:24])
+
+
+def png_file_size(data):
+    """Validate a complete PNG's chunk boundaries and checksums before returning its dimensions."""
+    width, height = png_size(data)
+    if not width or not height or struct.unpack_from('>I', data, 8)[0] != 13:
+        raise ValueError('Invalid PNG header')
+    view = memoryview(data)
+    offset = 8
+    has_pixels = False
+    while offset + 12 <= len(data):
+        length = struct.unpack_from('>I', data, offset)[0]
+        kind = data[offset + 4:offset + 8]
+        end = offset + 8 + length
+        if end + 4 > len(data):
+            break
+        if crc32(view[offset + 4:end]) != struct.unpack_from('>I', data, end)[0]:
+            raise ValueError('Corrupt PNG chunk')
+        if kind == b'IDAT' and length:
+            has_pixels = True
+        if kind == b'IEND':
+            if length or not has_pixels:
+                raise ValueError('Invalid PNG end or missing image data')
+            return width, height
+        offset = end + 4
+    raise ValueError('Incomplete PNG output')

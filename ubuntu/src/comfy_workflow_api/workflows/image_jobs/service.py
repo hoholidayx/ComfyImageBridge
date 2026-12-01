@@ -12,7 +12,7 @@ import time
 import uuid
 
 from ...backend import BackendUnavailable, OutputUnavailable
-from ...client import APIError, png_size
+from ...client import APIError, png_file_size, png_size
 from .. import h3_image
 from ..h3_image.backend import H3ImageUnavailable
 from ..image_models import QWEN, enabled_models
@@ -214,7 +214,7 @@ class ImageJobs:
                 raise ValueError('Expected one PNG output')
             image = receipt['outputs'][0]
             png = Path(image['path']).read_bytes()
-            width, height = png_size(png)
+            width, height = png_file_size(png)
             sha256 = hashlib.sha256(png).hexdigest()
             if sha256 != image['sha256'] or (width, height) != (image['width'], image['height']):
                 raise ValueError('Output verification failed')

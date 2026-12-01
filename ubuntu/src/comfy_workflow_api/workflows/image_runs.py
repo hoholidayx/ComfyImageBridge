@@ -9,7 +9,7 @@ import time
 import urllib.parse
 import uuid
 from pathlib import Path
-from ..client import APIError, png_size
+from ..client import APIError, png_file_size, png_size
 from ..backend import BackendContext, GenerationRuntime, OutputUnavailable
 from .qwen_uni.compiler import digest
 from . import h3_image, image_models
@@ -342,7 +342,7 @@ class WorkflowRuns(BackendContext):
         for image in history.get("outputs", {}).get("save", {}).get("images", []):
             query = {key: image[key] for key in ("filename", "subfolder", "type")}
             data = self.client.request("/view?" + urllib.parse.urlencode(query), binary=True)
-            size = png_size(data)
+            size = png_file_size(data)
             if state['workflow'] == h3_image.MODEL:
                 canvas = state['request_used']['output_size']
                 if size != (canvas['width'], canvas['height']):
