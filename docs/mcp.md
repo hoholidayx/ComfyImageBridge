@@ -1,6 +1,6 @@
 # MCP 生图部署与接入
 
-Streamable HTTP 的 `/mcp` 与 Ubuntu 原生 stdio 提供同一组 Qwen UNI 工具，支持单次调用等待出图、后台提交和有序参考图编辑。使用 OpenAI SDK 可连接启用后的 `/v1`，所有生图入口共用同一个队列。[OpenAI Images 接入](openai-images.md)
+Streamable HTTP 的 `/mcp` 与 Ubuntu 原生 stdio 提供同一组生图工具，可选择 Qwen UNI 和实例启用的 MiniMax H3 Image，支持单次调用等待出图、后台提交和有序参考图编辑。使用 OpenAI SDK 可连接启用后的 `/v1`，所有生图入口共用同一个队列。[OpenAI Images 接入](openai-images.md)
 
 H3 Omni 视频使用同一 Bridge 的 `/api/v1/jobs`。调用方需要独立的 Bearer 凭据，提交时保存 `Idempotency-Key`，断线后按原任务 ID 或 `request_key` 续查。图片、音频、视频参考的可用范围取决于该实例的版本与配置。[H3 原生任务接口](native-jobs.md)
 
@@ -60,19 +60,20 @@ stdio 输入每行是一条 UTF-8 JSON-RPC 消息，最大 48 MiB。超限会关
 | 工具 | 输入 | 输出 |
 | --- | --- | --- |
 | `image_generate` | 与 `image_submit` 相同，可选 `wait_timeout_seconds` | 等待并返回一张 PNG，结果格式同 `image_result` |
-| `image_submit` | `request_id`、`prompt`，可选 `preset`、`size`、`seed`、`images` | `task_id` 和 `state` |
+| `image_submit` | `request_id`、`prompt`，可选 `model`、`preset`、`size`、`seed`、`images` | `task_id` 和 `state` |
 | `image_status` | `task_id` | `task_id`、`state`，有错误时附 `error_code` |
 | `image_result` | `task_id` | 一张 PNG 的 MCP `ImageContent`，结构化字段包括 `task_id`、`width`、`height`、`sha256` 和 `seed_used` |
 
 - `request_id` 是框架在调用前生成并保存的标准小写 UUID，同时也是返回的 `task_id`。同一次提交重试时沿用原 ID 和原参数。重放时省略档位会沿用原任务的档位，包括升级前默认受理的 fast。相同请求返回原任务，同一 ID 配不同提示词或显式改档返回 `request_conflict`。
-- `prompt` 最多 8000 字符。默认使用 uni 工作流的 `quality` 档，文生图和编辑均为 40 步、无加速 LoRA、Euler/simple。显式指定 `fast` 后，同一原生 KSampler 使用 Euler/simple 运行 6 步，并启用加速 LoRA。CFG 固定为 1。
-- `size=auto` 时，文生图使用 1024×1024，编辑跟随第一张参考图经工作流处理后的尺寸。也支持 `宽x高`，每边为 64 至 2048 且为 32 的倍数，以及比例 `1:1`、`2:3`、`3:2`、`3:4`、`4:3`、`9:16`、`16:9`、`21:9`。
-- 省略 `images` 或传空数组即文生图。编辑接收 1 至 10 张按顺序排列的 PNG Base64 字符串。每张最多 20 MiB、每边最多 8192 像素、面积最多 3200 万像素。Base64 解码后的 PNG 文件合计最多 32 MiB，HTTP 请求体上限 48 MiB。参考图由框架发送原始字节。第一张是编辑底图，其余可在提示词中按 `<image2>` 等标记引用。
-- `seed` 和 `seed_used` 使用无符号 64 位整数的十进制字符串。文生图保留显式 seed，省略时默认 `0`。每个新 UNI 编辑由公共运行时强制选择随机 seed；合法显式 seed 仍会校验，但不会用于执行。MCP 继续通过 SHA-256 来源索引排除参考图的已知生成 seed。原请求 ID 的重放、状态和结果查询不会重抽 seed，`seed_used` 始终是实际执行值。
+- 提交工具的 `model` 枚举列出当前实例已启用的模型。省略时使用 `qwen-image-2.1`。选择 `minimax-h3-image` 可文生图或有序编辑，两种 `preset` 都使用原生 6 步 Euler/simple、CFG 1 和 denoise 1。用原 ID 改选模型会返回 `request_conflict`。
+- `prompt` 最多 8000 字符。Qwen 默认使用 uni 工作流的 `quality` 档，文生图和编辑均为 40 步、无加速 LoRA、Euler/simple。显式指定 `fast` 后，同一原生 KSampler 使用 Euler/simple 运行 6 步，并启用加速 LoRA。CFG 固定为 1。
+- `size=auto` 时，文生图使用 1024×1024，Qwen 编辑跟随首图经编码后的尺寸。H3 编辑跟随首图，长边上限 2048，宽高按 32 对齐。也支持 `宽x高`，每边为 64 至 2048 且为 32 的倍数，以及比例 `1:1`、`2:3`、`3:2`、`3:4`、`4:3`、`9:16`、`16:9`、`21:9`。
+- 省略 `images` 或传空数组即文生图。编辑接收有序的 PNG Base64 字符串。Qwen 上限 10 张。H3 默认上限 2 张，部署可按实测设至 16 张，实际张数和编码像素预算均须满足。每张最多 20 MiB、每边最多 8192 像素、面积最多 3200 万像素。Base64 解码后的 PNG 文件合计最多 32 MiB，HTTP 请求体上限 48 MiB。参考图由框架发送原始字节。Qwen 用 `<image1>`、`<image2>`，H3 用 `<Picture 1>`、`<Picture 2>` 指代相应位置。[H3 编码预算](openai-images.md#h3-image-参考图预算)
+- `seed` 和 `seed_used` 使用无符号 64 位整数的十进制字符串。H3 文生图和编辑都采用显式 seed，省略时在受理新任务时随机一次，重试或重连沿用已保存值。Qwen 文生图保留显式 seed，省略时默认 `0`。每个新 UNI 编辑由公共运行时强制选择随机 seed；合法显式 seed 仍会校验，但不会用于执行。MCP 继续通过 SHA-256 来源索引排除参考图的已知生成 seed。原请求 ID 的重放、状态和结果查询不会重抽 seed，`seed_used` 始终是实际执行值。
 
 任务状态为 `pending`、`submitting`、`queued`、`running`、`completed`、`failed`、`submission_uncertain` 或 `expired`。`completed` 时取图。提交应答丢失或已提交任务的后端状态无法查证时，进入 `submission_uncertain`，框架使用原任务 ID 续查。服务在 `wait_timeout` 窗口内自动查证，超时后保留待诊断状态并释放队列名额，框架可停止轮询。已结束任务按 `retention.max_tasks` 保留，过期任务的请求 ID 仍用于防止重提。
 
-工具业务错误携带 `error_code`。`worker_unavailable` 时检查 Bridge worker，`backend_unavailable` 时单独检查 ComfyUI 的渲染就绪。`queue_full` 可稍后沿用原请求 ID 重试。遇到 `invalid_request` 或 `request_conflict` 时核对参数及原请求，取图时按 `task_not_found`、`result_not_ready` 或 `result_expired` 处理。
+工具业务错误携带 `error_code`。`worker_unavailable` 时检查 Bridge worker，`backend_unavailable` 时单独检查 ComfyUI 的渲染就绪。`h3_image_unavailable` 时检查 H3 节点、权重和 worker 日志。`queue_full` 可稍后沿用原请求 ID 重试。遇到 `invalid_request` 或 `request_conflict` 时核对参数及原请求，取图时按 `task_not_found`、`result_not_ready` 或 `result_expired` 处理。
 
 ComfyUI 已完成但取图暂时失败时，服务在 `wait_timeout` 内重试取图。产物缺失或取图超时记录为 `output_unavailable`，校验失败记录为 `output_invalid`。
 
@@ -97,7 +98,7 @@ ComfyUI 已完成但取图暂时失败时，服务在 `wait_timeout` 内重试�
 
 将仓库的生图 Skill 目录放进客户端搜索路径，再配置 Streamable HTTP 地址或 Ubuntu stdio 启动命令。Skill 指导模型用工具，后台跟踪和附件投递由宿主实现。[客户端 Skill](../skills/comfy-image-mcp/SKILL.md)
 
-1. 保存调用归属的逻辑会话 ID 和生成的 `request_id`，把用户选定的会话附件按顺序解析成 PNG 字节。模型只选择提示词、档位、尺寸及附件引用。
+1. 保存调用归属的逻辑会话 ID 和生成的 `request_id`，把用户选定的会话附件按顺序解析成 PNG 字节。模型选择图片后端、提示词、档位、尺寸及附件引用。
 2. 用 MCP 客户端执行 `image_submit`。收到回执后保存 `task_id`，由框架后台用 `image_status` 观察状态；重连时恢复原 ID。提交响应丢失时沿用保存的请求 ID 和相同参数。
 3. 调用 `image_result`，核对 SHA-256 并保存附件。以 `(原会话 ID, task_id)` 为唯一键写入一条完成记录。后续读取该记录时，仅把状态和可引用的附件 ID 投影给模型；需要看图或继续编辑时，再由框架加载 PNG。
 
@@ -118,7 +119,7 @@ uv run --locked --extra mcp python examples/mcp_client.py --state-dir "$(mktemp 
   --stdio-root /opt/comfybridge/ubuntu
 ```
 
-在生成命令中加 `--preset fast --edit` 可验证 fast 的文生图和图生图。省略 `--preset` 可验证服务端默认档位。
+在生成命令中加 `--preset fast --edit` 可验证 fast 的文生图和图生图。省略 `--preset` 可验证服务端默认档位。加 `--model minimax-h3-image` 可验证 H3 文生图和双参考图编辑。
 
 [验收脚本](../ubuntu/examples/verify_image_mcp.py) 可从 Mac 或 Ubuntu 运行。先通过各自的管理脚本确认 Comfy MCP 健康、ComfyUI 就绪。在仓库根目录执行，将示例 IP 换成实际内网地址。
 

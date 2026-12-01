@@ -54,7 +54,8 @@ class WorkflowRuns(BackendContext):
             for path in request["images"]:
                 if Path(path).suffix.lower() != ".png":
                     raise ValueError("Only local PNG files are supported")
-                png_size(Path(path).read_bytes())
+                with Path(path).open('rb') as image:
+                    png_size(image.read(24))
         return request
 
     def _prepare_image_request(self, workflow, request, request_dir, exclusions=()):

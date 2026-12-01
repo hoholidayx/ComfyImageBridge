@@ -2,19 +2,19 @@
 
 ## 网关与工作流模块
 
-Ubuntu 的 Bridge HTTP 应用与每个 stdio 子进程分别装配协议。HTTP MCP 和 stdio 共用同一份 MCP Server 定义。两者与 OpenAI Images 通过 `workflows/qwen_uni/jobs/` 访问同一 SQLite 队列，H3 原生任务由 `gateway/native/` 受理。独立的 `gateway/worker.py` 持有数据目录的 worker 锁，恢复任务、协调两套队列并向 ComfyUI 的 `/prompt` 提交执行图。
+Ubuntu 的 Bridge HTTP 应用与每个 stdio 子进程分别装配协议。HTTP MCP 和 stdio 共用同一份 MCP Server 定义。两者与 OpenAI Images 通过 `workflows/image_jobs/` 访问同一 SQLite 队列，H3 原生任务由 `gateway/native/` 受理。独立的 `gateway/worker.py` 持有数据目录的 worker 锁，恢复任务、协调两套队列并向 ComfyUI 的 `/prompt` 提交执行图。
 
-`workflows/qwen_uni/` 管理 UNI 编译、执行、采样和结果保留。执行器从已保存的有效请求提供实际 seed。生图队列在提交前记录 prompt ID、固定结果，并用原 ID 续查。Qwen 快照位于 `ubuntu/workflows/`。
+`workflows/image_jobs/` 保存公共请求、幂等指纹和 PNG。`workflows/image_runs.py` 负责提交、续查和取图，按模型选择 `workflows/qwen_uni/` 的 UNI 编译器或 `workflows/h3_image/` 的静态图、编码预算和本机节点校验。执行器从已保存的有效请求提供实际 seed。生图队列在提交前记录 prompt ID、固定结果，并用原 ID 续查。Qwen 快照位于 `ubuntu/workflows/`。
 
 `workflows/h3_omni/` 管理有序输入、版本化执行图、runner 与 MP4 校验。原生任务按工作流 ID 选择 runner，网关将工作流拒绝原因转换为 HTTP 错误。H3 新任务在幂等查询之后、完整 PNG 解码之前检查总像素。带参考视频时，入队前用现有 ComfyUI Python 环境的 PyAV 检查 MP4。派发时检查本机节点能力，并将素材按内容哈希上传至任务目录。H3 子进程继承 GPU 准入锁和任务锁，每秒记录任务级显存取样和温控采样中的可用内存。温控规则位于 `operations/hardware/thermal_guard.py`。
 
-`gateway/dispatch.py` 先核对两套队列中已派发的任务，再按收单顺序选择下一项，时间相同时原生任务优先。H3 等待已有 ComfyUI 队列清空后派发。Qwen 使用同一文件的共享锁，H3 持有排他锁直到执行结束。子进程写入原 prompt ID 后只提交一次。丢失回执时根据该 ID 查询，缺少证据时保留未知状态。
+`gateway/dispatch.py` 先核对两套队列中已派发的任务，再按收单顺序选择下一项，时间相同时原生任务优先。H3 等待已有 ComfyUI 队列清空后派发。Qwen 和 H3 Image 使用同一文件的共享锁，H3 Omni 持有排他锁直到执行结束。子进程写入原 prompt ID 后只提交一次。丢失回执时根据该 ID 查询，缺少证据时保留未知状态。
 
 原生接口接入客户端见[任务接口](native-jobs.md)。Asset Studio 已从 Bridge 构建和运行依赖中移除。
 
 ## 内网 MCP
 
-自研框架调用 `image_submit` 后保存任务 ID，由后台客户端查询状态和取回 PNG。`image_generate` 复用相同的受理和取图流程，在单次调用内有界等待，并限制同时等待的请求数。MCP 连接说明指明 Qwen UNI 的工具用途与 H3 原生接口路径。MCP 适配层处理协议和输入输出转换，持久任务和 seed 来源由独立生图模块管理。实际出图复用 `WorkflowAPI` 和本机快照。ComfyUI 运维从独立入口进行，生图用例消费只读就绪状态。
+自研框架调用 `image_submit` 后保存任务 ID，由后台客户端查询状态和取回 PNG。`image_generate` 复用相同的受理和取图流程，在单次调用内有界等待，并限制同时等待的请求数。MCP 连接说明公布已启用的图片模型并指明 H3 Omni 原生接口路径。MCP 适配层处理协议和输入输出转换，持久任务和 seed 来源由独立生图模块管理。实际出图复用 `WorkflowAPI` 和本机快照。ComfyUI 运维从独立入口进行，生图用例消费只读就绪状态。
 
 框架把 PNG 写入会话附件，再以原会话 ID 和任务 ID 写入完成记录。模型侧只看到简短回执和附件引用。断线或切换会话时，投递仍使用提交时保存的会话 ID。工具契约见 [MCP 接入](mcp.md)。
 
@@ -23,7 +23,8 @@ Ubuntu 的 Bridge HTTP 应用与每个 stdio 子进程分别装配协议。HTTP 
 | 谁负责 | 代码 | 职责 |
 | --- | --- | --- |
 | Bridge 服务 | `gateway/` | 组装协议、管理 worker，协调原生任务与生图任务 |
-| Qwen 工作流 | `workflows/qwen_uni/` | 生图接单、SQLite、编译、单次提交、续查与结果回收 |
+| 生图任务 | `workflows/image_jobs/`、`workflows/image_runs.py` | 共享队列、SQLite、单次提交、续查与 PNG 回收 |
+| 图片模型 | `workflows/qwen_uni/`、`workflows/h3_image/` | 各模型的画布、参考图和采样执行图 |
 | H3 工作流 | `workflows/h3_omni/` | 有序素材、执行图、单次提交和 MP4 验证 |
 | 运行时适配 | `backend.py` 的 `GenerationRuntime`、`operations/runtime.py` | 为任务提供就绪判断、提交保护、取图保护和实例退役证据 |
 | Ubuntu 运维 | `operations/` 的 `bridge/`、`comfyui/`、`power/`、`hardware/` 和 `maintenance/` | Bridge 与 ComfyUI 启停、睡眠门禁、硬件告警和周期维护 |
@@ -42,9 +43,9 @@ MCP 接单时先检查就绪。worker 即将提交时，在准入锁内重新核
 
 ## 参数与快照
 
-文生图和编辑两个别名共用一份 uni 文件。编译器按参考图数量连接图像入口。两个档位均使用原图的 KSampler、Euler/simple、CFG 1 和空负向提示词。默认 quality 关闭加速 LoRA，运行 40 步。fast 打开加速 LoRA，运行 6 步。
+Qwen 文生图和编辑两个别名共用一份 uni 文件。编译器按参考图数量连接图像入口。两个档位均使用原图的 KSampler、Euler/simple、CFG 1 和空负向提示词。默认 quality 关闭加速 LoRA，运行 40 步。fast 打开加速 LoRA，运行 6 步。
 
-编辑 `size=auto` 从客户端任务到后台 worker 始终保持 `follow_image`，由服务端编码器按第一张参考图处理后的尺寸提供采样 latent。客户端不把原始 PNG 的宽高改写为显式输出尺寸。明确指定的比例或宽高使用独立尺寸分支。
+Qwen 编辑 `size=auto` 从客户端任务到后台 worker 始终保持 `follow_image`，由服务端编码器按第一张参考图处理后的尺寸提供采样 latent。客户端不把原始 PNG 的宽高改写为显式输出尺寸。明确指定的比例或宽高使用独立尺寸分支。
 
 快照显式同步，不跟随 UI 的临时更改。任务记录快照 hash、拓扑 hash 和后端版本。快照默认提示词与图片名在分发时改为几何示例，执行时仍使用本次请求的参数。同步新拓扑后必须先校验支持范围，不应通过关闭校验硬跑。
 

@@ -35,7 +35,7 @@ _POLL_SECONDS = 0.5
 _FORM_VALUES = {'n': ('1', 1), 'stream': ('false', False), 'partial_images': ('0', 0)}
 _JOB_ERROR_STATUS = {
     'model_not_found': 404, 'invalid_request': 400, 'task_not_found': 404, 'request_conflict': 409, 'result_expired': 410,
-    'queue_full': 429, 'backend_unavailable': 503,
+    'queue_full': 429, 'backend_unavailable': 503, 'h3_image_unavailable': 503,
 }
 
 

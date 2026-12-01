@@ -14,6 +14,7 @@ import uuid
 from ...backend import BackendUnavailable, OutputUnavailable
 from ...client import APIError, png_size
 from .. import h3_image
+from ..h3_image.backend import H3ImageUnavailable
 from ..image_models import QWEN, enabled_models
 from ..qwen_uni.contract import DEFAULT_PRESET
 from ..qwen_uni.retention import saved_seed_sources
@@ -169,6 +170,10 @@ class ImageJobs:
                 self.api.submit(workflow, effective, task_id=backend_id, readiness=self._admission_ready,
                                 _edit_seed_exclusions=excluded,
                                 before_prompt=lambda prompt_id: self._before_prompt(task_id, backend_id, prompt_id))
+        except H3ImageUnavailable as exc:
+            LOG.warning('H3 Image preflight failed for %s: %s', task_id, exc)
+            self._finish(task_id, 'failed', 'h3_image_unavailable')
+            return
         except BackendUnavailable:
             self._finish(task_id, 'failed', 'backend_unavailable')
             return

@@ -1,14 +1,14 @@
 # ComfyImageBridge
 
-在 ComfyUI 所在的 Ubuntu 主机运行工作流网关。Qwen UNI 通过 MCP 或可选的 OpenAI Images 兼容接口生图，H3 Omni 通过原生 HTTP 排队并取回 MP4。执行代码和工作流快照由同一仓库维护。
+在 ComfyUI 所在的 Ubuntu 主机运行工作流网关。Qwen UNI 和可按实例启用的 MiniMax H3 Image 通过 MCP 或 OpenAI Images 兼容接口生成 PNG，H3 Omni 通过原生 HTTP 排队并取回 MP4。执行代码和工作流快照由同一仓库维护。
 
-Ubuntu 部署包包含网关、工作流 SDK / CLI、Qwen UNI 与 H3 Omni 模块，以及本机运维脚本。[安装与配置](ubuntu/README.md)
+Ubuntu 部署包包含网关、工作流 SDK / CLI、Qwen UNI、H3 Image 和 H3 Omni 模块，以及本机运维脚本。[安装与配置](ubuntu/README.md)
 
 Ubuntu 使用自己的 Python 3.12 环境和 `uv.lock`。MCP 是可选依赖，工作流 SDK / CLI 仍可单独运行。ComfyUI、模型和受保护的 GPU 依赖由原有环境和 `run_comfyui.sh` 管理。
 
 ## 接入
 
-内网客户端连接 `http://<Ubuntu 内网地址>:<端口>/mcp`。Ubuntu 上的宿主也可用 `comfy-image-mcp --transport stdio --root <部署目录>` 启动原生 stdio。两种传输共用后台 worker 和任务 ID。用 `image_generate` 在一次调用中取回 PNG，或用 `image_submit` 提交，再用 `image_status` 和 `image_result` 续查。两种方式均支持文生图和最多 10 张有序参考图的编辑。
+内网客户端连接 `http://<Ubuntu 内网地址>:<端口>/mcp`。Ubuntu 上的宿主也可用 `comfy-image-mcp --transport stdio --root <部署目录>` 启动原生 stdio。两种传输共用后台 worker 和任务 ID。用 `image_generate` 在一次调用中取回 PNG，或用 `image_submit` 提交，再用 `image_status` 和 `image_result` 续查。两种方式均支持文生图和有序参考图编辑。省略 `model` 使用 `qwen-image-2.1`，最多 10 张参考图。启用 `minimax-h3-image` 后可显式选择，参考图数量和编码像素受实例配置限制。OpenAI SDK 可通过 `GET /v1/models` 发现模型，MCP 可查看提交工具的 `model` 枚举。
 
 框架保存完整附件和任务记录，按需向模型提供简短回执或附件引用。MCP 只检查 ComfyUI 的渲染就绪状态，启停、恢复和唤醒由运维流程负责。
 
@@ -28,4 +28,4 @@ Ubuntu 使用自己的 Python 3.12 环境和 `uv.lock`。MCP 是可选依赖，�
 - [硬件监控与睡眠恢复](docs/hardware-monitor.md)
 - [故障排查](docs/troubleshooting.md)与[上线验收记录](docs/mcp-rollout.md)
 
-当前 Ubuntu 源码包版本为 **0.12.0**。
+当前 Ubuntu 源码包版本为 **0.13.0**。

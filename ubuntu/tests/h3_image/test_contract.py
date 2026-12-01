@@ -21,6 +21,8 @@ class H3ImageTest(unittest.TestCase):
         self.assertEqual(h3_image.canvas(auto, [(1365, 2048), (512, 512)]), (1376, 2048))
         self.assertEqual(h3_image.canvas(auto, [(4096, 2730)]), (2048, 1376))
         self.assertEqual(h3_image.canvas({'mode': 'aspect_ratio', 'aspect_ratio': '16:9'}, []), (1376, 768))
+        with self.assertRaisesRegex(ValueError, 'reference 1 exceeds'):
+            h3_image.check_budget(config, auto, [(0, 0)])
         with self.assertRaisesRegex(ValueError, 'reference 1 encodes to .*limit'):
             h3_image.check_budget(config, auto, [(8192, 1)])
         with self.assertRaisesRegex(ValueError, '3 references, limit 2'):
@@ -45,6 +47,21 @@ class H3ImageTest(unittest.TestCase):
                 random.assert_called_once()
                 with self.assertRaisesRegex(ImageJobError, '2 references, limit 1'):
                     jobs.submit(str(uuid4()), **fields)
+            self.assertEqual(api.client.posts, [])
+
+    def test_missing_h3_nodes_fail_before_upload_or_submission(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shutil.copytree(ROOT/'config', root/'config')
+            api = WorkflowAPI(root, client=FakeComfyUI())
+            api.settings['h3_image']['enabled'] = True
+            jobs = ImageJobs(api, readiness=lambda: True)
+            ident = str(uuid4())
+            jobs.submit(ident, 'Draw shapes', model=h3_image.MODEL, images=[ROBOT])
+            with patch.object(api.client, 'request', return_value={}):
+                jobs.dispatch_next()
+            self.assertEqual(jobs.status(ident)['error_code'], 'h3_image_unavailable')
+            self.assertEqual(api.client.uploads, [])
             self.assertEqual(api.client.posts, [])
 
     def test_text_graph_sampler_and_explicit_edit_seed(self):

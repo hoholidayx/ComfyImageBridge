@@ -115,7 +115,10 @@ async def verify_job(connection, directory, request, *, label, size, wait_second
         require(size is None or image.size == size, "Decoded PNG dimensions differ from the requested size")
         require(any(low != high for low, high in image.convert("RGB").getextrema()), "Decoded PNG is a solid color")
     if request.get("images") and "seed" in request:
-        require(metadata.get("seed_used") not in (None, request["seed"]), "Edit reused the reference seed")
+        if request.get("model") == "minimax-h3-image":
+            require(metadata.get("seed_used") == request["seed"], "H3 edit changed the explicit seed")
+        else:
+            require(metadata.get("seed_used") not in (None, request["seed"]), "Edit reused the reference seed")
     emit(case=label, task_id=task_id, sha256=metadata["sha256"], width=dimensions[0], height=dimensions[1],
          seconds=round(time.monotonic() - started, 2),
          reconnect=True, request_conflict=True, deduplicated_attachment=True)
@@ -126,6 +129,10 @@ async def run(connection, args):
     schema = await inventory(connection)
     properties = schema["properties"]
     options = {"preset": "quality"} if "preset" in schema.get("required", []) else {}
+    model = getattr(args, "model", None)
+    if model is not None:
+        require(model in properties.get("model", {}).get("enum", []), "This endpoint does not advertise the requested model")
+        options["model"] = model
     if args.backend is not None:
         selector = properties.get("backend", {})
         require(args.backend in selector.get("enum", []), "The gateway does not advertise the requested backend")
@@ -148,7 +155,10 @@ async def run(connection, args):
         if args.edit:
             palette = Path(__file__).with_name("palette.png").read_bytes()
             images = [base64.b64encode(png).decode("ascii") for png in (original, palette)]
-            request = {"request_id": str(uuid4()), "prompt": EDIT_PROMPT, "images": images, **options}
+            prompt = EDIT_PROMPT
+            if model == "minimax-h3-image":
+                prompt = "Keep the shapes from <Picture 1> and apply the palette from <Picture 2>."
+            request = {"request_id": str(uuid4()), "prompt": prompt, "images": images, **options}
             if seed is not None and "seed" in properties:
                 request["seed"] = seed
             await verify_job(connection, directory, request, label="image-edit",
@@ -161,6 +171,7 @@ def main():
     transport.add_argument("--url", help="Full Streamable HTTP MCP endpoint URL")
     transport.add_argument("--stdio-root", type=Path, help="Launch native stdio from this Ubuntu deployment")
     parser.add_argument("--token-env", help="Read the MCP bearer token from this environment variable")
+    parser.add_argument("--model", help="Select an image model advertised by the Bridge")
     parser.add_argument("--backend", help="Select an advertised gateway backend, for example comfy")
     parser.add_argument("--generate", action="store_true", help="Submit a real synthetic generation request")
     parser.add_argument("--edit", action="store_true", help="Additionally submit a real two-reference edit")

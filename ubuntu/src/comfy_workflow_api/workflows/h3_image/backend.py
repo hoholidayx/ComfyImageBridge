@@ -11,6 +11,10 @@ from ..qwen_uni.contract import MAX_PROMPT_LENGTH
 from . import MODEL, check_budget
 
 
+class H3ImageUnavailable(BackendUnavailable):
+    """The target instance lacks a required H3 Image asset or conditioning input."""
+
+
 def read_snapshot():
     content = Path(__file__).with_name('graph.json').read_bytes()
     return json.loads(content), {'source': MODEL, 'sha256': hashlib.sha256(content).hexdigest()}
@@ -75,7 +79,7 @@ def check_nodes(client, graph, count):
         if slots.get('prefix') != 'image_' or count > slots['max'] or 'vae' not in inputs['optional']:
             raise ValueError('Missing H3 Image reference slots or VAE input')
     except (OSError, RuntimeError, KeyError, IndexError, TypeError, ValueError) as exc:
-        raise BackendUnavailable(f'H3 Image backend unavailable: {exc}') from exc
+        raise H3ImageUnavailable(f'H3 Image backend unavailable: {exc}') from exc
 
 
 def sampling_configuration(graph, request):

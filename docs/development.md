@@ -29,8 +29,10 @@ uv run --project ubuntu --locked --extra mcp python ubuntu/scripts/check.py
 | HTTP/stdio 装配、独立 worker 与 GPU 派发 | `gateway/bootstrap.py`、`gateway/worker.py`、`gateway/dispatch.py` |
 | MCP、OpenAI Images 与原生 HTTP 适配 | `gateway/protocols/` |
 | 原生任务服务与 SQLite | `gateway/native/jobs.py`、`gateway/native/store.py` |
-| 生图任务与 SQLite | `workflows/qwen_uni/jobs/service.py`、`workflows/qwen_uni/jobs/store.py` |
-| UNI 编译、执行、seed 和结果保留 | `workflows/qwen_uni/` |
+| 生图任务与 SQLite | `workflows/image_jobs/` |
+| 公共图片执行与模型选择 | `workflows/image_runs.py`、`workflows/image_models.py` |
+| MiniMax H3 Image 图、参考图预算和节点检查 | `workflows/h3_image/` |
+| UNI 编译、seed 和结果保留 | `workflows/qwen_uni/` |
 | H3 输入、runner、执行图与 MP4 校验 | `workflows/h3_omni/` |
 | SDK 与 CLI | `api.py`、`cli.py` |
 | 运行时接口与 Ubuntu 实现 | `backend.py`、`operations/runtime.py` |
@@ -40,7 +42,7 @@ uv run --project ubuntu --locked --extra mcp python ubuntu/scripts/check.py
 | 探测、告警事件、SMTP 与温控 | `operations/hardware/` |
 | 周期清理和日志轮转 | `operations/maintenance/` |
 
-表中 Python 模块路径从 `ubuntu/src/comfy_workflow_api/` 起算。`ubuntu/scripts/` 提供现有管理入口，root systemd 协调器独立安装。测试在 `ubuntu/tests/` 内按 `gateway/`、`qwen_uni/`、`h3_omni/` 和 `operations/` 分组，替身与合成素材加载器位于 `support/`。原检查命令会递归运行各组。依赖方向和提交时序见[架构说明](architecture.md#生图与-ubuntu-运维的边界)。
+表中 Python 模块路径从 `ubuntu/src/comfy_workflow_api/` 起算。`ubuntu/scripts/` 提供现有管理入口，root systemd 协调器独立安装。测试在 `ubuntu/tests/` 内按 `gateway/`、`qwen_uni/`、`h3_image/`、`h3_omni/` 和 `operations/` 分组，替身与合成素材加载器位于 `support/`。原检查命令会递归运行各组。依赖方向和提交时序见[架构说明](architecture.md#生图与-ubuntu-运维的边界)。
 
 `ubuntu/tests/qwen_uni/test_edit_seed_policy.py` 从 SDK、CLI 和 MCP 任务入口捕获替身 `/prompt`，核对固定输入 seed 的两次编辑使用不同实际节点值、回执一致、重放不重抽，以及文生图固定 seed 不变。编辑预览在 `compile` 时独立抽取，提交时再次由执行层准备 seed。
 

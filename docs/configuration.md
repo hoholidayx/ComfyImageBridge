@@ -22,6 +22,10 @@
 | `image_jobs.max_pending_tasks` | 8，MCP 与 OpenAI Images 共用队列允许的最大活跃任务数，取正整数。升级时可把原 `mcp.max_pending_tasks` 的值移到此处。加载时优先使用新键，其次读取原键。 |
 | `openai_images.enabled` | `false`。设为 `true` 后，同一 Bridge 监听提供可信内网免密的模型列表和生图接口。 |
 | `openai_images.wait_timeout_seconds` | 120 秒，取 1–1200 的整数。控制 OpenAI Images 在受理任务后同步等待的时长。[OpenAI Images 接入](openai-images.md) |
+| `h3_image.enabled` | `false`。启用后，两个 MCP 传输及已启用的 OpenAI Images 公开 `minimax-h3-image`。原有配置可直接升级，默认模型是 Qwen。 |
+| `h3_image.max_images` | 2，允许配置 1–16。按目标机的节点能力和实测显存设置。 |
+| `h3_image.max_reference_pixels` | 4194304，每张参考图的视觉、VAE 两条编码路径各自允许的最大像素数。 |
+| `h3_image.max_total_pixels` | 12582912，预算为输出画布面积加每张参考图两条编码路径的面积之和，重复参考逐张计入。[计算方法与示例](openai-images.md#h3-image-参考图预算) |
 | `omni.av_references_enabled` | `false`。与 `omni.multiref_enabled` 同时开启后，H3 混合入口可接收独立 WAV 和无声 MP4，输出固定为 768×448。MP4 参考由 ComfyUI 环境已有的 PyAV 检查。[H3 音视频参考](native-jobs.md#音视频参考) |
 | `omni.max_total_image_pixels` | `48000000`，取 1 至 48000000 的整数。限制 H3 新任务首尾帧和参考图的像素总和。带音视频时有效上限取此值与 `8000000` 中的较小值。[H3 原生任务接口](native-jobs.md) |
 

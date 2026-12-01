@@ -1,5 +1,11 @@
 # 变更记录
 
+## 0.13.0 · MiniMax H3 Image 生图
+
+- OpenAI Images、HTTP MCP 和 Ubuntu stdio 共用图片模型选择。默认 Qwen UNI，实例可启用 `minimax-h3-image` 进行文生图和有序参考图编辑。
+- H3 使用原生 6 步采样，支持显式 2K 画布、编辑跟随首图和 MCP 固定种子。派发前检查槽位、编码像素预算和本机权重。
+- 两种模型共用原任务库、幂等键、worker 和 PNG 恢复入口。同一请求 ID 改选模型返回冲突。
+
 ## 0.12.0 · 原生 stdio 与共享 worker
 
 - Ubuntu 宿主可用 stdio 直接调用四个 Qwen UNI 工具。Streamable HTTP 仍是默认传输。同步调用与后台任务可跨连接、跨传输按原 ID 续查。

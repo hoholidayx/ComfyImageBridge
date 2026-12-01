@@ -1,6 +1,6 @@
 # Ubuntu：ComfyUI 工作流 SDK 与运行管理
 
-这是运行在 ComfyUI 同一台 Ubuntu 主机上的独立包。提供 Qwen UNI 的 MCP 生图和可选的 OpenAI Images 兼容接口、H3 Omni 的原生 HTTP 任务接口，以及 Python SDK、JSON CLI 和本机运维。[原生任务接口](../docs/native-jobs.md) · [OpenAI Images 接入](../docs/openai-images.md)
+这是运行在 ComfyUI 同一台 Ubuntu 主机上的独立包。提供 Qwen UNI 和 MiniMax H3 Image 的 MCP 生图与可选的 OpenAI Images 兼容接口、H3 Omni 的原生 HTTP 任务接口，以及 Python SDK、JSON CLI 和本机运维。[原生任务接口](../docs/native-jobs.md) · [OpenAI Images 接入](../docs/openai-images.md)
 
 工作流 SDK 使用独立的 Python 环境，ComfyUI、模型和 GPU 依赖由原部署提供。安装 `mcp` extra 后，Ubuntu 宿主可通过原生 stdio 启动连接，也可部署 HTTP 监听供内网客户端使用。两个入口共用独立后台 worker。[MCP 客户端配置与启停](../docs/mcp.md)
 
@@ -34,7 +34,7 @@ uv run python scripts/check.py
 
 ## 工作流与模型要求
 
-两个公开别名共用一份已校验的编辑工作流结构：`qwen-image-2.1-t2i` 和 `qwen-image-2.1-edit`。文生图移除参考图入口，编辑保留按顺序连接的 1–10 张 PNG；共享模型加载与 LoRA 分支，尽量复用 ComfyUI 缓存。显存常驻仍受 ComfyUI 内存策略和 GPU 状态影响。
+Qwen 的两个公开别名共用一份已校验的编辑工作流结构：`qwen-image-2.1-t2i` 和 `qwen-image-2.1-edit`。文生图移除参考图入口，编辑保留按顺序连接的 1–10 张 PNG；共享模型加载与 LoRA 分支，尽量复用 ComfyUI 缓存。显存常驻仍受 ComfyUI 内存策略和 GPU 状态影响。
 
 快照位于 [`workflows/manifest.json`](workflows/manifest.json) 引用的位置，只有当前版本，没有历史工作流。默认提示词和图片名已替换成几何机器人示例，拓扑未变。模型文件名仍保留原有配置：
 
@@ -53,7 +53,11 @@ uv run comfy-workflow sync-workflows
 
 同步只读取一次 uni。两个别名指向同一文件，新版本发布后清理上一份快照。拓扑不受支持时保留现有快照。每个任务保存快照版本与 SHA256；不会自动跟随上游模板更新。
 
-## 生图参数
+## MiniMax H3 Image
+
+在部署的私有配置启用 `h3_image.enabled` 后，OpenAI Images 和 MCP 均可显式选择 `minimax-h3-image`。包内的 [H3 Image 执行图](src/comfy_workflow_api/workflows/h3_image/graph.json) 使用 `MiniMaxH3ImageConditioning`、INT8 UNet、Qwen3-VL 32B NVFP4 AWQ 文本编码器与 FP16 VAE。派发前先检查本机加载器列出的文件和所需参考图槽位。输出为一张 PNG，采样固定 6 步。[实例参数](../docs/configuration.md) · [参考图预算和 SDK 示例](../docs/openai-images.md)
+
+## Qwen UNI 生图参数
 
 | preset | 步数 / LoRA | 采样行为 |
 | --- | --- | --- |

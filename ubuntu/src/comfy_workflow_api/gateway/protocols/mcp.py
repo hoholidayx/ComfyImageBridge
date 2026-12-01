@@ -145,7 +145,10 @@ def create_mcp_server(jobs, *, name, worker_ready):
     submit_description = 'Submit one image. Omit model for Qwen UNI. Use ordered reference PNGs to edit.'
     instructions = SERVER_INSTRUCTIONS
     if h3_image.MODEL in models:
-        submit_description += ' MiniMax H3 Image uses 6 steps for both presets and <Picture 1>, <Picture 2> for edits.'
+        limit = jobs.api.settings['h3_image']['max_images']
+        submit_description += (f' Qwen UNI accepts up to 10 references. MiniMax H3 Image accepts up to {limit}, '
+                               'subject to the encoded pixel budget. It uses 6 steps for both presets '
+                               'and <Picture 1>, <Picture 2> for edits.')
         instructions += ' Select minimax-h3-image for MiniMax H3 still images.'
 
     def model_schema(arguments):
