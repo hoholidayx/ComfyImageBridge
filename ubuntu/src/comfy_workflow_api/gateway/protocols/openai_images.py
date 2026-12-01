@@ -15,15 +15,17 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from ...workflows import h3_image
+from ...workflows.image_models import QWEN
 from ...contract import DEFAULT_PRESET, MAX_PROMPT_LENGTH
-from ...workflows.qwen_uni.jobs import ACTIVE
-from ...workflows.qwen_uni.jobs.request import (
-    ImageJobError, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, MAX_IMAGE_TOTAL_BYTES, MAX_IMAGES,
+from ...workflows.image_jobs import ACTIVE
+from ...workflows.image_jobs.request import (
+    ImageJobError, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, MAX_IMAGE_TOTAL_BYTES,
 )
 from ...media_input import MediaLimitError, normalize_reference
 
 
-MODEL_ID = 'qwen-image-2.1'
+MODEL_ID = QWEN
 MAX_EDIT_BODY = 48 * 1024**2
 MAX_GENERATION_BODY = 128 * 1024
 _IDEMPOTENCY_KEY = re.compile(r'[A-Za-z0-9._-]{1,128}')
@@ -32,7 +34,7 @@ _UPLOAD_SECONDS = 60
 _POLL_SECONDS = 0.5
 _FORM_VALUES = {'n': ('1', 1), 'stream': ('false', False), 'partial_images': ('0', 0)}
 _JOB_ERROR_STATUS = {
-    'invalid_request': 400, 'task_not_found': 404, 'request_conflict': 409, 'result_expired': 410,
+    'model_not_found': 404, 'invalid_request': 400, 'task_not_found': 404, 'request_conflict': 409, 'result_expired': 410,
     'queue_full': 429, 'backend_unavailable': 503,
 }
 
@@ -89,8 +91,8 @@ def _parameters(fields):
         raise _ImagesError(400, 'invalid_request', error['msg'], param) from exc
     if params.stream:
         raise _ImagesError(400, 'invalid_request', 'Only stream=false is supported', 'stream')
-    if params.model != MODEL_ID:
-        raise _ImagesError(404, 'model_not_found', f'The available image model is {MODEL_ID}', 'model')
+    if params.model not in (MODEL_ID, h3_image.MODEL):
+        raise _ImagesError(404, 'model_not_found', 'Unknown image model', 'model')
     return params
 
 
@@ -114,7 +116,7 @@ async def _bounded_body(request, limit):
 class _EditParser(MultiPartParser):
     def __init__(self, request):
         self.ended = False
-        super().__init__(request.headers, self._body(request), max_files=MAX_IMAGES,
+        super().__init__(request.headers, self._body(request), max_files=h3_image.MAX_REFERENCES,
                          max_fields=len(_Parameters.model_fields), max_part_size=32 * 1024)
 
     def on_end(self):
@@ -195,7 +197,7 @@ def _admit(jobs, task_id, key, params, images):
                    'source_sha256': [hashlib.sha256(image).hexdigest() for image in images]}
     preset = 'fast' if params.quality == 'low' else DEFAULT_PRESET
     return jobs.submit(task_id, params.prompt, preset, params.size, images=_normalize_images(images),
-                       idempotency_context=context)
+                       model=params.model, idempotency_context=context)
 
 
 def _completed_response(jobs, task_id):
@@ -284,8 +286,10 @@ class _SubmitImages:
 
 def routes(jobs, worker_ready, *, wait_timeout):
     async def models(_request):
-        model = {'id': MODEL_ID, 'object': 'model', 'created': 0, 'owned_by': 'comfy-image-bridge'}
-        return JSONResponse({'object': 'list', 'data': [model]})
+        return JSONResponse({'object': 'list', 'data': [
+            {'id': model, 'object': 'model', 'created': 0, 'owned_by': 'comfy-image-bridge'}
+            for model in jobs.models
+        ]})
 
     slots = asyncio.BoundedSemaphore(2)
     return [

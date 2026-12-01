@@ -10,7 +10,7 @@ from ..api import WorkflowAPI
 from ..operations.bridge.worker_control import WorkerControl
 from ..operations.maintenance.cleanup import automatic_cleanup
 from ..settings import bridge_base_url, load_settings, module_root
-from ..workflows.qwen_uni.jobs.service import ImageJobs, worker_lock
+from ..workflows.image_jobs.service import ImageJobs, worker_lock
 
 
 def native_queue(api):

@@ -19,7 +19,7 @@ from uuid import uuid4
 
 from comfy_workflow_api.operations.bridge.control import ServiceControl
 from comfy_workflow_api.operations.bridge.worker_control import WorkerControl
-from comfy_workflow_api.workflows.qwen_uni.jobs.service import worker_lock
+from comfy_workflow_api.workflows.image_jobs.service import worker_lock
 from support.fixtures import PALETTE, ROBOT, ROOT
 
 if find_spec('mcp'):

@@ -1,5 +1,5 @@
-"""Legacy import for the Qwen UNI module."""
+"""Public import for shared image execution."""
 import sys
-from .workflows.qwen_uni import generation
+from .workflows import image_runs as generation
 
 sys.modules[__name__] = generation

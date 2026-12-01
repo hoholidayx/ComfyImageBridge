@@ -1,3 +1,4 @@
-"""Durable asynchronous Qwen image jobs."""
-
-ACTIVE = ('pending', 'submitting', 'queued', 'running', 'submission_uncertain')
+"""Compatibility imports for the shared image queue."""
+from ...image_jobs import (
+    ACTIVE,
+)

@@ -1,0 +1,156 @@
+"""SQLite persistence for durable image jobs."""
+from contextlib import closing, contextmanager
+import json
+import sqlite3
+import time
+
+from ...storage import cleanup_lock
+from . import ACTIVE
+from .request import ImageJobError
+
+
+class ImageJobStore:
+    def __init__(self, home):
+        self.home = home
+        self.database = home / 'jobs.sqlite3'
+        with self.transaction() as db:
+            if not db.execute('PRAGMA page_count').fetchone()[0]:
+                db.execute('PRAGMA auto_vacuum=INCREMENTAL')
+            db.executescript('''
+                CREATE TABLE IF NOT EXISTS jobs (
+                    task_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, request TEXT,
+                    created REAL NOT NULL, state TEXT NOT NULL, error_code TEXT,
+                    backend_id TEXT, prompt_id TEXT, chosen_seed TEXT,
+                    next_check REAL DEFAULT 0, uncertain_since REAL, output_wait_since REAL,
+                    ended REAL, result TEXT, png BLOB
+                );
+                CREATE INDEX IF NOT EXISTS jobs_work ON jobs(state, next_check, created);
+                CREATE INDEX IF NOT EXISTS jobs_retention ON jobs(state, ended);
+                CREATE TABLE IF NOT EXISTS references_png (
+                    task_id TEXT NOT NULL, position INTEGER NOT NULL, png BLOB NOT NULL,
+                    PRIMARY KEY (task_id, position)
+                );
+                CREATE TABLE IF NOT EXISTS image_seeds (
+                    sha256 TEXT NOT NULL, seed TEXT NOT NULL, PRIMARY KEY (sha256, seed)
+                );
+                CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY);
+            ''')
+
+    @contextmanager
+    def transaction(self, *, immediate=False):
+        with closing(sqlite3.connect(self.database, timeout=5)) as db, db:
+            db.row_factory = sqlite3.Row
+            if immediate:
+                db.execute('BEGIN IMMEDIATE')
+            yield db
+
+    def backfill(self, sources):
+        with self.transaction() as db:
+            if db.execute("SELECT 1 FROM settings WHERE name='seed_backfill_v1'").fetchone():
+                return
+        # Match the worker's lock ordering: output cleanup, then image jobs DB.
+        with cleanup_lock(self.home.parent), self.transaction(immediate=True) as db:
+            if db.execute("SELECT 1 FROM settings WHERE name='seed_backfill_v1'").fetchone():
+                return
+            db.executemany('INSERT OR IGNORE INTO image_seeds VALUES (?, ?)', sources)
+            db.execute("INSERT INTO settings VALUES ('seed_backfill_v1')")
+
+    @staticmethod
+    def _find(db, task_id):
+        return db.execute('SELECT task_id, fingerprint, state, error_code FROM jobs WHERE task_id=?',
+                          (task_id,)).fetchone()
+
+    def find(self, task_id):
+        with self.transaction() as db:
+            return self._find(db, task_id)
+
+    def accept(self, task_id, fingerprint, request, images, max_pending):
+        with self.transaction(immediate=True) as db:
+            row = self._find(db, task_id)
+            if row is not None:
+                return row
+            pending = db.execute('SELECT count(*) FROM jobs WHERE state IN (?, ?, ?, ?, ?) AND next_check IS NOT NULL',
+                                 ACTIVE).fetchone()[0]
+            if pending >= max_pending:
+                raise ImageJobError('queue_full', 'The image queue is full')
+            db.execute("INSERT INTO jobs (task_id, fingerprint, request, created, state) VALUES (?, ?, ?, ?, 'pending')",
+                       (task_id, fingerprint, request, time.time()))
+            db.executemany('INSERT INTO references_png VALUES (?, ?, ?)',
+                           ((task_id, index, image) for index, image in enumerate(images)))
+        return None
+
+    def result(self, task_id):
+        with self.transaction() as db:
+            return db.execute('SELECT state, result, png, ended FROM jobs WHERE task_id=?', (task_id,)).fetchone()
+
+    def begin_submission(self, task_id, backend_id, seed, image_hashes):
+        with self.transaction() as db:
+            forbidden = {int(row[0]) for digest in image_hashes for row in db.execute(
+                'SELECT seed FROM image_seeds WHERE sha256=?', (digest,))}
+            db.execute("UPDATE jobs SET state='submitting', backend_id=?, chosen_seed=? WHERE task_id=?",
+                       (backend_id, None if image_hashes else str(seed), task_id))
+            return forbidden
+
+    def references(self, task_id):
+        with self.transaction() as db:
+            yield from db.execute('SELECT position, png FROM references_png WHERE task_id=? ORDER BY position',
+                                  (task_id,))
+
+    def record_prompt(self, task_id, prompt_id, seed):
+        with self.transaction() as db:
+            db.execute('UPDATE jobs SET prompt_id=?, chosen_seed=? WHERE task_id=?', (prompt_id, str(seed), task_id))
+
+    def prompt_id(self, task_id):
+        with self.transaction() as db:
+            return db.execute('SELECT prompt_id FROM jobs WHERE task_id=?', (task_id,)).fetchone()[0]
+
+    @staticmethod
+    def progress(db, task_id):
+        return db.execute('SELECT backend_id, uncertain_since FROM jobs WHERE task_id=?', (task_id,)).fetchone()
+
+    @staticmethod
+    def mark_observed(db, task_id, state, code, since, next_check):
+        db.execute('UPDATE jobs SET state=?, error_code=?, uncertain_since=?, next_check=?, request=NULL WHERE task_id=?',
+                   (state, code, since, next_check, task_id))
+        db.execute('DELETE FROM references_png WHERE task_id=?', (task_id,))
+
+    def finish(self, task_id, state, code, result, png, max_results):
+        with self.transaction(immediate=True) as db:
+            backend_id = db.execute('SELECT backend_id FROM jobs WHERE task_id=?', (task_id,)).fetchone()[0]
+            if result is not None:
+                db.execute('INSERT OR IGNORE INTO image_seeds VALUES (?, ?)', (result['sha256'], result['seed_used']))
+            db.execute('UPDATE jobs SET state=?, error_code=?, ended=?, request=NULL, result=?, png=? WHERE task_id=?',
+                       (state, code, time.time(), json.dumps(result) if result is not None else None, png, task_id))
+            db.execute('DELETE FROM references_png WHERE task_id=?', (task_id,))
+            db.execute("""UPDATE jobs SET state='expired', error_code='result_expired', result=NULL, png=NULL
+                          WHERE task_id IN (
+                            SELECT task_id FROM jobs WHERE state IN ('completed', 'failed')
+                            ORDER BY ended DESC, task_id DESC LIMIT -1 OFFSET ?)""", (max_results,))
+            return backend_id
+
+    def vacuum(self):
+        with self.transaction() as db:
+            db.execute('PRAGMA incremental_vacuum(256)')
+
+    def output_wait_start(self, task_id, now):
+        with self.transaction() as db:
+            since = db.execute('SELECT output_wait_since FROM jobs WHERE task_id=?', (task_id,)).fetchone()[0]
+            since = since if since is not None else now
+            db.execute('UPDATE jobs SET output_wait_since=? WHERE task_id=?', (since, task_id))
+            return since
+
+    def restore_pending(self, task_id):
+        with self.transaction() as db:
+            db.execute("UPDATE jobs SET state='pending', backend_id=NULL WHERE task_id=?", (task_id,))
+
+    def next_job(self, *, pending=None):
+        restriction = '' if pending is None else " AND state='pending'" if pending else " AND state!='pending'"
+        with self.transaction() as db:
+            return db.execute('SELECT task_id, state, request, backend_id, prompt_id, chosen_seed, error_code, created FROM jobs '
+                              'WHERE state IN (?, ?, ?, ?, ?) AND next_check<=?' + restriction + ' ORDER BY next_check, created LIMIT 1',
+                              (*ACTIVE, time.time())).fetchone()
+
+    def results_to_unpin(self):
+        with self.transaction() as db:
+            return db.execute("SELECT backend_id, error_code FROM jobs WHERE backend_id IS NOT NULL AND "
+                              "(state IN ('completed', 'failed', 'expired') OR next_check IS NULL)").fetchall()

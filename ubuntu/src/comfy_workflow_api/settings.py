@@ -8,6 +8,7 @@ import stat
 import tomllib
 from urllib.parse import urlsplit
 
+from .workflows import h3_image
 from .workflows.h3_omni import max_total_image_pixels
 
 
@@ -69,6 +70,7 @@ def bridge_base_url(settings):
 
 def load_settings(root):
     settings = tomllib.loads(config_path(root).read_text())
+    h3_image.configure(settings)
     comfy, _, _ = service_paths(root, settings)
     settings['data_dir'] = str(resolve_path(settings.get('data_dir', 'data'), root))
     image_jobs = settings.setdefault('image_jobs', {})

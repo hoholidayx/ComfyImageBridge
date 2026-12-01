@@ -8,7 +8,7 @@ from ..api import WorkflowAPI
 from ..operations.bridge.listener import mcp_bind_host
 from ..operations.bridge.worker_control import WorkerControl
 from ..settings import bridge_base_url, gateway_clients, load_settings, mcp_listen, module_root
-from ..workflows.qwen_uni.jobs.service import ImageJobs
+from ..workflows.image_jobs.service import ImageJobs
 from .app import SERVICE, create_app
 from .worker import native_queue
 

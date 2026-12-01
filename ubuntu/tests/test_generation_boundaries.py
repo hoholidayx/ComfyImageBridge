@@ -19,19 +19,19 @@ from support.fixtures import FakeComfyUI, ROBOT, ROOT
 class GenerationBoundaryTests(unittest.TestCase):
     def test_generation_and_operations_can_be_loaded_independently(self):
         checks = [
-            (('api', 'generation', 'workflows.qwen_uni.jobs.service'),
+            (('api', 'generation', 'workflows.image_jobs.service'),
              ('operations', 'gateway')),
             (('operations.comfyui.render_probe', 'operations.runtime', 'operations.maintenance.cleanup',
               'operations.power.cycle', 'operations.hardware.smtp_setup'),
-             ('api', 'generation', 'gateway', 'workflows.qwen_uni.jobs.service',
+             ('api', 'generation', 'gateway', 'workflows.image_jobs.service',
               'operations.hardware.monitor', 'operations.hardware.sender')),
             (('operations.comfyui.readiness',),
              ('operations.comfyui.manager', 'operations.comfyui.render_probe', 'operations.power.guard')),
-            (('gateway.dispatch', 'gateway.native.jobs'), ('gateway.protocols', 'workflows.qwen_uni.jobs.service')),
+            (('gateway.dispatch', 'gateway.native.jobs'), ('gateway.protocols', 'workflows.image_jobs.service')),
         ]
         if find_spec('PIL') is not None:
             checks.append((('workflows.h3_omni.runner', 'workflows.h3_omni.multiref'),
-                           ('gateway', 'workflows.qwen_uni.jobs')))
+                           ('gateway', 'workflows.image_jobs')))
         for imports, forbidden in checks:
             with self.subTest(imports=imports):
                 script = (

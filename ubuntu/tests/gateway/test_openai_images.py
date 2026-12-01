@@ -154,6 +154,61 @@ class OpenAIImagesTest(unittest.IsolatedAsyncioTestCase):
                 rgb = image.getpixel((0, 0))
                 self.assertEqual(rgb.index(max(rgb)), index)
 
+    async def test_h3_discovery_edit_and_cross_model_idempotency(self):
+        from comfy_workflow_api.workflows.h3_image import MODEL
+        from comfy_workflow_api.workflows.h3_image.backend import read_snapshot
+        self.api.settings['h3_image']['enabled'] = True
+        template, _ = read_snapshot()
+        original = self.backend.request
+        with BytesIO() as out:
+            Image.new('RGB', (64, 96), 'pink').save(out, format='PNG')
+            png = out.getvalue()
+
+        def request(path, *args, **kwargs):
+            if path.startswith('/object_info/'):
+                kind = path.rsplit('/', 1)[1]
+                if kind == 'MiniMaxH3ImageConditioning':
+                    return {kind: {'input': {'optional': {'vae': [], 'images': ['COMFY_AUTOGROW_V3',
+                            {'template': {'prefix': 'image_', 'max': 16}}]}}}}
+                for node, field in (('model', 'unet_name'), ('clip', 'clip_name'), ('vae', 'vae_name')):
+                    if template[node]['class_type'] == kind:
+                        return {kind: {'input': {'required': {field: [[template[node]['inputs'][field]]]}}}}
+            if path.startswith('/view?'):
+                return png
+            return original(path, *args, **kwargs)
+        self.backend.request = request
+        headers = {'Idempotency-Key': str(uuid4())}
+        fields = dict(prompt=PROMPT, model=MODEL, size='64x96', quality='high')
+        refs = [('image[]', ('a.png', ROBOT)), ('image[]', ('b.png', png))]
+        async with self.serve() as (_, http):
+            self.assertEqual([m['id'] for m in (await http.get(MODELS)).json()['data']], ['qwen-image-2.1', MODEL])
+            response = await http.post(EDIT, data=fields, files=refs, headers=headers)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(base64.b64decode(response.json()['data'][0]['b64_json']), png)
+            ident = response.headers['x-request-id']
+            graph = self.backend.posts[0]['prompt']
+            self.assertEqual(self.backend.uploads, [ROBOT, png])
+            self.assertEqual([graph['encode']['inputs'][f'images.image_{i}'] for i in (1, 2)],
+                             [['ref_1', 0], ['ref_2', 0]])
+            self.assertEqual((graph['sample']['inputs']['steps'], graph['sample']['inputs']['cfg']), (6, 1))
+            self.check_error(await http.post(EDIT, data=fields | {'model': 'qwen-image-2.1'},
+                                             files=refs, headers=headers), 409, 'request_conflict')
+            replay = await http.post(EDIT, data=fields, files=refs, headers=headers)
+            self.assertEqual(replay.json(), response.json())
+            self.assertEqual(len(self.backend.posts), 1)
+            async with Client(streamable_http_client(f'{BASE}/mcp', http_client=http)) as client:
+                tools = {t.name:t for t in (await client.list_tools()).tools}
+                for name in ('image_submit', 'image_generate'):
+                    self.assertIn(MODEL, tools[name].input_schema['properties']['model']['enum'])
+                result = await client.call_tool('image_result', {'task_id': ident})
+                self.assertEqual(result.structured_content['model'], MODEL)
+                self.assertEqual(result.structured_content['seed_used'], str(graph['sample']['inputs']['seed']))
+                self.assertEqual(base64.b64decode(result.content[0].data), png)
+        self.api.settings['h3_image']['enabled'] = False
+        async with self.serve() as (_, http):
+            self.check_error(await http.post(GENERATE, json={'prompt': PROMPT, 'model': MODEL}), 404, 'model_not_found')
+            self.assertEqual((await http.post(EDIT, data=fields, files=refs, headers=headers)).json(), response.json())
+
     async def test_invalid_parameters_and_oversized_uploads_fail_before_enqueue(self):
         async with self.serve() as (_, http):
             for fields in ({}, {'prompt': ' '}, {'prompt': PROMPT, 'mask': 'x'}, {'prompt': PROMPT, 'n': True},

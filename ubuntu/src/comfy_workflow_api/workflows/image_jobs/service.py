@@ -1,0 +1,309 @@
+"""Durable single-image jobs shared by service adapters."""
+from contextlib import contextmanager, nullcontext
+import fcntl
+import hashlib
+import json
+import logging
+import secrets
+from pathlib import Path
+import sqlite3
+import tempfile
+import time
+import uuid
+
+from ...backend import BackendUnavailable, OutputUnavailable
+from ...client import APIError, png_size
+from .. import h3_image
+from ..image_models import QWEN, enabled_models
+from ..qwen_uni.contract import DEFAULT_PRESET
+from ..qwen_uni.retention import saved_seed_sources
+from .request import MAX_IMAGES, ImageJobError, canonical_task_id, normalize_request
+from .store import ImageJobStore
+
+
+LOG = logging.getLogger('comfy_workflow_api.image_jobs')
+
+
+@contextmanager
+def worker_lock(home):
+    home.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (home / 'worker.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+class ImageJobs:
+    def __init__(self, api, readiness=None):
+        self.api = api
+        self.readiness = readiness
+        self.home = api.data / 'image-jobs'
+        self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.max_pending = api.settings['image_jobs']['max_pending_tasks']
+        self.max_results = api.settings['retention']['max_tasks']
+        if type(self.max_results) is not int or self.max_results < 1:
+            raise ValueError('retention.max_tasks must be a positive integer')
+        self.poll_interval = api.settings['poll_interval']
+        self.reconcile_seconds = api.settings['wait_timeout']
+        self.store = ImageJobStore(self.home)
+        self.store.backfill(saved_seed_sources(self.api.data))
+
+    @property
+    def models(self):
+        return enabled_models(self.api.settings)
+
+    @property
+    def max_images(self):
+        return max(MAX_IMAGES, self.api.settings['h3_image']['max_images']) if h3_image.MODEL in self.models else MAX_IMAGES
+
+    @staticmethod
+    def _public(row):
+        result = {'task_id': row['task_id'], 'state': row['state']}
+        if row['error_code'] is not None:
+            result['error_code'] = row['error_code']
+        return result
+
+    @staticmethod
+    def _existing(row, fingerprints):
+        if row['fingerprint'] not in fingerprints:
+            raise ImageJobError('request_conflict', 'Request ID was used with different image parameters')
+        return ImageJobs._public(row)
+
+    def _check_ready(self):
+        try:
+            self.api.runtime.require_ready(self.readiness)
+        except BackendUnavailable as exc:
+            raise ImageJobError('backend_unavailable', 'ComfyUI is unavailable for generation') from exc
+
+    def _admission_ready(self, instance_id):
+        return self.api.runtime.admission_ready(instance_id, self.readiness)
+
+    def submit(self, request_id, prompt, preset=None, size='auto', seed=None, images=(), *, model=QWEN, idempotency_context=None):
+        task_id = canonical_task_id(request_id)
+        images = tuple(images)
+        payload = normalize_request(prompt, DEFAULT_PRESET if preset is None else preset, size, seed, images, model)
+        request = json.dumps(payload, sort_keys=True)
+        identity = request if idempotency_context is None else json.dumps([payload, idempotency_context], sort_keys=True)
+        fingerprint = hashlib.sha256(identity.encode()).hexdigest()
+        fingerprints = {fingerprint}
+        if model == QWEN and preset is None and idempotency_context is None:
+            # Before 0.8.1 an omitted preset was persisted as fast.
+            legacy = json.dumps({**payload, 'preset': 'fast'}, sort_keys=True)
+            fingerprints.add(hashlib.sha256(legacy.encode()).hexdigest())
+        row = self.store.find(task_id)
+        if row is not None:
+            return self._existing(row, fingerprints)
+        try:
+            if model not in self.models:
+                raise ImageJobError('model_not_found', f'Image model {model} is disabled')
+            if model == h3_image.MODEL:
+                try:
+                    size = h3_image.check_budget(self.api.settings['h3_image'], payload['output_size'],
+                                                 [png_size(data) for data in images])
+                except ValueError as exc:
+                    raise ImageJobError('invalid_request', str(exc)) from exc
+                # The original input determines identity. Freeze the actual seed and canvas at acceptance.
+                chosen = payload['seed'] if payload['seed'] is not None else str(secrets.randbits(64))
+                request = json.dumps({**payload, 'seed': chosen, 'output_size': size}, sort_keys=True)
+            self._check_ready()
+        except ImageJobError:
+            row = self.store.find(task_id)
+            if row is not None:
+                return self._existing(row, fingerprints)
+            raise
+        row = self.store.accept(task_id, fingerprint, request, images, self.max_pending)
+        if row is not None:
+            return self._existing(row, fingerprints)
+        return {'task_id': task_id, 'state': 'pending'}
+
+    def status(self, task_id):
+        row = self.store.find(canonical_task_id(task_id))
+        if row is None:
+            raise ImageJobError('task_not_found', 'Image task was not found')
+        return self._public(row)
+
+    def result(self, task_id, *, include_created=False):
+        row = self.store.result(canonical_task_id(task_id))
+        if row is None:
+            raise ImageJobError('task_not_found', 'Image task was not found')
+        if row['state'] == 'expired':
+            raise ImageJobError('result_expired', 'Image result has expired')
+        if row['state'] != 'completed':
+            raise ImageJobError('result_not_ready', 'Image result is unavailable for this task state')
+        metadata = json.loads(row['result'])
+        if include_created:
+            metadata['created'] = int(row['ended'])
+        return metadata, row['png']
+
+    def _before_prompt(self, task_id, backend_id, prompt_id):
+        # The saved SDK output must survive cleanup even if the process dies
+        # after fetching it and before committing the MCP result transaction.
+        self.api.pin_result(backend_id, True)
+        self.store.record_prompt(task_id, prompt_id, self.api.effective_seed(backend_id))
+
+    def _release_pin(self, backend_id, error_code=None):
+        if backend_id is not None:
+            try:
+                self.api.pin_result(backend_id, False, discarded=error_code in ('output_unavailable', 'output_invalid'))
+            except OSError:
+                LOG.error('Unable to release result retention pin')
+
+    def _submit_pending(self, job):
+        task_id = job['task_id']
+        request = json.loads(job['request'])
+        backend_id = str(uuid.uuid4())
+        seed = int(request['seed']) if request['seed'] is not None else 0
+        excluded = self.store.begin_submission(task_id, backend_id, seed, request['image_hashes'])
+        workflow = request['workflow']
+        effective = {key: request[key] for key in ('prompt', 'preset', 'output_size')}
+        effective['seed'] = seed
+        try:
+            with tempfile.TemporaryDirectory(dir=self.home, prefix='submit-') as scratch:
+                if request['image_hashes']:
+                    effective['images'] = []
+                    for reference in self.store.references(task_id):
+                        path = Path(scratch) / f"{reference['position'] + 1}.png"
+                        path.write_bytes(reference['png'])
+                        effective['images'].append(str(path))
+                    if len(effective['images']) != len(request['image_hashes']):
+                        raise ValueError('Saved references are incomplete')
+                self.api.submit(workflow, effective, task_id=backend_id, readiness=self._admission_ready,
+                                _edit_seed_exclusions=excluded,
+                                before_prompt=lambda prompt_id: self._before_prompt(task_id, backend_id, prompt_id))
+        except BackendUnavailable:
+            self._finish(task_id, 'failed', 'backend_unavailable')
+            return
+        except (ValueError, OSError, RuntimeError):
+            # The durable marker differentiates an attempted POST from preparation.
+            dispatched = self.store.prompt_id(task_id)
+            if dispatched:
+                self._record_state(task_id, 'submission_uncertain', 'submission_uncertain')
+            else:
+                self.api.abandon_unsubmitted(backend_id)
+                self._finish(task_id, 'failed', 'generation_failed')
+            return
+        self._record_state(task_id, 'queued')
+
+    def _record_state(self, task_id, state, code=None):
+        now = time.time()
+        with self.store.transaction() as db:
+            job = self.store.progress(db, task_id)
+            if state == 'submission_uncertain':
+                since = job['uncertain_since']
+                since = since if since is not None else now
+                next_check = now + self.poll_interval if now - since < self.reconcile_seconds else None
+            else:
+                since, next_check = None, now + self.poll_interval
+            self.store.mark_observed(db, task_id, state, code, since, next_check)
+        if next_check is None:
+            self._release_pin(job['backend_id'])
+
+    def _finish(self, task_id, state, code=None, result=None, png=None):
+        backend_id = self.store.finish(task_id, state, code, result, png, self.max_results)
+        self._release_pin(backend_id, code)
+        self.store.vacuum()
+
+    def _collect(self, job):
+        task_id = job['task_id']
+        with self.api.fetched(job['backend_id'], reuse_saved=True) as receipt:
+            if len(receipt.get('outputs', [])) != 1:
+                raise ValueError('Expected one PNG output')
+            image = receipt['outputs'][0]
+            png = Path(image['path']).read_bytes()
+            width, height = png_size(png)
+            sha256 = hashlib.sha256(png).hexdigest()
+            if sha256 != image['sha256'] or (width, height) != (image['width'], image['height']):
+                raise ValueError('Output verification failed')
+            result = {'task_id': task_id, 'width': width, 'height': height, 'sha256': sha256,
+                      'seed_used': str(image['seed_used'])}
+            if receipt.get('workflow') == h3_image.MODEL:
+                result['model'] = h3_image.MODEL
+            self._finish(task_id, 'completed', result=result, png=png)
+
+    def _retry_collect(self, task_id):
+        now = time.time()
+        since = self.store.output_wait_start(task_id, now)
+        if now - since >= self.reconcile_seconds:
+            self._finish(task_id, 'failed', 'output_unavailable')
+        else:
+            self._record_state(task_id, 'running')
+
+    def _observe(self, job):
+        task_id = job['task_id']
+        if job['state'] == 'submitting' and job['prompt_id'] is None:
+            self.api.abandon_unsubmitted(job['backend_id'])
+            self._release_pin(job['backend_id'])
+            self.store.restore_pending(task_id)
+            return
+        try:
+            state = self.api.status(job['backend_id'])['state']
+        except FileNotFoundError:
+            self._record_state(task_id, 'submission_uncertain', 'submission_uncertain')
+            return
+        except (ValueError, OSError, RuntimeError, AttributeError, KeyError, TypeError):
+            # Bound reconciliation after losing contact with an already dispatched job.
+            code = job['error_code'] or 'backend_status_unavailable'
+            self._record_state(task_id, 'submission_uncertain', code)
+            return
+        if state == 'completed':
+            try:
+                self._collect(job)
+            except (ValueError, KeyError, TypeError):
+                self._finish(task_id, 'failed', 'output_invalid')
+            except (OutputUnavailable, FileNotFoundError):
+                self._finish(task_id, 'failed', 'output_unavailable')
+            except APIError as exc:
+                if exc.status == 404:
+                    self._finish(task_id, 'failed', 'output_unavailable')
+                else:
+                    self._retry_collect(task_id)
+            except (OSError, RuntimeError):
+                self._retry_collect(task_id)
+        elif state in ('failed', 'cancelled', 'interrupted_by_restart'):
+            self._finish(task_id, 'failed', state if state != 'failed' else 'generation_failed')
+        elif state in ('queued', 'running'):
+            self._record_state(task_id, state)
+        else:
+            self._record_state(task_id, 'submission_uncertain', 'submission_uncertain')
+
+    def pending_created(self):
+        job = self.store.next_job(pending=True)
+        return job['created'] if job is not None else None
+
+    def observe_next(self):
+        return self.tick(pending=False)
+
+    def dispatch_next(self):
+        return self.tick(pending=True)
+
+    def tick(self, *, pending=None):
+        job = self.store.next_job(pending=pending)
+        if job is None:
+            return False
+        if job['state'] == 'pending':
+            self._submit_pending(job)
+        else:
+            self._observe(job)
+        return True
+
+    def run(self, stop, *, worker_lifespan=nullcontext, tick=None):
+        with worker_lock(self.home):
+            self.run_locked(stop, worker_lifespan=worker_lifespan, tick=tick)
+
+    def run_locked(self, stop, *, worker_lifespan=nullcontext, tick=None):
+        """Recover and dispatch while the caller owns this data directory's worker lock."""
+        tick = tick or self.tick
+        for job in self.store.results_to_unpin():
+            self._release_pin(job['backend_id'], job['error_code'])
+        # The durable input copies survive an interrupted staging directory.
+        for folder in self.home.glob('submit-*'):
+            if folder.is_dir() and not folder.is_symlink():
+                for path in folder.glob('*.png'):
+                    path.unlink()
+                folder.rmdir()
+        with worker_lifespan():
+            while not stop.is_set():
+                try:
+                    tick()
+                except (OSError, sqlite3.Error):
+                    LOG.error('Unable to access image job storage; the worker will retry')
+                stop.wait(self.poll_interval)

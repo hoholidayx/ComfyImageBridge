@@ -38,6 +38,8 @@ def png_bytes(color):
 
 
 class FakeImageJobs:
+    models = ('qwen-image-2.1',)
+    max_images = 10
     def __init__(self):
         self.received = []
         self.error = None
@@ -47,7 +49,7 @@ class FakeImageJobs:
     def run(self, stop):
         stop.wait()
 
-    def submit(self, request_id, prompt, preset, size, seed, images):
+    def submit(self, request_id, prompt, preset, size, seed, images, *, model):
         if self.error:
             raise self.error
         self.received.append((request_id, prompt, preset, size, seed, images))

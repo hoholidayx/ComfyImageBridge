@@ -12,6 +12,12 @@ port = 8787
 [image_jobs]
 max_pending_tasks = 8
 
+[h3_image]
+enabled = false
+max_images = 2
+max_reference_pixels = 4194304
+max_total_pixels = 12582912
+
 [openai_images]
 enabled = false
 wait_timeout_seconds = 120

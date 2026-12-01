@@ -11,10 +11,12 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared.exceptions import MCPError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from ...workflows import h3_image
+from ...workflows.image_models import QWEN
 from ...contract import DEFAULT_PRESET, MAX_PROMPT_LENGTH
-from ...workflows.qwen_uni.jobs import ACTIVE
-from ...workflows.qwen_uni.jobs.request import (
-    ImageJobError, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, MAX_IMAGE_TOTAL_BYTES, MAX_IMAGES,
+from ...workflows.image_jobs import ACTIVE
+from ...workflows.image_jobs.request import (
+    ImageJobError, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, MAX_IMAGE_TOTAL_BYTES,
 )
 from ...media_input import decode_pngs
 from ...version import VERSION
@@ -26,7 +28,7 @@ MAX_HTTP_BODY = 48 * 1024**2
 UUID_PATTERN = r'^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
 _POLL_SECONDS = 0.5
 SERVER_INSTRUCTIONS = (
-    'Use image_generate to submit and wait for one Qwen UNI image or edit in a single call. '
+    'Use image_generate to submit and wait for one image (default Qwen UNI) or edit in a single call. '
     'Use image_submit, image_status and image_result for background work or to resume after a wait timeout. '
     'Keep the host-generated request_id for submission retries. It is also the task_id. '
     'On deployments with H3 Omni enabled, submit video tasks '
@@ -41,10 +43,11 @@ class _Arguments(BaseModel):
 class _SubmitArguments(_Arguments):
     request_id: str = Field(pattern=UUID_PATTERN, description='Stable UUID assigned by the host.')
     prompt: str = Field(min_length=1, max_length=MAX_PROMPT_LENGTH)
+    model: str = Field(default=QWEN, description='Image model ID. Defaults to Qwen UNI.')
     preset: Literal['fast', 'quality'] = DEFAULT_PRESET
     size: str = Field(default='auto', max_length=16, description='auto, WxH or a supported aspect ratio.')
-    seed: str | None = Field(default=None, pattern=r'^[0-9]{1,20}$', description='Optional uint64 decimal text. Fixed for text-to-image; edit always selects a fresh random seed.')
-    images: list[str] = Field(default_factory=list, max_length=MAX_IMAGES, description='Ordered base64 PNGs supplied by the host.')
+    seed: str | None = Field(default=None, pattern=r'^[0-9]{1,20}$', description='Optional uint64 decimal text. Qwen edits select a fresh seed. H3 uses the supplied seed or selects one per task.')
+    images: list[str] = Field(default_factory=list, max_length=h3_image.MAX_REFERENCES, description='Ordered base64 PNGs supplied by the host.')
 
 
 class _GenerateArguments(_SubmitArguments):
@@ -82,7 +85,7 @@ def create_mcp_server(jobs, *, name, worker_ready):
             raise ImageJobError('invalid_request', str(exc)) from exc
         return jobs.submit(request.request_id, request.prompt,
                            request.preset if 'preset' in request.model_fields_set else None,
-                           request.size, request.seed, images)
+                           request.size, request.seed, images, model=request.model)
 
     async def accept(request):
         while True:
@@ -138,15 +141,26 @@ def create_mcp_server(jobs, *, name, worker_ready):
             except ImageJobError as exc:
                 return _error(exc.code, str(exc), job=job)
 
+    models = jobs.models
+    submit_description = 'Submit one image. Omit model for Qwen UNI. Use ordered reference PNGs to edit.'
+    instructions = SERVER_INSTRUCTIONS
+    if h3_image.MODEL in models:
+        submit_description += ' MiniMax H3 Image uses 6 steps for both presets and <Picture 1>, <Picture 2> for edits.'
+        instructions += ' Select minimax-h3-image for MiniMax H3 still images.'
+
+    def model_schema(arguments):
+        schema = arguments.model_json_schema()
+        schema['properties']['model']['enum'] = list(models)
+        schema['properties']['images']['maxItems'] = jobs.max_images
+        return schema
+
     tools = {
-        'image_submit': (submit, 'Submit one Qwen UNI image. Use ordered reference PNGs to edit.',
-                         _SubmitArguments.model_json_schema()),
+        'image_submit': (submit, submit_description, model_schema(_SubmitArguments)),
         'image_status': (status, 'Read the status of a submitted image task.', _TaskArguments.model_json_schema()),
         'image_result': (result, 'Retrieve the verified PNG for a completed image task.',
                          _TaskArguments.model_json_schema()),
-        'image_generate': (generate, 'Submit one Qwen UNI image or edit and wait for the verified PNG. '
-                            'On timeout, continue with image_status and image_result using the same task ID.',
-                           _GenerateArguments.model_json_schema()),
+        'image_generate': (generate, submit_description + ' Wait for the verified PNG or resume with the same task ID.',
+                           model_schema(_GenerateArguments)),
     }
 
     async def list_tools(_, params):
@@ -169,7 +183,7 @@ def create_mcp_server(jobs, *, name, worker_ready):
         except ValidationError:
             return _error('invalid_request', 'Arguments do not match the image tool schema')
 
-    return Server(name, version=VERSION, instructions=SERVER_INSTRUCTIONS,
+    return Server(name, version=VERSION, instructions=instructions,
                   on_list_tools=list_tools, on_call_tool=call_tool, get_tool_input_schema=input_schema)
 
 

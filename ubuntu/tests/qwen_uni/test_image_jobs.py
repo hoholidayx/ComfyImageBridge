@@ -144,7 +144,7 @@ class ImageJobsTest(unittest.TestCase):
         self.api.settings['image_jobs']['max_pending_tasks'] = 1
         self.api.settings['wait_timeout'] = 10
         self.jobs = self.reopen()
-        with patch('comfy_workflow_api.workflows.qwen_uni.jobs.service.time.time', return_value=100) as clock:
+        with patch('comfy_workflow_api.workflows.image_jobs.service.time.time', return_value=100) as clock:
             task_id = self.submit()
             self.jobs.tick()
             self.assertEqual(self.jobs.status(task_id)['state'], 'queued')
