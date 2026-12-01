@@ -33,6 +33,17 @@ def _verify_png(data, max_side, max_pixels):
         image.load()
 
 
+def validate_png(data, *, max_side, max_pixels, header_only=False):
+    """Check a bounded PNG header, with optional verification and full decoding."""
+    try:
+        if header_only:
+            _check_dimensions(png_size(data), max_side, max_pixels)
+        else:
+            _verify_png(data, max_side, max_pixels)
+    except _INVALID_IMAGE as exc:
+        raise ValueError('Reference image must be a valid, bounded PNG') from exc
+
+
 def normalize_reference(data, *, max_bytes, max_side, max_pixels):
     """Keep verified PNG bytes or convert one JPEG/WebP frame to PNG."""
     try:
@@ -59,7 +70,7 @@ def normalize_reference(data, *, max_bytes, max_side, max_pixels):
         raise ValueError('Each reference must be a valid single-frame PNG, JPEG or WebP') from exc
 
 
-def decode_pngs(images, *, max_image_bytes, max_total_bytes, max_side, max_pixels):
+def decode_pngs(images, *, max_image_bytes, max_total_bytes, max_side, max_pixels, header_only=False):
     decoded = []
     remaining = max_total_bytes
     for encoded in images:
@@ -72,10 +83,7 @@ def decode_pngs(images, *, max_image_bytes, max_total_bytes, max_side, max_pixel
             raise ValueError('Each reference image must be base64 PNG') from exc
         if len(data) > limit:
             raise ValueError('PNG payload exceeds the input size limit')
-        try:
-            _verify_png(data, max_side, max_pixels)
-        except _INVALID_IMAGE as exc:
-            raise ValueError('Reference image must be a valid, bounded PNG') from exc
+        validate_png(data, max_side=max_side, max_pixels=max_pixels, header_only=header_only)
         decoded.append(data)
         remaining -= len(data)
     return tuple(decoded)

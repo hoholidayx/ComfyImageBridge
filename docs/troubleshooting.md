@@ -1,6 +1,6 @@
 # 故障排查
 
-MCP 部署及工具错误见 [MCP 接入](mcp.md)。先用 `scripts/mcp-service.sh status` 和 `/healthz` 检查 MCP 进程，再单独用 `scripts/comfyui-service.sh status` 检查渲染就绪。对于提交结果不确定的任务，框架继续用原任务 ID 查询。
+先用 `scripts/mcp-service.sh status` 和 `/healthz` 检查 Bridge 进程与 worker，再用 `scripts/comfyui-service.sh status` 检查 ComfyUI 渲染就绪。提交结果不确定时，生图沿用原任务 UUID，H3 沿用原任务 ID 或提交时保存的 `request_key`。[MCP 接入](mcp.md) · [H3 请求与恢复](native-jobs.md#请求与恢复)
 
 ## HTTP 正常但不出图
 
@@ -9,6 +9,12 @@ MCP 部署及工具错误见 [MCP 接入](mcp.md)。先用 `scripts/mcp-service.
 任务返回 `stalled` 时看耗时、最后进度、日志与 GPU 观测；GPU 字段未知不能按 0% 处理。不要不断重新生成、清空全局队列或中断别人的任务。`comfy_task` 可查询/取消本任务；无法正常结束时才使用管理诊断/恢复流程。
 
 `recover` 只针对身份核对过的受管实例，信号超时自动升级并写回执。活动队列正常时不应主动恢复。出现内核 GPU reset、KFD 错误或传感器 EBUSY 时，服务重启也未必能修复驱动；本工具不会自动重启整机或变更 ROCm。
+
+## H3 参考素材或派发被拒绝
+
+- 新提交返回 `400 invalid_request` 时，读取 `error.message`，核对尺寸、参考图数量、文件规格和按槽位计算的 PNG 总像素。带音频或视频参考的任务使用 768×448，首尾帧之外提供一张参考图。
+- 提交参考视频返回 `503 backend_unavailable` 时，检查 `service.comfy_dir` 指向的 ComfyUI 环境能否导入 PyAV。生图 MCP 返回同码时，检查 ComfyUI 的 `ready`。`worker_unavailable` 指向 Bridge worker。
+- 已受理任务报 `failed/workflow_unavailable` 时，核对对应工作流开关、启用尺寸、ComfyUI 节点和素材输入槽，再检查渲染与温控准入。切换工作流后排查显存时，读取目标任务的 `omni-runs/<task_id>/resources.json`，结合采样数比较提交前用量和观测峰值。[H3 部署与资源字段](native-jobs.md#在目标-comfy-主机部署)
 
 ## 编辑尺寸与原图不一致
 

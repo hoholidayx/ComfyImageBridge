@@ -12,6 +12,7 @@ workflow_id = 'h3-omni-hybrid-v1'
 output_namespace = 'video/comfy-bridge-omni'
 default_dimensions = (768, 448)
 default_resolution = '{}x{}'.format(*default_dimensions)
+input_loaders = {'LoadImage': 'image', 'LoadVideo': 'file', 'LoadAudio': 'audio'}
 
 
 def parse_resolution(value):
@@ -50,15 +51,19 @@ def snapshot():
     return manifest, json.loads(content)
 
 
+def validate_input_path(name, suffix):
+    path = PurePosixPath(name)
+    if path.is_absolute() or '..' in path.parts or str(path) != name or path.suffix != suffix:
+        raise ValueError(f'Expected a relative ComfyUI {suffix} input filename')
+
+
 def compile_guided_graph(task_id, prompt, seed, first, last, references=(), *, resolution=default_resolution):
     """Compile both frame guides and set the output dimensions on node 136 for the dispatch receipt."""
     if not (is_job_id(task_id) and isinstance(prompt, str) and 0 < len(prompt.strip()) <= 8000
             and type(seed) is int and 0 <= seed < 2**53):
         raise ValueError('Invalid H3 Omni task ID, prompt or seed')
     for name in (first, last, *references):
-        path = PurePosixPath(name)
-        if path.is_absolute() or '..' in path.parts or str(path) != name or path.suffix != '.png':
-            raise ValueError('Expected a relative ComfyUI PNG input filename')
+        validate_input_path(name, '.png')
     _, graph = snapshot()
     graph['92']['inputs']['filename_prefix'] = f'{output_namespace}/{task_id}/clip'
     graph['129']['inputs']['noise_seed'] = seed
@@ -130,7 +135,10 @@ def check_live(client, graph):
                 if not 0 <= value[1] < len(outputs) or kind not in (outputs[value[1]], '*'):
                     raise ValueError(f'{node_type}.{key} has an incompatible input link')
                 continue
-            if node_type == 'LoadImage' and key == 'image':
+            # Upload-backed choices are populated only after the graph passes preflight.
+            if input_loaders.get(node_type) == key:
+                if not isinstance(value, str) or (not isinstance(kind, list) and kind not in ('STRING', 'COMBO')):
+                    raise ValueError(f'{node_type}.{key} does not accept an uploaded filename')
                 continue
             if isinstance(kind, list):
                 choices = kind

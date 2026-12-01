@@ -10,6 +10,8 @@ uv run --project ubuntu --locked --extra mcp python scripts/check.py
 
 脚本以锁定环境运行 Ubuntu MCP、SDK、管理器及快照测试与独立 MCP 客户端。测试使用本机替身或回环连接，不需要 GPU、SSH 或运行中的 ComfyUI。首次重建 uv 环境可能需要下载依赖。
 
+同一检出在版本号未变时可能复用已构建的 wheel。验证当前源码的非 editable 安装，可在 `uv sync --project ubuntu --locked --extra mcp --no-editable` 后加 `--reinstall-package comfy-workflow-api`，或从 `uv build --project ubuntu --wheel` 的本次产物安装。
+
 单独验证 Ubuntu 包：
 
 ```bash
@@ -43,7 +45,7 @@ uv run --project ubuntu --locked --extra mcp python ubuntu/scripts/check.py
 ## 发布步骤
 
 1. 从目标 Comfy 主机检出固定提交并按[部署步骤](native-jobs.md)构建。保持 Python 3.12 和独立 uv 环境。SDK 基础安装使用标准库，MCP 依赖放在 `mcp` 可选组。
-2. 更新 Ubuntu 包版本和必要文档，运行根检查脚本与 `git diff --check`。部署后的真实生成使用[独立 MCP 验收入口](mcp.md#独立验收)，结果记入[实机验收记录](mcp-rollout.md)。
+2. 更新 Ubuntu 包版本和必要文档，运行根检查脚本与 `git diff --check`。获准实机验收时，Qwen 通过 MCP 跑两档文生图和编辑，H3 通过原生 API 核对本次涉及的尺寸、素材接线和 MP4。记录实际部署版本和验收结果。[MCP 验收](mcp.md#独立验收) · [H3 部署与验收](native-jobs.md#在目标-comfy-主机部署) · [实机验收记录](mcp-rollout.md)
 3. 发布前核对内容只包含源码、文档和合成示例，排除用户实际配置、图片、任务、模型及密钥。
 
 工作流修改通过显式同步产生新快照；同步前先从 ComfyUI 保存工作流，再在测试环境校验新拓扑与采样通路。分发前去掉用户默认提示词和参考图名，并更新内容 hash。更换拓扑不能只复制旧 allowlist。

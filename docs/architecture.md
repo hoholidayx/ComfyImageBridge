@@ -4,7 +4,9 @@
 
 Ubuntu 运行一个 Bridge HTTP 应用。`gateway/bootstrap.py` 装配服务，`gateway/app.py` 管理 HTTP 和 worker 生命周期。三个协议位于 `gateway/protocols/`。MCP 与 OpenAI Images 共用 `workflows/qwen_uni/jobs/`，原生任务由 `gateway/native/` 受理。两套任务库分别持久化受理和恢复信息，ComfyUI 的 `/prompt` 接收实际执行图。
 
-`workflows/qwen_uni/` 管理 UNI 编译、执行、采样和结果保留。执行器从已保存的有效请求提供实际 seed。生图队列在提交前记录 prompt ID、固定结果，并用原 ID 续查。Qwen 快照位于 `ubuntu/workflows/`。`workflows/h3_omni/` 管理有序输入、版本化执行图、runner 与 MP4 校验。原生任务按工作流 ID 选择 runner，网关将工作流拒绝原因转换为 HTTP 错误。H3 子进程从同一安装包启动，继承 GPU 准入锁和自己的任务锁。温控规则位于 `operations/hardware/thermal_guard.py`。
+`workflows/qwen_uni/` 管理 UNI 编译、执行、采样和结果保留。执行器从已保存的有效请求提供实际 seed。生图队列在提交前记录 prompt ID、固定结果，并用原 ID 续查。Qwen 快照位于 `ubuntu/workflows/`。
+
+`workflows/h3_omni/` 管理有序输入、版本化执行图、runner 与 MP4 校验。原生任务按工作流 ID 选择 runner，网关将工作流拒绝原因转换为 HTTP 错误。H3 新任务在幂等查询之后、完整 PNG 解码之前检查总像素。带参考视频时，入队前用现有 ComfyUI Python 环境的 PyAV 检查 MP4。派发时检查本机节点能力，并将素材按内容哈希上传至任务目录。H3 子进程继承 GPU 准入锁和任务锁，每秒记录任务级显存取样和温控采样中的可用内存。温控规则位于 `operations/hardware/thermal_guard.py`。
 
 `gateway/dispatch.py` 先核对两套队列中已派发的任务，再按收单顺序选择下一项，时间相同时原生任务优先。H3 等待已有 ComfyUI 队列清空后派发。Qwen 使用同一文件的共享锁，H3 持有排他锁直到执行结束。子进程写入原 prompt ID 后只提交一次。丢失回执时根据该 ID 查询，缺少证据时保留未知状态。
 
@@ -12,7 +14,7 @@ Ubuntu 运行一个 Bridge HTTP 应用。`gateway/bootstrap.py` 装配服务，`
 
 ## 内网 MCP
 
-自研框架调用 `image_submit` 后保存任务 ID，由后台客户端查询状态和取回 PNG。服务端的 MCP 适配层只处理协议和输入输出转换，持久任务和 seed 来源由独立生图模块管理。实际出图复用 `WorkflowAPI` 和本机快照。ComfyUI 运维从独立入口进行，生图用例仅消费只读就绪状态。
+自研框架调用 `image_submit` 后保存任务 ID，由后台客户端查询状态和取回 PNG。MCP 连接说明指明 Qwen UNI 的工具用途与 H3 原生接口路径。MCP 适配层处理协议和输入输出转换，持久任务和 seed 来源由独立生图模块管理。实际出图复用 `WorkflowAPI` 和本机快照。ComfyUI 运维从独立入口进行，生图用例消费只读就绪状态。
 
 框架把 PNG 写入会话附件，再以原会话 ID 和任务 ID 写入完成记录。模型侧只看到简短回执和附件引用。断线或切换会话时，投递仍使用提交时保存的会话 ID。工具契约见 [MCP 接入](mcp.md)。
 

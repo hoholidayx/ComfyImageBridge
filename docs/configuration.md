@@ -19,9 +19,11 @@
 | `retention.comfy_input_dir` / `comfy_output_dir` | 默认从 ComfyUI 根目录推导 `input/comfy-workflow-api`、`output/comfy-workflow-api` |
 | `sleep_guard` | 默认自动检测主机定时休眠，空闲宽限期 10 秒。设为 `false` 可跳过检测和自动持锁。[策略判定](../ubuntu/README.md#按主机策略防睡眠) |
 | `mcp.host` / `mcp.port` | 随包配置为 `lan:8787`，启动时选择已连接物理网卡上唯一的 RFC 1918 地址。也可显式指定私网或回环 IPv4。旧配置缺少 `host` 时沿用回环地址。[MCP 部署](mcp.md) |
-| `image_jobs.max_pending_tasks` | 8，Bridge 服务共享队列允许的最大活跃任务数，取正整数。升级时可把原 `mcp.max_pending_tasks` 的值移到此处。加载时优先使用新键，其次读取原键。 |
+| `image_jobs.max_pending_tasks` | 8，MCP 与 OpenAI Images 共用队列允许的最大活跃任务数，取正整数。升级时可把原 `mcp.max_pending_tasks` 的值移到此处。加载时优先使用新键，其次读取原键。 |
 | `openai_images.enabled` | `false`。设为 `true` 后，同一 Bridge 监听提供可信内网免密的模型列表和生图接口。 |
 | `openai_images.wait_timeout_seconds` | 120 秒，取 1–1200 的整数。控制 OpenAI Images 在受理任务后同步等待的时长。[OpenAI Images 接入](openai-images.md) |
+| `omni.av_references_enabled` | `false`。与 `omni.multiref_enabled` 同时开启后，H3 混合入口可接收独立 WAV 和无声 MP4，输出固定为 768×448。MP4 参考由 ComfyUI 环境已有的 PyAV 检查。[H3 音视频参考](native-jobs.md#音视频参考) |
+| `omni.max_total_image_pixels` | `48000000`，取 1 至 48000000 的整数。限制 H3 新任务首尾帧和参考图的像素总和。带音视频时有效上限取此值与 `8000000` 中的较小值。[H3 原生任务接口](native-jobs.md) |
 
 原生工作流与调用方凭据配置见[任务接口部署](native-jobs.md)。
 

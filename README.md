@@ -1,6 +1,6 @@
 # ComfyImageBridge
 
-在 ComfyUI 所在的 Ubuntu 主机运行工作流网关。Qwen UNI 通过 MCP 或可选的 OpenAI Images 兼容接口生图，H3 Omni 通过原生 HTTP 排队并取回 MP4。两个 runner 的源码和工作流快照由同一仓库维护。
+在 ComfyUI 所在的 Ubuntu 主机运行工作流网关。Qwen UNI 通过 MCP 或可选的 OpenAI Images 兼容接口生图，H3 Omni 通过原生 HTTP 排队并取回 MP4。执行代码和工作流快照由同一仓库维护。
 
 Ubuntu 部署包包含网关、工作流 SDK / CLI、Qwen UNI 与 H3 Omni 模块，以及本机运维脚本。[安装与配置](ubuntu/README.md)
 
@@ -8,12 +8,12 @@ Ubuntu 使用自己的 Python 3.12 环境和 `uv.lock`。MCP 是可选依赖，�
 
 ## 接入
 
-自研框架的后端连接 `http://<Ubuntu 内网地址>:<端口>/mcp`。调用 `image_submit` 得到任务 ID，后台调用 `image_status` 与 `image_result`。每个任务返回一张 PNG。文生图和编辑使用相同入口，编辑支持最多 10 张有序参考图。
+生图客户端连接 `http://<Ubuntu 内网地址>:<端口>/mcp`。调用 `image_submit` 得到任务 ID，后台调用 `image_status` 与 `image_result`。每个任务返回一张 PNG。文生图和编辑使用相同入口，编辑支持最多 10 张有序参考图。
 
 框架保存完整附件和任务记录，按需向模型提供简短回执或附件引用。MCP 只检查 ComfyUI 的渲染就绪状态，启停、恢复和唤醒由运维流程负责。
 
 - 生图接入见 [MCP 工具与客户端示例](docs/mcp.md)、[OpenAI Images](docs/openai-images.md)和[客户端 Skill](skills/comfy-image-mcp/SKILL.md)。
-- 视频接入见 [H3 原生任务 API](docs/native-jobs.md)和 [Toonflow 适配](docs/toonflow.md)。
+- H3 视频调用同一 Bridge 的 `/api/v1/jobs`，使用 Bearer 凭据。参考素材和输出尺寸以该实例的版本和配置为准。[H3 原生任务 API](docs/native-jobs.md) · [Toonflow 适配](docs/toonflow.md)
 
 ## 开发
 
@@ -28,4 +28,4 @@ Ubuntu 使用自己的 Python 3.12 环境和 `uv.lock`。MCP 是可选依赖，�
 - [硬件监控与睡眠恢复](docs/hardware-monitor.md)
 - [故障排查](docs/troubleshooting.md)与[上线验收记录](docs/mcp-rollout.md)
 
-当前 Ubuntu 包版本为 **0.10.1**。
+当前 Ubuntu 包版本为 **0.11.0**。

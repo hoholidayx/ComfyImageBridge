@@ -1,6 +1,7 @@
 import http.client
 import io
 import json
+import re
 import struct
 import time
 import urllib.parse
@@ -129,8 +130,19 @@ class Client:
     def upload(self, path, task_id, index, *, namespace="comfy-workflow-api"):
         data = Path(path).read_bytes()
         png_size(data)
+        return self._upload_input(data, task_id, f'{index}.png', 'image/png', namespace)
+
+    def upload_media(self, data, task_id, filename, *, namespace):
+        if not re.fullmatch(r'[0-9a-f]{64}\.(mp4|wav)', filename, re.ASCII):
+            raise ValueError('Expected an H3 reference filename')
+        content_type = 'video/mp4' if filename.endswith('.mp4') else 'audio/wav'
+        return self._upload_input(data, task_id, filename, content_type, namespace)
+
+    def _upload_input(self, data, task_id, filename, content_type, namespace):
         boundary = "comfy-workflow-" + uuid.uuid4().hex
-        parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="{index}.png"\r\nContent-Type: image/png\r\n\r\n'.encode(), data, b"\r\n"]
+        # ComfyUI uses this multipart field for image, audio and video files alike.
+        parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="{filename}"\r\n'
+                 f'Content-Type: {content_type}\r\n\r\n'.encode(), data, b"\r\n"]
         for key, value in (("type", "input"), ("overwrite", "false"), ("subfolder", namespace + "/" + task_id)):
             parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode())
         parts.append(f"--{boundary}--\r\n".encode())

@@ -38,6 +38,11 @@ class Jobs:
         if check is not None:
             check(payload)
 
+    def _replay(self, row, fingerprint):
+        if row['fingerprint'] != fingerprint:
+            raise JobError(409, 'request_conflict', 'Idempotency key is already bound to other inputs')
+        return self._public(row)
+
     def submit(self, owner, request_key, workflow, payload):
         if workflow not in self.runners:
             raise JobError(400, 'unknown_workflow', 'Workflow is not enabled')
@@ -49,16 +54,28 @@ class Jobs:
         signature = json.dumps([workflow, normalized, {key: sha256(data).hexdigest() for key, data in inputs.items()}],
                                sort_keys=True, separators=(',', ':'))
         fingerprint = sha256(signature.encode()).hexdigest()
+        with self.store.transaction() as db:
+            row = self.store.by_key(db, owner, request_key)
+        if row:
+            return self._replay(row, fingerprint)
+
+        # Media inspection can run a subprocess. Allow other submissions and observations to use SQLite meanwhile.
+        try:
+            self._check_admission(runner, normalized)
+            validate = getattr(runner, 'validate_inputs', None)
+            if validate is not None:
+                validate(inputs)
+        except WorkflowRejected as exc:
+            raise JobError(400, exc.code, str(exc)) from exc
+        except ValueError as exc:
+            raise JobError(400, 'invalid_request', str(exc)) from exc
+        except BackendUnavailable as exc:
+            raise JobError(503, 'backend_unavailable', str(exc)) from exc
+
         with self.store.transaction(immediate=True) as db:
             row = self.store.by_key(db, owner, request_key)
             if row:
-                if row['fingerprint'] != fingerprint:
-                    raise JobError(409, 'request_conflict', 'Idempotency key is already bound to other inputs')
-                return self._public(row)
-            try:
-                self._check_admission(runner, normalized)
-            except WorkflowRejected as exc:
-                raise JobError(400, exc.code, str(exc)) from exc
+                return self._replay(row, fingerprint)
             if self.store.pending_count(db) >= self.max_pending:
                 raise JobError(429, 'queue_full', 'The Bridge native task queue is full')
             task_id = str(uuid.uuid4())

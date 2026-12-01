@@ -1,5 +1,9 @@
 # MCP 生图部署与接入
 
+`/mcp` 提供 Qwen UNI 文生图、有序参考图编辑、状态查询及 PNG 取回。支持服务说明的 MCP 客户端会在连接时看到工具用途和续查方法。使用 OpenAI SDK 可连接启用后的 `/v1`，两种生图入口共用同一个队列。[OpenAI Images 接入](openai-images.md)
+
+H3 Omni 视频使用同一 Bridge 的 `/api/v1/jobs`。调用方需要独立的 Bearer 凭据，提交时保存 `Idempotency-Key`，断线后按原任务 ID 或 `request_key` 续查。图片、音频、视频参考的可用范围取决于该实例的版本与配置。[H3 原生任务接口](native-jobs.md)
+
 ## Ubuntu 部署
 
 在 Ubuntu 上以管理现有 ComfyUI 的同一用户运行。保留完整 `ubuntu/` 部署目录、现有 `config/settings.toml` 和数据目录。新配置使用 `mcp.host = "lan"`。从回环部署升级时，先确认没有正在执行的任务，将现有配置中 `[mcp]` 的 `host` 改为 `"lan"` 或实际的可信内网 IPv4。MCP 管理脚本通过 Linux pidfd 确认被停止的进程。
@@ -23,7 +27,7 @@ max_pending_tasks = 8
 
 `lan` 在启动时选择已连接的物理网卡上唯一的 RFC 1918 IPv4。多地址、桥接网卡或 VLAN 环境可直接填写指定的私网 IP，可用 `ip -br -4 addr` 查看。已运行的 MCP 用 `scripts/mcp-service.sh restart` 应用设置。`status` 中的 `host` 是实际绑定的地址，`owned_listener` 和 `healthy` 均应为 `true`。ComfyUI 仍使用本机回环端口 8188。
 
-客户端使用 `http://<Ubuntu 内网地址>:8787/mcp` 通过局域网直连。可从客户端机器用 `curl --noproxy '*' http://<Ubuntu 内网地址>:8787/healthz` 检查可达性，再按下文提交生图验收。该端口使用明文 HTTP 和零凭据，校验 Host 与浏览器 Origin。能访问端口的设备都可以提交任务，持有任务 ID 即可查询和取图。
+客户端使用 `http://<Ubuntu 内网地址>:8787/mcp` 通过局域网直连。可先从客户端机器用 `curl --noproxy '*' http://<Ubuntu 内网地址>:8787/healthz` 检查 Bridge 的 HTTP 与 worker，再用下文的默认命令发现工具。`/mcp` 使用明文 HTTP、免凭据，校验 Host 与浏览器 Origin。可访问该入口的设备均可提交生图任务，持有任务 ID 即可查询和取图。
 
 ## 工具契约
 
@@ -36,10 +40,12 @@ max_pending_tasks = 8
 - `request_id` 是框架在调用前生成并保存的标准小写 UUID，同时也是返回的 `task_id`。同一次提交重试时沿用原 ID 和原参数。重放时省略档位会沿用原任务的档位，包括升级前默认受理的 fast。相同请求返回原任务，同一 ID 配不同提示词或显式改档返回 `request_conflict`。
 - `prompt` 最多 8000 字符。默认使用 uni 工作流的 `quality` 档，文生图和编辑均为 40 步、无加速 LoRA、Euler/simple。显式指定 `fast` 后，同一原生 KSampler 使用 Euler/simple 运行 6 步，并启用加速 LoRA。CFG 固定为 1。
 - `size=auto` 时，文生图使用 1024×1024，编辑跟随第一张参考图经工作流处理后的尺寸。也支持 `宽x高`，每边为 64 至 2048 且为 32 的倍数，以及比例 `1:1`、`2:3`、`3:2`、`3:4`、`4:3`、`9:16`、`16:9`、`21:9`。
-- 省略 `images` 或传空数组即文生图。编辑接收 1 至 10 张按顺序排列的 PNG base64 字符串。每张最多 20 MiB、每边最多 8192 像素、面积最多 3200 万像素。解码后合计最多 32 MiB，HTTP 请求体上限 48 MiB。参考图由框架发送原始字节。第一张是编辑底图，其余可在提示词中按 `<image2>` 等标记引用。
+- 省略 `images` 或传空数组即文生图。编辑接收 1 至 10 张按顺序排列的 PNG Base64 字符串。每张最多 20 MiB、每边最多 8192 像素、面积最多 3200 万像素。Base64 解码后的 PNG 文件合计最多 32 MiB，HTTP 请求体上限 48 MiB。参考图由框架发送原始字节。第一张是编辑底图，其余可在提示词中按 `<image2>` 等标记引用。
 - `seed` 和 `seed_used` 使用无符号 64 位整数的十进制字符串。文生图保留显式 seed，省略时默认 `0`。每个新 UNI 编辑由公共运行时强制选择随机 seed；合法显式 seed 仍会校验，但不会用于执行。MCP 继续通过 SHA-256 来源索引排除参考图的已知生成 seed。原请求 ID 的重放、状态和结果查询不会重抽 seed，`seed_used` 始终是实际执行值。
 
-任务状态为 `pending`、`submitting`、`queued`、`running`、`completed`、`failed`、`submission_uncertain` 或 `expired`。`completed` 时取图。提交应答丢失或已提交任务的后端状态无法查证时，进入 `submission_uncertain`，框架使用原任务 ID 续查。服务在 `wait_timeout` 窗口内自动查证，超时后保留待诊断状态并释放队列名额，框架可停止轮询。工具业务错误以 MCP 错误结果返回，调用方可区分 `invalid_request`、`request_conflict`、`backend_unavailable`、`queue_full`、`task_not_found`、`result_not_ready` 和 `result_expired`。已结束任务按 `retention.max_tasks` 保留，过期任务的请求 ID 仍用于防止重提。
+任务状态为 `pending`、`submitting`、`queued`、`running`、`completed`、`failed`、`submission_uncertain` 或 `expired`。`completed` 时取图。提交应答丢失或已提交任务的后端状态无法查证时，进入 `submission_uncertain`，框架使用原任务 ID 续查。服务在 `wait_timeout` 窗口内自动查证，超时后保留待诊断状态并释放队列名额，框架可停止轮询。已结束任务按 `retention.max_tasks` 保留，过期任务的请求 ID 仍用于防止重提。
+
+工具业务错误携带 `error_code`。`worker_unavailable` 时检查 Bridge worker，`backend_unavailable` 时单独检查 ComfyUI 的渲染就绪。`queue_full` 可稍后沿用原请求 ID 重试。遇到 `invalid_request` 或 `request_conflict` 时核对参数及原请求，取图时按 `task_not_found`、`result_not_ready` 或 `result_expired` 处理。
 
 ComfyUI 已完成但取图暂时失败时，服务在 `wait_timeout` 内重试取图。产物缺失或取图超时记录为 `output_unavailable`，校验失败记录为 `output_invalid`。
 

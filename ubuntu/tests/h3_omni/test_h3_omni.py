@@ -1,6 +1,8 @@
 import asyncio
 import base64
 from contextlib import nullcontext
+from email import policy
+from email.parser import BytesParser
 from hashlib import sha256
 from importlib.util import find_spec
 from io import BytesIO
@@ -13,19 +15,39 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
+import wave
 
-from comfy_workflow_api.client import APIError
+from comfy_workflow_api.client import APIError, Client
 from comfy_workflow_api.gateway.dispatch import dispatch_tick
 from comfy_workflow_api.gateway.native.jobs import JobError, Jobs
 from comfy_workflow_api.settings import load_settings
 from comfy_workflow_api.storage import read_json, write_json
-from comfy_workflow_api.workflows.h3_omni import compiler, video
+from comfy_workflow_api.workflows.h3_omni import compiler, reference_media, video
 
 
 dimensions = {
     'min_width': 768, 'max_width': 832, 'width_step': 32,
     'min_height': 448, 'max_height': 480, 'height_step': 32,
 }
+
+
+synthetic_mp4 = b'\0\0\0\x18ftypfixture'
+
+
+def synthetic_wav(*, rate=32000, channels=1, width=2, count=64000):
+    buffer = BytesIO()
+    with wave.open(buffer, 'wb') as audio:
+        audio.setparams((channels, width, rate, 0, 'NONE', 'not compressed'))
+        audio.writeframes(b'\0' * (count * channels * width))
+    return buffer.getvalue()
+
+
+def solid_png(width, height):
+    from PIL import Image
+
+    with Image.new('1', (width, height)) as image, BytesIO() as buf:
+        image.save(buf, 'PNG')
+        return base64.b64encode(buf.getvalue()).decode('ascii')
 
 
 class OmniSettingsTests(unittest.TestCase):
@@ -37,17 +59,27 @@ class OmniSettingsTests(unittest.TestCase):
                 return load_settings(Path(directory))['omni']
 
     def test_output_dimensions_and_multiref_configuration(self):
-        self.assertEqual(self.load(''), {'enabled': False, 'multiref_enabled': False})
+        self.assertEqual(self.load(''), {'enabled': False, 'multiref_enabled': False,
+                                         'av_references_enabled': False, 'max_total_image_pixels': 48_000_000})
+        self.assertTrue(self.load('[omni]\nav_references_enabled = true')['av_references_enabled'])
         grid = '\n'.join(f'{key} = {value}' for key, value in dimensions.items())
         self.assertEqual(self.load('[omni.output_dimensions]\n' + grid)['output_dimensions'], dimensions)
         for config in (
             '[omni]\nmultiref_enabled = 1',
+            '[omni]\nav_references_enabled = "yes"',
             '[omni.output_dimensions]\n' + grid.replace('width_step = 32', 'width_step = 0'),
             '[omni.output_dimensions]\n' + grid.replace('min_width = 768', 'min_width = 767'),
             '[omni.output_dimensions]\nmin_width = 768',
         ):
             with self.subTest(config=config), self.assertRaises(ValueError):
                 self.load(config)
+
+    def test_pixel_budget_configuration_accepts_only_bounded_integers(self):
+        for value in (1, 10_000_000, 48_000_000):
+            self.assertEqual(self.load(f'[omni]\nmax_total_image_pixels = {value}')['max_total_image_pixels'], value)
+        for value in ('0', '-1', '48000001', '1.0', 'true', '"48000000"'):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'omni.max_total_image_pixels'):
+                self.load(f'[omni]\nmax_total_image_pixels = {value}')
 
 
 @unittest.skipUnless(find_spec('mcp') is not None, 'requires the optional mcp extra')
@@ -77,8 +109,9 @@ class OmniDimensionsTests(unittest.TestCase):
         self.mixed = self.request | {'reference_images': [self.images[0], self.images[2]]}
         self.open()
 
-    def open(self, *, mixed=False, limits=None):
-        self.api.settings['omni'].update(multiref_enabled=mixed, output_dimensions=limits)
+    def open(self, *, mixed=False, limits=None, av=False):
+        self.api.settings['omni'].update(multiref_enabled=mixed, output_dimensions=limits,
+                                         av_references_enabled=av)
         self.base_runner = self.runner_module.OmniRunner(self.api)
         self.mixed_runner = self.multiref_module.OmniMultirefRunner(self.api)
         self.jobs = Jobs(self.api.data, [self.base_runner, self.mixed_runner], 10)
@@ -90,6 +123,14 @@ class OmniDimensionsTests(unittest.TestCase):
         with self.assertRaises(JobError) as raised:
             self.submit(key, runner, payload)
         self.assertEqual((raised.exception.status, raised.exception.code), (status, code))
+
+    def media_request(self):
+        return self.mixed | {
+            'reference_images': self.images[:1],
+            'reference_videos': [base64.b64encode(synthetic_mp4).decode('ascii')],
+            'reference_audios': [base64.b64encode(synthetic_wav()).decode('ascii')],
+            'prompt': 'Follow <Picture 1>, <Video 1> and <Audio 1>',
+        }
 
     def test_default_admission_and_idempotency_for_both_workflows(self):
         original = self.submit('base', self.base_runner, self.request)
@@ -120,6 +161,145 @@ class OmniDimensionsTests(unittest.TestCase):
         ):
             with self.subTest(change=change.keys()):
                 self.assert_job_error(400, 'invalid_request', 'bad-ref', self.mixed_runner, self.mixed | change)
+
+    def test_pure_image_budget_keeps_nine_1080p_refs_and_rejects_eleven_4k_before_decode(self):
+        self.open(mixed=True, limits=dimensions)
+        uhd = solid_png(3840, 2160)
+        hd = solid_png(1920, 1080)
+        payload = self.mixed | {'first_frame': uhd, 'last_frame': uhd, 'reference_images': [hd] * 9,
+                                'resolution': '832x480', 'prompt': 'Follow <Picture 9>'}
+        accepted = self.submit('nine-hd', self.mixed_runner, payload)
+        self.assertEqual(accepted['state'], 'queued')
+        with patch('comfy_workflow_api.media_input._verify_png') as complete_decode:
+            with self.assertRaisesRegex(JobError, '91238400 pixels.*48000000') as rejected:
+                self.submit('eleven-uhd', self.mixed_runner, payload | {'reference_images': [uhd] * 9})
+            self.assertEqual((rejected.exception.status, rejected.exception.code), (400, 'invalid_request'))
+        complete_decode.assert_not_called()
+        self.assertEqual(self.jobs.list('client', 20, 2**63-1, None)['items'], [accepted])
+
+    def test_exact_image_budgets_and_the_lower_deployment_limit(self):
+        self.open(mixed=True, av=True)
+        pure = solid_png(4000, 4000)
+        payload = self.mixed | {'first_frame': pure, 'last_frame': pure, 'reference_images': [pure]}
+        self.assertEqual(self.submit('pure-exact', self.mixed_runner, payload)['state'], 'queued')
+        self.assert_job_error(400, 'invalid_request', 'pure-over', self.mixed_runner,
+                              payload | {'reference_images': [solid_png(4001, 4000)]})
+
+        hd = solid_png(1920, 1080)
+        av = self.media_request() | {'first_frame': hd, 'last_frame': hd, 'reference_images': [hd]}
+        edge = solid_png(2000, 1500)
+        av_exact = av | {'first_frame': edge, 'last_frame': edge, 'reference_images': [solid_png(2000, 1000)]}
+        with patch.object(self.multiref_module, 'verify_reference_mp4') as inspect:
+            self.assertEqual(self.submit('av-hd', self.mixed_runner, av)['state'], 'queued')
+            self.assertEqual(self.submit('av-exact', self.mixed_runner, av_exact)['state'], 'queued')
+            self.assert_job_error(400, 'invalid_request', 'av-over', self.mixed_runner,
+                                  av_exact | {'reference_images': [solid_png(2001, 1000)]})
+            self.api.settings['omni']['max_total_image_pixels'] = 7_999_999
+            self.open(mixed=True, av=True)
+            self.assert_job_error(400, 'invalid_request', 'av-host-cap', self.mixed_runner, av_exact)
+            self.assertEqual(inspect.call_count, 2)
+
+    def test_lower_budget_preserves_replay_and_dispatch_and_counts_each_request_slot(self):
+        payload = self.request | {'last_frame': self.images[0]}
+        legacy = self.submit('legacy-pngs', self.base_runner, payload)
+        self.api.settings['omni']['max_total_image_pixels'] = 31
+        self.open()
+        with patch('comfy_workflow_api.media_input._verify_png') as complete_decode:
+            self.assertEqual(legacy, self.submit('legacy-pngs', self.base_runner, payload))
+            self.assert_job_error(409, 'request_conflict', 'legacy-pngs', self.base_runner, self.request)
+            with self.assertRaisesRegex(JobError, '32 pixels.*31') as rejected:
+                self.submit('new-pngs', self.base_runner, payload)
+            self.assertEqual((rejected.exception.status, rejected.exception.code), (400, 'invalid_request'))
+        complete_decode.assert_not_called()
+        self.base_runner.start = Mock()
+        dispatch_tick(self.image_jobs, self.jobs)
+        row, _, inputs, _ = self.base_runner.start.call_args.args
+        self.assertEqual(row['task_id'], legacy['task_id'])
+        self.assertEqual(inputs['first_png'], inputs['last_png'])
+
+    def test_individual_limits_and_full_png_validation_still_apply(self):
+        for first in (solid_png(8193, 1), solid_png(8000, 4001)):
+            with patch('comfy_workflow_api.media_input._verify_png') as complete_decode:
+                self.assert_job_error(400, 'invalid_request', 'single-over', self.base_runner,
+                                      self.request | {'first_frame': first})
+            complete_decode.assert_not_called()
+        header_only = base64.b64encode(base64.b64decode(self.images[0])[:24]).decode('ascii')
+        self.assert_job_error(400, 'invalid_request', 'truncated', self.base_runner,
+                              self.request | {'first_frame': header_only})
+
+    def test_media_refs_are_opt_in_and_replay_does_not_reinspect(self):
+        module = self.multiref_module
+        payload = self.media_request()
+        with patch.object(module, 'verify_reference_mp4') as inspect:
+            self.open(mixed=True, limits=dimensions)
+            self.assert_job_error(400, 'invalid_request', 'mixed-av', self.mixed_runner, payload)
+            self.open(mixed=True, limits=dimensions, av=True)
+            self.assert_job_error(400, 'invalid_request', 'wide-av', self.mixed_runner,
+                                  payload | {'resolution': '832x480'})
+            inspect.assert_not_called()
+            accepted = self.submit('mixed-av', self.mixed_runner, payload)
+            self.assertEqual(accepted['state'], 'queued')
+            inspect.assert_called_once()
+            self.assertEqual(inspect.call_args.args[0], synthetic_mp4)
+            inspect.reset_mock()
+            inspect.side_effect = reference_media.ReferenceInspectorUnavailable('synthetic unavailable inspector')
+            self.open(mixed=True)
+            self.assertEqual(accepted, self.submit('mixed-av', self.mixed_runner, payload | {'resolution': '768x448'}))
+            changed = payload | {'reference_videos': [base64.b64encode(synthetic_mp4 + b'different').decode('ascii')]}
+            self.assert_job_error(409, 'request_conflict', 'mixed-av', self.mixed_runner, changed)
+            inspect.assert_not_called()
+            self.open(mixed=True, av=True)
+            self.assert_job_error(503, 'backend_unavailable', 'unavailable', self.mixed_runner, payload)
+            inspect.side_effect = ValueError('synthetic invalid MP4')
+            self.assert_job_error(400, 'invalid_request', 'bad-video', self.mixed_runner, payload)
+        self.assertEqual(self.jobs.list('client', 20, 2**63-1, None)['items'], [accepted])
+
+    def test_media_form_limits_and_unbound_prompt_references(self):
+        from comfy_workflow_api.workflows.h3_omni import inputs
+
+        payload = self.media_request()
+        for changes in (
+            {'reference_images': self.images[:2]},
+            {'reference_videos': payload['reference_videos'] * 2},
+            {'reference_audios': None}, {'reference_videos': ['https://example.invalid/reference.mp4']},
+            {'reference_audios': ['AAA=']}, {'prompt': '<Audio 2>'}, {'prompt': '<Video 0>'},
+            {'reference_audios': []}, {'reference_videos': []},
+        ):
+            with self.subTest(changes=changes.keys()), self.assertRaises(ValueError):
+                inputs.normalize_multiref(payload | changes)
+        normalized, files = inputs.normalize_multiref(payload)
+        self.assertTrue(normalized['has_video_reference'])
+        self.assertTrue(normalized['has_audio_reference'])
+        with patch.object(inputs, 'max_input_bytes', sum(map(len, files.values())) - 1):
+            with self.assertRaisesRegex(ValueError, 'size limit'):
+                inputs.normalize_multiref(payload)
+        self.assertEqual(inputs.normalize_multiref(self.mixed), inputs.normalize_multiref(
+            self.mixed | {'reference_audios': [], 'reference_videos': []}))
+
+    def test_audio_video_and_mixed_graphs_share_the_same_hybrid_path(self):
+        task_id = str(uuid4())
+        compile_graph = self.multiref_module.compile_graph
+        args = (task_id, '<Picture 1>', 7, 'input/first.png', 'input/last.png', ['input/ref.png'])
+        base = compile_graph(*args)
+        for audio, clip in ((True, False), (False, True), (True, True)):
+            with self.subTest(audio=audio, video=clip):
+                graph = compile_graph(*args, reference_audio='input/voice.wav' if audio else None,
+                                      reference_video='input/motion.mp4' if clip else None)
+                expected = {}
+                if audio:
+                    expected['ref_audios.ref_audio_0'] = ['1130', 0]
+                    self.assertEqual(graph.pop('1130'), {'class_type': 'LoadAudio',
+                                                        'inputs': {'audio': 'input/voice.wav'}})
+                if clip:
+                    expected['ref_videos.ref_video_0'] = ['1121', 0]
+                    self.assertEqual(graph.pop('1120'), {'class_type': 'LoadVideo',
+                                                        'inputs': {'file': 'input/motion.mp4'}})
+                    self.assertEqual(graph.pop('1121'), {'class_type': 'GetVideoComponents',
+                                                        'inputs': {'video': ['1120', 0]}})
+                self.assertEqual({key: graph['136']['inputs'].pop(key) for key in expected}, expected)
+                self.assertEqual(base, graph)
+        with self.assertRaises(ValueError):
+            compile_graph(*args, reference_video='../motion.mp4')
 
     def test_graphs_keep_guides_order_and_sampling_at_every_size(self):
         task_id = str(uuid4())
@@ -167,6 +347,35 @@ class OmniDimensionsTests(unittest.TestCase):
                 compiler.check_live(client, graph)
             bounds['max'] = old_max
 
+    def test_live_check_requires_compatible_video_and_audio_nodes(self):
+        def socket(prefix, kind):
+            return ['COMFY_AUTOGROW_V3', {'template': {
+                'prefix': prefix, 'max': 3, 'input': {'required': {'sample': [kind]}},
+            }}]
+
+        comfy_type = 'MiniMaxH3ReferenceToVideo'
+        schemas = {
+            comfy_type: {'input': {'optional': {
+                'ref_videos': socket('ref_video_', 'IMAGE'), 'ref_audios': socket('ref_audio_', 'AUDIO'),
+            }}},
+            'LoadVideo': {'input': {'required': {'file': [[]]}}, 'output': ['VIDEO']},
+            'GetVideoComponents': {'input': {'required': {'video': ['VIDEO']}}, 'output': ['IMAGE', 'AUDIO']},
+            'LoadAudio': {'input': {'required': {'audio': [[]]}}, 'output': ['AUDIO']},
+        }
+        client = Mock()
+        client.request.side_effect = lambda url, **kwargs: {url.split('/')[-1]: schemas[url.split('/')[-1]]}
+        graph = {
+            '136': {'class_type': comfy_type, 'inputs': {'ref_videos.ref_video_0': ['1121', 0],
+                                                        'ref_audios.ref_audio_0': ['1130', 0]}},
+            '1120': {'class_type': 'LoadVideo', 'inputs': {'file': 'input/motion.mp4'}},
+            '1121': {'class_type': 'GetVideoComponents', 'inputs': {'video': ['1120', 0]}},
+            '1130': {'class_type': 'LoadAudio', 'inputs': {'audio': 'input/voice.wav'}},
+        }
+        compiler.check_live(client, graph)
+        schemas['GetVideoComponents']['output'][0] = 'AUDIO'
+        with self.assertRaisesRegex(ValueError, 'ref_video_0'):
+            compiler.check_live(client, graph)
+
     def test_disabling_admission_keeps_results_and_fails_queued_jobs(self):
         self.open(mixed=True, limits=dimensions)
         pending = self.submit('queued', self.mixed_runner, self.mixed | {'resolution': '832x480'})
@@ -192,9 +401,10 @@ class OmniDimensionsTests(unittest.TestCase):
         for executor, payload, legacy_version in (
             (self.base_runner, self.request, snapshot_hash),
             (self.mixed_runner, self.mixed | {'resolution': '832x480'}, mixed_hash),
+            (self.mixed_runner, self.mixed, sha256(f'{self.mixed_runner.workflow}:1:{snapshot_hash}'.encode()).hexdigest()),
         ):
             with self.subTest(workflow=executor.workflow):
-                task = self.submit(executor.workflow, executor, payload)
+                task = self.submit(legacy_version, executor, payload)
                 self.assertNotEqual(legacy_version, executor.version)
                 with self.jobs.store.transaction() as db:
                     db.execute('UPDATE jobs SET version=? WHERE task_id=?', (legacy_version, task['task_id']))
@@ -204,6 +414,93 @@ class OmniDimensionsTests(unittest.TestCase):
                 self.assertEqual(row['version'], legacy_version)
                 self.assertEqual(normalized.get('resolution'), payload.get('resolution'))
                 self.jobs._update(task['task_id'], 'failed')
+
+    def test_native_request_stages_uploads_and_reconciles_reference_media(self):
+        from httpx2 import ASGITransport, AsyncClient
+        from starlette.applications import Starlette
+        from comfy_workflow_api.gateway.protocols.native_http import routes
+
+        self.api.client = Client()
+        self.open(mixed=True, av=True)
+        runner = self.mixed_runner
+        runner._require_ready = Mock()
+        app = Starlette(routes=routes(self.jobs, {'client': 'synthetic-token'}, lambda: True))
+        headers = {'Authorization': 'Bearer synthetic-token', 'Idempotency-Key': 'media'}
+
+        async def submit():
+            async with AsyncClient(transport=ASGITransport(app), base_url='http://test', trust_env=False) as client:
+                body = {'workflow': runner.workflow, 'input': self.media_request()}
+                first = await client.post('/api/v1/jobs', headers=headers, json=body)
+                again = await client.post('/api/v1/jobs', headers=headers, json=body)
+                self.assertEqual(first.status_code, 202)
+                self.assertEqual(again.json(), first.json())
+                return first.json()['task_id']
+
+        module = self.runner_module
+        with patch.object(self.multiref_module, 'verify_reference_mp4') as inspect:
+            task = asyncio.run(submit())
+        inspect.assert_called_once()
+        with patch.object(module, 'check_live'), patch.object(module.subprocess, 'Popen') as launch:
+            dispatch_tick(self.image_jobs, self.jobs)
+        launch.assert_called_once()
+        scope = runner.scope(task)
+        graph = read_json(scope/'graph.json')
+        receipt = read_json(scope/'receipt.json')
+        self.assertTrue(receipt['require_audio'])
+        uploaded = {}
+        calls = []
+        folder = f'{module.input_namespace}/{task}'
+
+        def request(path, method='GET', body=None, content_type=None, **options):
+            if path == '/upload/image':
+                message = BytesParser(policy=policy.default).parsebytes(
+                    f'Content-Type: {content_type}\r\n\r\n'.encode() + body)
+                fields = {part.get_param('name', header='Content-Disposition'): part for part in message.iter_parts()}
+                file = fields['image']
+                name = file.get_filename()
+                data = file.get_payload(decode=True)
+                self.assertEqual(method, 'POST')
+                self.assertEqual(fields['subfolder'].get_payload(), folder)
+                self.assertEqual(fields['overwrite'].get_payload(), 'false')
+                self.assertEqual(name, sha256(data).hexdigest() + Path(name).suffix)
+                self.assertNotIn(name, uploaded)
+                uploaded[name] = (file.get_content_type(), data)
+                return {'subfolder': folder, 'name': name}
+            if path.startswith('/view?'):
+                name = parse_qs(urlsplit(path).query)['filename'][0]
+                return uploaded[name][1]
+            if path == '/prompt':
+                self.assertEqual(body['prompt'], graph)
+                self.assertEqual(body['prompt_id'], task)
+                self.assertEqual(read_json(scope/'receipt.json')['state'], 'dispatching')
+                calls.append(task)
+                raise TimeoutError('synthetic lost acknowledgment')
+            if path == '/history/' + task:
+                return {task: {'status': {'status_str': 'success', 'completed': True}, 'outputs': {'92': {'videos': [
+                    {'type': 'output', 'subfolder': f'{module.output_namespace}/{task}', 'filename': 'clip_00001.mp4'},
+                ]}}}}
+            raise AssertionError(path)
+
+        with (
+            patch.object(runner.client, 'request', side_effect=request),
+            patch.object(module.thermal_guard, 'sample', return_value={}),
+            patch.object(module.thermal_guard, 'tick', return_value=None),
+            patch('comfy_workflow_api.operations.hardware.task_resources.write_json',
+                  side_effect=PermissionError('synthetic write failure')),
+            self.assertLogs('comfy_workflow_api.operations.hardware.task_resources', level='WARNING'),
+        ):
+            runner.worker(task)
+        self.assertEqual(calls, [task])
+        self.assertFalse((scope / 'resources.json').exists())
+        self.api.runtime.ticket.assert_any_call(task, remove=True)
+        self.assertEqual(set(receipt['inputs']), set(uploaded))
+        self.assertEqual(sorted(kind for kind, _ in uploaded.values()), ['audio/wav', 'image/png', 'image/png', 'video/mp4'])
+        receipt = runner.status(task)
+        self.assertEqual(receipt['state'], 'collecting')
+        with patch.object(runner.client, 'request', return_value=synthetic_mp4), \
+                patch.object(module, 'verify_mp4') as verify:
+            self.assertEqual(runner.result(task, receipt)['sha256'], sha256(synthetic_mp4).hexdigest())
+        self.assertTrue(verify.call_args.kwargs['require_audio'])
 
     def test_staged_receipt_and_rejected_submission(self):
         self.open(mixed=True, limits=dimensions)
@@ -242,11 +539,12 @@ class OmniDimensionsTests(unittest.TestCase):
         dispatch_tick(self.image_jobs, self.jobs)
         self.assertEqual(self.jobs.status('client', task_id)['state'], 'failed')
 
-    def test_http_uses_the_verified_grid_for_both_entry_points(self):
+    def test_http_uses_the_verified_grid_and_reports_the_pixel_budget(self):
         from httpx2 import ASGITransport, AsyncClient
         from starlette.applications import Starlette
         from comfy_workflow_api.gateway.protocols.native_http import routes
 
+        self.api.settings['omni']['max_total_image_pixels'] = 64
         self.open(mixed=True, limits=dimensions)
         app = Starlette(routes=routes(self.jobs, {'client': 'synthetic-token'}, lambda: True))
 
@@ -264,6 +562,12 @@ class OmniDimensionsTests(unittest.TestCase):
                     })
                     self.assertEqual(accepted.status_code, 202)
                     self.assertEqual(accepted.json()['workflow'], executor.workflow)
+                oversized = await client.post('/api/v1/jobs', headers=headers | {'Idempotency-Key': 'pixel-over'}, json={
+                    'workflow': self.mixed_runner.workflow, 'input': self.mixed | {'reference_images': self.images},
+                })
+                self.assertEqual(oversized.status_code, 400)
+                self.assertEqual(oversized.json()['error']['code'], 'invalid_request')
+                self.assertRegex(oversized.json()['error']['message'], '80 pixels.*64')
 
         asyncio.run(check_http())
 
@@ -292,6 +596,22 @@ class OmniVideoTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'decodable'):
                     video.verify_mp4(path, sys.executable, width + 32, height)
 
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'requires local ffmpeg and ffprobe')
+    def test_media_reference_result_requires_decodable_stereo(self):
+        with TemporaryDirectory() as directory:
+            silent = Path(directory)/'silent.mp4'
+            stereo = Path(directory)/'stereo.mp4'
+            subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi',
+                            '-i', 'color=c=blue:s=768x448:r=24', '-frames:v', '124',
+                            '-c:v', 'mpeg4', '-threads', '1', str(silent)], check=True, timeout=20)
+            subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-i', str(silent), '-f', 'lavfi',
+                            '-i', 'anullsrc=channel_layout=stereo:sample_rate=32000',
+                            '-shortest', '-c:v', 'copy', '-c:a', 'aac', str(stereo)], check=True, timeout=20)
+            video.verify_mp4(silent, sys.executable)
+            with self.assertRaisesRegex(ValueError, '32 kHz stereo'):
+                video.verify_mp4(silent, sys.executable, require_audio=True)
+            video.verify_mp4(stereo, sys.executable, require_audio=True)
+
     def test_pyav_receives_dimensions_and_reports_invalid_usage(self):
         path = Path('synthetic.mp4')
         with patch.object(video.subprocess, 'check_output', side_effect=FileNotFoundError), \
@@ -301,3 +621,34 @@ class OmniVideoTests(unittest.TestCase):
             run.return_value.returncode = 2
             with self.assertRaises(ValueError):
                 video.verify_mp4(path, sys.executable, 800, 448)
+
+
+class OmniReferenceMediaTests(unittest.TestCase):
+    def test_validates_wav_pcm_and_sample_duration(self):
+        reference_media.verify_reference_wav(synthetic_wav())
+        reference_media.verify_reference_wav(synthetic_wav(channels=2, count=134400))
+        for options in ({'rate': 44100}, {'width': 1}, {'channels': 3}, {'count': 63999}, {'count': 134401}):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                reference_media.verify_reference_wav(synthetic_wav(**options))
+        with self.assertRaises(ValueError):
+            reference_media.verify_reference_wav(synthetic_wav()[:-1])
+
+    def test_video_inspection_uses_host_pyav_and_reports_failures(self):
+        with patch.object(reference_media.subprocess, 'run') as child:
+            with self.assertRaises(ValueError):
+                reference_media.verify_reference_mp4(b'synthetic broken bytes', sys.executable)
+            child.assert_not_called()
+            child.return_value.returncode = 0
+            reference_media.verify_reference_mp4(synthetic_mp4, sys.executable)
+            self.assertEqual(child.call_args.args[0][:3], [sys.executable, '-I', '-B'])
+            self.assertEqual(child.call_args.args[0][-1], '--inspect-reference-mp4')
+            self.assertEqual(child.call_args.kwargs['input'], synthetic_mp4)
+            child.return_value.returncode = 65
+            with self.assertRaisesRegex(ValueError, 'silent H.264'):
+                reference_media.verify_reference_mp4(synthetic_mp4, sys.executable)
+            child.return_value.returncode = 69
+            with self.assertRaises(reference_media.ReferenceInspectorUnavailable):
+                reference_media.verify_reference_mp4(synthetic_mp4, sys.executable)
+            child.side_effect = subprocess.TimeoutExpired('synthetic inspector', 8)
+            with self.assertRaisesRegex(ValueError, 'deadline'):
+                reference_media.verify_reference_mp4(synthetic_mp4, sys.executable)

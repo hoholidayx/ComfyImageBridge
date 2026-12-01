@@ -89,6 +89,8 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
         request_id = str(uuid4())
         references = (png_bytes('red'), png_bytes('blue'))
         async with self.client() as client:
+            self.assertIn('Qwen UNI', client.instructions or '')
+            self.assertIn('/api/v1/jobs', client.instructions or '')
             tools = {tool.name: tool for tool in (await client.list_tools()).tools}
             self.assertEqual(set(tools), {'image_submit', 'image_status', 'image_result'})
             submit_schema = tools['image_submit'].input_schema
@@ -150,6 +152,7 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_legacy_client_can_discover_tools(self):
         async with self.client(mode='legacy') as client:
+            self.assertIn('/api/v1/jobs', client.instructions or '')
             self.assertEqual(len((await client.list_tools()).tools), 3)
 
 

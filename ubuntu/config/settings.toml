@@ -23,6 +23,9 @@ max_pending_tasks = 8
 
 [omni]
 enabled = false
+multiref_enabled = false
+av_references_enabled = false
+max_total_image_pixels = 48_000_000
 # gpu_pci = "0000:03:00.0"
 
 [service]

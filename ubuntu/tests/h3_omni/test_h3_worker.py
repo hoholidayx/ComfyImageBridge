@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from comfy_workflow_api.storage import write_json
+from comfy_workflow_api.storage import read_json, write_json
 from comfy_workflow_api.workflows.h3_omni.compiler import compile_graph, snapshot
 
 
@@ -39,7 +39,12 @@ class OmniWorkerTests(unittest.TestCase):
             api.settings = {'omni': {'gpu_pci': '0000:03:00.0'}, 'wait_timeout': 1}
             api.runtime.submitting.side_effect = lambda *args: nullcontext()
             runner = OmniRunner(api)
-            runner._require_ready = Mock()
+            runner.pci = root / 'pci'
+            runner.pci.mkdir()
+            (runner.pci / 'mem_info_vram_total').write_text('24000')
+            used = runner.pci / 'mem_info_vram_used'
+            used.write_text('7000')
+            runner._require_ready = Mock(return_value={'MemAvailable': 2**30})
             runner.client.upload.side_effect = lambda source, task, name, namespace: f'{namespace}/{task}/{name}.png'
             source = b'fixture'
             filename = sha256(source).hexdigest() + '.png'
@@ -57,6 +62,8 @@ class OmniWorkerTests(unittest.TestCase):
                 if path.startswith('/view?'):
                     return source
                 if path == '/prompt':
+                    self.assertFalse((scope / 'resources.json').exists())
+                    used.write_text('17000')
                     raise TimeoutError('ack lost after enqueue')
                 if path.startswith('/history/'):
                     return {task_id: {'status': {'status_str': 'success', 'completed': True}, 'outputs': {'92': {'videos': [
@@ -72,3 +79,10 @@ class OmniWorkerTests(unittest.TestCase):
                 runner.worker(task_id)
             self.assertEqual(runner.status(task_id)['state'], 'collecting')
             self.assertEqual(sum(call.args[0] == '/prompt' for call in runner.client.request.call_args_list), 1)
+            resources = read_json(scope / 'resources.json')
+            self.assertEqual(resources['vram_before_bytes'], 7000)
+            self.assertGreaterEqual(resources['vram_peak_bytes'], 7000)
+            self.assertEqual(resources['vram_total_bytes'], 24000)
+            self.assertEqual(resources['mem_available_min_bytes'], 2**30)
+            self.assertGreaterEqual(resources['vram_sample_count'], 1)
+            api.runtime.ticket.assert_any_call(task_id, remove=True)

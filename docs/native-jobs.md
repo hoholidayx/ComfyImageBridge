@@ -1,15 +1,17 @@
 # ComfyBridge 原生任务接口
 
-原生服务和 `/mcp` 共用 Ubuntu 上的 Bridge 监听端口。H3 Omni 有两个独立工作流，共用任务队列与执行守护。
+原生服务和 `/mcp` 共用 Ubuntu 上的 Bridge 监听端口。H3 Omni 的两个工作流 ID 共用原生任务队列与执行守护。调用前核对目标实例的版本、工作流开关和已放行尺寸。Qwen UNI 生图见 [MCP 接入](mcp.md)。
 
 | 工作流 | 输入 |
 | --- | --- |
 | `h3-omni-hybrid-v1` | 两张首尾帧图。首帧兼作 `<Picture 1>`。 |
-| `h3-omni-multiref-hybrid-v1` | 两张首尾帧图与 1–9 张有序参考图。`<Picture N>` 引用第 N 张参考图。 |
+| `h3-omni-multiref-hybrid-v1` | 两张首尾帧图与 1–9 张有序参考图。启用音视频后可提交首尾帧、一张参考图以及可选的参考音频和参考视频。 |
 
 两者默认输出 768×448、124 帧、24 fps 的 MP4。两个入口均可通过 `input.resolution` 指定宽高，例如 `832x480`。分隔符可用 `x`、`X` 或 `×`，宽高均为正整数。可用尺寸由目标机验收与 Bridge 配置决定。
 
-单张 PNG 最大 16 MiB，每边最多 8192 像素，面积最多 3200 万像素。PNG 文件字节合计最大 32 MiB，HTTP 请求体另有 48 MiB 上限，成片最大 128 MiB。首尾帧分别对应第 0 帧和最后一帧的引导。
+单张 PNG 最大 16 MiB，每边最多 8192 像素，面积最多 3200 万像素。首尾帧和全部参考文件在 Base64 解码后的字节合计最大 32 MiB，HTTP 请求体另有 48 MiB 上限，成片最大 128 MiB。首尾帧分别对应第 0 帧和最后一帧的引导。
+
+两个入口都按请求槽位合计 PNG 的宽乘高，纯图片任务默认上限为 4800 万像素。带音频或视频参考时，上限取部署配置和 800 万像素中的较小值。相同图片占两个槽位时计两次。新任务超限在完整 PNG 解码前返回 `400 invalid_request`，错误消息包含实际像素和上限。旧任务按原幂等键重放，也可继续派发、查询和取片。
 
 ## 在目标 Comfy 主机部署
 
@@ -28,15 +30,23 @@ toonflow = "/path/to/private/toonflow.token"
 enabled = true
 gpu_pci = "0000:03:00.0"
 multiref_enabled = false
+av_references_enabled = false
+max_total_image_pixels = 48_000_000
 ```
 
 混合参考默认关闭。目标机验收通过后，把 `omni.multiref_enabled` 设为 `true`。省略 `[omni.output_dimensions]` 时，只受理默认尺寸。该表包含 `min_width`、`max_width`、`width_step`、`min_height`、`max_height`、`height_step` 六个正整数，两个轴各从其最小值按步长递增。范围须包含默认尺寸。正式实例升级前核对配置覆盖已上线的 768×448 首尾帧和 832×480 六图路径。
 
-新提交超出启用尺寸返回 `400 invalid_request`。关闭能力前已经受理的等待任务，在派发检查时记为 `failed/workflow_unavailable`。已有回执、在途任务状态和已完成的成片仍可查询。
+通过 `omni.max_total_image_pixels` 可收紧本机的 PNG 总像素预算。取值为 1 至 48,000,000 的整数，单位为像素。
+
+同时开启 `omni.multiref_enabled` 与 `omni.av_references_enabled` 可接收音视频参考，后者默认关闭。含参考视频的新任务在受理前调用现有 ComfyUI Python 环境的 PyAV 检查，检查器不可用时返回 `503 backend_unavailable`。部署后通过原生 API 分别跑音频、视频和混合用例，核对 ComfyUI 接线与 MP4。
+
+新提交使用被关闭的音视频参考或超出启用尺寸时，返回 `400 invalid_request`。关闭能力前已受理的等待任务，以及派发时发现所需节点或输入槽不可用的任务，记为 `failed/workflow_unavailable`。已有回执、在途任务状态和已完成的成片仍可查询。
 
 构建后的离线验收运行 `ubuntu/.venv/bin/python ubuntu/scripts/check.py`。人员确认原 ComfyUI 就绪后，管理 Bridge 用 `ubuntu/scripts/mcp-service.sh start`、`status`、`stop`、`restart`。切换版本前先处理在途任务，CLI 指定所检出的 `ubuntu/` 为 `--root`。使用 `scripts/comfyui-service.sh status` 复核当前实例的渲染就绪，并按版本涉及的工作流运行实机验收。
 
 Omni 依赖目标 ComfyUI 已装的对应节点与模型权重、可读 AMD 温控和任务级取消。取片使用现有 `ffprobe`，缺少时使用配置中 ComfyUI 环境自带的 PyAV。包的依赖、工作流和代码从同一检出生成。
+
+H3 执行守护从本机记录资源读数，并在收尾时写入 `<data_dir>/omni-runs/<task_id>/resources.json`。`vram_before_bytes` 为提交前显存用量，`vram_peak_bytes` 为观测峰值，`vram_total_bytes` 为显存容量，`mem_available_min_bytes` 为系统可用内存低点，`vram_sample_count` 为有效显存采样数。采样约每秒一次，峰值与计数包含有效基线，缺失的读数记为 `null`。摘要供运维比较冷启动、热运行和模型切换，派发与温控沿用现有准入规则。
 
 ## 请求与恢复
 
@@ -56,6 +66,34 @@ Omni 依赖目标 ComfyUI 已装的对应节点与模型权重、可读 AMD 温�
 ```
 
 混合参考的首尾帧占引导槽。迁移原工作流时，如需继续用 `<Picture 1>` 引用首帧，将首帧放入 `reference_images` 的第一项。同一 PNG 用在多个槽时只上传一次。
+
+### 音视频参考
+
+沿用混合参考工作流。在 `input` 中加入 `reference_videos`、`reference_audios` 中的一项或两项。两者均为 Base64 文件字符串数组，空数组等同省略。带音频或视频时，提交首尾帧和一张参考图，输出使用默认 768×448。
+
+| 字段 | 文件限制 | 提示词标签 |
+| --- | --- | --- |
+| `reference_images` | 一张 PNG | `<Picture 1>` |
+| `reference_videos` | 最多一段无声 H.264 MP4，yuv420p，单一视频流。恒定 24 fps，48–90 帧，最大 384×224、4 MiB | `<Video 1>` |
+| `reference_audios` | 最多一段 32 kHz、16 位 PCM WAV，单声道或双声道。2–4.2 秒，最大 1 MiB | `<Audio 1>` |
+
+参考视频提供画面和动作条件，独立 WAV 提供声音条件。混合请求可同时引用 `<Picture 1>`、`<Video 1>` 和 `<Audio 1>`。省略一种素材时，提示词里也省略对应标签。ComfyUI 按模型帧格截齐参考视频。音视频参考任务的成片还要通过 32 kHz 立体声音轨解码检查。
+
+```json
+{
+  "workflow": "h3-omni-multiref-hybrid-v1",
+  "input": {
+    "prompt": "Use <Picture 1> for the blue cube, <Video 1> for its hops, and <Audio 1> for the narration.",
+    "first_frame": "<PNG Base64>",
+    "last_frame": "<PNG Base64>",
+    "reference_images": ["<PNG Base64>"],
+    "reference_videos": ["<MP4 Base64>"],
+    "reference_audios": ["<WAV Base64>"]
+  }
+}
+```
+
+### 任务接口
 
 | 接口 | 响应 |
 | --- | --- |

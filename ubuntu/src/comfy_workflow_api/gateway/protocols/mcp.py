@@ -21,6 +21,12 @@ from ...version import VERSION
 MCP_PATH = '/mcp'
 MAX_HTTP_BODY = 48 * 1024**2
 UUID_PATTERN = r'^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+SERVER_INSTRUCTIONS = (
+    'Use image_submit, image_status and image_result for Qwen UNI image generation and editing. '
+    'Keep the host-generated request_id for submission retries and use the returned task_id '
+    'to check status and fetch the completed PNG. On deployments with H3 Omni enabled, submit video tasks '
+    'through the Bearer-authenticated native HTTP endpoint /api/v1/jobs.'
+)
 
 
 class _Arguments(BaseModel):
@@ -79,7 +85,7 @@ def create_mcp_app(jobs, *, name, worker_ready, hosts, origins):
         )
 
     tools = {
-        'image_submit': (submit, 'Submit one generated image. Use ordered reference PNGs to edit.',
+        'image_submit': (submit, 'Submit one Qwen UNI image. Use ordered reference PNGs to edit.',
                          _SubmitArguments.model_json_schema()),
         'image_status': (status, 'Read the status of a submitted image task.', _TaskArguments.model_json_schema()),
         'image_result': (result, 'Retrieve the verified PNG for a completed image task.',
@@ -111,7 +117,8 @@ def create_mcp_app(jobs, *, name, worker_ready, hosts, origins):
         except ValidationError:
             return _error('invalid_request', 'Arguments do not match the image tool schema')
 
-    server = Server(name, version=VERSION, on_list_tools=list_tools, on_call_tool=call_tool,
+    server = Server(name, version=VERSION, instructions=SERVER_INSTRUCTIONS,
+                    on_list_tools=list_tools, on_call_tool=call_tool,
                     get_tool_input_schema=input_schema)
     return server.streamable_http_app(
         streamable_http_path=MCP_PATH, json_response=True, stateless_http=True, max_request_body_size=MAX_HTTP_BODY,

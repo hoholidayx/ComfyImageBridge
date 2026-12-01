@@ -1,13 +1,13 @@
 ---
 name: comfy-image-mcp
-description: 使用 ComfyImageBridge 的 image_submit、image_status 和 image_result 文生图、按有序参考图编辑、续查异步任务并取回 PNG。
+description: 使用 ComfyImageBridge 的 image_submit、image_status 和 image_result 提交 Qwen UNI 文生图与有序参考图编辑，续查任务并取回 PNG。遇到 H3 Omni 视频请求时指向原生任务接口。
 ---
 
 # ComfyImageBridge 生图
 
 ## 连接
 
-使用宿主已配置的 Streamable HTTP MCP。直连时在可信内网使用 `http://<Ubuntu 内网地址>:8787/mcp`，以实际部署端口为准，无需凭据。通过工具发现找到 `image_submit`、`image_status` 和 `image_result`，工具名可能带宿主配置的服务器前缀。H3 Omni 视频使用带 Bearer 认证的原生 `/api/v1/jobs`。[原生视频接口](https://github.com/hoholidayx/ComfyImageBridge/blob/main/docs/native-jobs.md)
+使用宿主已配置的 Streamable HTTP MCP。直连时在可信内网使用 `http://<Ubuntu 内网地址>:8787/mcp`，以实际部署端口为准，无需凭据。通过工具发现找到 `image_submit`、`image_status` 和 `image_result`，工具名可能带宿主配置的服务器前缀。
 
 ## 提交后继续会话
 
@@ -20,6 +20,10 @@ description: 使用 ComfyImageBridge 的 image_submit、image_status 和 image_r
 
 - 用原 `task_id` 调用 `image_status`。`completed` 后调用 `image_result`，从 MCP `ImageContent` 取得 PNG，按响应的 `sha256` 校验，由宿主保存附件。用原会话和任务 ID 去重，取得 PNG 后交付。
 - 连接中断或提交应答丢失时，先查原任务 ID。若返回 `task_not_found` 且仍需提交，沿用同一 UUID 和原参数（含参考图字节和顺序）。`submission_uncertain` 时在有界等待内查原 ID，超时后保留该 ID 供续查。`request_conflict` 时核对保存的原请求，只有用户打算发起新任务时才生成新 UUID。
-- `result_not_ready` 时继续查状态。`queue_full` 可稍后用原 ID 重试。`backend_unavailable` 时告知用户后端未就绪，交运维检查。`failed`、`expired` 或 `result_expired` 时报告状态及可用错误信息。
+- `result_not_ready` 时继续查状态。`queue_full` 可稍后用原 ID 重试。`worker_unavailable` 时由运维检查 Bridge，`backend_unavailable` 时检查 ComfyUI 就绪。`failed`、`expired` 或 `result_expired` 时报告状态及可用错误信息。
 
 [MCP 参数、宿主示例与验收脚本](https://github.com/hoholidayx/ComfyImageBridge/blob/main/docs/mcp.md)
+
+## H3 Omni 视频
+
+由已配置原生 HTTP 凭据的宿主调用 `/api/v1/jobs`。提交前保存 `Idempotency-Key`，断线后用原任务 ID 或 `request_key` 续查。按部署确认尺寸与素材能力。需要音频或视频参考时，先核对目标已放行该能力，再用混合参考入口提交首尾帧、一张参考图及独立 WAV、无声 MP4 中的一项或两项，输出使用 768×448。[原生任务接口与素材要求](https://github.com/hoholidayx/ComfyImageBridge/blob/main/docs/native-jobs.md)

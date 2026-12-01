@@ -7,6 +7,8 @@ import shutil
 import stat
 import tomllib
 
+from .workflows.h3_omni import max_total_image_pixels
+
 
 _PRIVATE_NETWORKS = tuple(map(IPv4Network, ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')))
 
@@ -73,8 +75,12 @@ def load_settings(root):
     omni = settings.setdefault('omni', {})
     if not isinstance(omni, dict) or type(omni.setdefault('enabled', False)) is not bool:
         raise ValueError('omni.enabled must be a boolean')
-    if type(omni.setdefault('multiref_enabled', False)) is not bool:
-        raise ValueError('omni.multiref_enabled must be a boolean')
+    for key in ('multiref_enabled', 'av_references_enabled'):
+        if type(omni.setdefault(key, False)) is not bool:
+            raise ValueError(f'omni.{key} must be a boolean')
+    image_budget = omni.setdefault('max_total_image_pixels', max_total_image_pixels)
+    if type(image_budget) is not int or not 1 <= image_budget <= max_total_image_pixels:
+        raise ValueError(f'omni.max_total_image_pixels must be an integer from 1 to {max_total_image_pixels}')
     if 'output_dimensions' in omni:
         from .workflows.h3_omni.compiler import default_dimensions, default_resolution, dimensions_allowed
 

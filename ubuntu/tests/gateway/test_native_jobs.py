@@ -1,8 +1,10 @@
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from threading import Barrier
 import unittest
 from unittest.mock import Mock
 
@@ -87,6 +89,16 @@ class NativeJobsTests(unittest.TestCase):
             self.jobs.cancel('client', one['task_id'])
         self.assertEqual(self.jobs.list('client', 1, 2**63-1, 'two')['items'][0]['task_id'], two['task_id'])
         self.assertNotIn('payload', self.jobs.list('client', 1, 2**63-1, None)['items'][0])
+
+    def test_concurrent_inspection_replays_the_same_persisted_task(self):
+        inspecting = Barrier(2, timeout=5)
+        self.runner.validate_inputs = lambda _: inspecting.wait()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(self.submit)
+            second = pool.submit(self.submit)
+            task = first.result(timeout=6)
+            self.assertEqual(second.result(timeout=6), task)
+        self.assertEqual(self.jobs.list('client', 2, 2**63-1, None)['items'], [task])
 
     def test_uncertain_ack_uses_status_and_same_result(self):
         one = self.submit()
