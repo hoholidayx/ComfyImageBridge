@@ -1,5 +1,18 @@
 # Ubuntu MCP 上线与实机验收
 
+## 2026-12-03 · Bridge 0.14.2 H3 Image 档位重放
+
+北京时间 00:02:41，正式 Bridge 从 `0.14.1 / 5fa8dff` 切至 `0.14.2 / 01c1e97`。Ubuntu 按锁文件安装 Python 3.12 的非 editable wheel，旧版停止至新版健康检查通过用时 1.40 秒。Mac 和 Ubuntu 各运行 396 项离线测试，各通过 394 项。Linux 进程测试和 FFmpeg 用例分别在 Ubuntu 和 Mac 通过。离线回归覆盖了过期任务重放、新 ID 的默认 `quality`、Qwen 旧 `fast` 任务和 OpenAI Images 幂等规则。
+
+| 正式 H3 请求 | 提交与重放 | 从提交到取回 PNG |
+| --- | --- | ---: |
+| `fast` 文生图，512×512 | HTTP MCP 首次提交，SSH stdio 省略档位重放 | 14.45 秒 |
+| `fast` 双参考图编辑，512×512 | SSH stdio 首次提交，HTTP MCP 省略档位重放 | 35.46 秒 |
+
+两个请求均用 `image_submit` 和 `image_generate` 省略 `preset` 重放，返回原任务 ID 和 seed。两种传输取回的 PNG 完整解码，SHA-256 与 ComfyUI 输出一致。每个请求仅有一次后端执行，均为 KSampler、6 步、Euler/simple、CFG 1、denoise 1。双图编辑按执行图核对了两个参考槽位和文件哈希。用原 ID 显式改为 `quality`、改模型、改提示词或调整参考图顺序，均返回 `request_conflict`。H3 重放仍须传原 `model`。[MCP 工具契约](mcp.md#工具契约)
+
+按 ID 清理了两条合成任务及其执行历史、参考图副本、输出和临时备份，正式结果保留上限恢复为 100。两库完整性检查通过，152 条原图片记录、2 条原视频记录，以及两库其他业务表均与切换前逐项一致。HTTP 和 worker 实收 SIGHUP 后保持原 PID 和健康，ComfyUI 沿用原进程且渲染就绪。三处队列为空，主机保持图形启动。直接回滚入口 `rollback/previous-link.txt` 指向保留的 `0.14.1 / 5fa8dff` 发行及其私有配置。
+
 ## 2026-12-02 · Bridge 0.14.1 入队保护与图片交付
 
 北京时间 20:08:55，正式入口在回滚演练后切回 `0.14.1 / 5fa8dff`，包含修复提交 `d0e40eb`。目标机从固定检出按锁文件安装 Python 3.12 的非 editable wheel。Mac 和正式 Ubuntu 各运行 395 项离线测试，各通过 393 项。Linux 进程测试在 Ubuntu 通过，FFmpeg 用例在 Mac 通过。修复提交此前在仅有回环网络的隔离 Ubuntu 通过全部 395 项。
