@@ -88,3 +88,40 @@ class H3ImageTest(unittest.TestCase):
             edit = backend.prepare({'prompt':'Edit <Picture 1>', 'images':[str(ROOT/'examples/robot.png')], 'seed':42}, config)
             self.assertEqual(edit['seed'], 42)
             self.assertEqual(backend.compile_graph(h3_image.MODEL, snapshot, edit)['encode']['inputs']['images.image_1'], ['ref_1', 0])
+
+    def test_sdk_batch_uses_model_seeds_for_text_and_ordered_edits(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        shutil.copytree(ROOT / 'config', root / 'config')
+        api = WorkflowAPI(root, client=FakeComfyUI())
+        api.settings['h3_image']['enabled'] = True
+        api.settings['sleep_guard']['enabled'] = False
+        api.settings['retention']['auto_cleanup'] = False
+        self.enterContext(patch.object(backend, 'check_nodes'))
+        for images, count in (([], 1), (['robot.png', 'palette.png'], 3)):
+            request = {'prompt': 'Draw shapes', 'preset': 'quality', 'seed': 21, 'images': images}
+            batch = api.submit_batch(h3_image.MODEL, request, count, request_dir=ROOT / 'examples')
+            expected = list(range(21, 21 + count))
+            self.assertEqual([child['seed_used'] for child in batch['children']], expected)
+            self.assertEqual((batch['seed_used'], batch['seed_policy']), (21, 'provided_or_random'))
+            for post, seed in zip(api.client.posts[-count:], expected):
+                graph = post['prompt']
+                self.assertEqual((graph['sample']['inputs']['seed'], graph['sample']['inputs']['steps']), (seed, 6))
+                self.assertEqual(sum(key.startswith('ref_') for key in graph), len(images))
+        self.assertEqual(api.client.uploads[:2], [(ROOT/'examples'/name).read_bytes() for name in images])
+        self.assertEqual(api.client.uploads, api.client.uploads[:2] * 3)
+        with patch.object(backend.secrets, 'randbits', side_effect=[101, 102]) as random:
+            batch = api.submit_batch(h3_image.MODEL, {'prompt': 'Two squares', 'preset': 'fast'}, 2)
+            self.assertIsNone(batch['seed_used'])
+            self.assertEqual([child['seed_used'] for child in batch['children']], [101, 102])
+            api.batch_status(batch['task_id'])
+            self.assertEqual(random.call_count, 2)
+        posted = len(api.client.posts)
+        with self.assertRaisesRegex(ValueError, '64-bit range'):
+            api.submit_batch(h3_image.MODEL, {'prompt': 'A square', 'seed': 2**64 - 1}, 2)
+        self.assertEqual(len(api.client.posts), posted)
+        api.client.lost_ack = True
+        batch = api.submit_batch(h3_image.MODEL, {'prompt': 'Three squares', 'seed': 16}, 3)
+        self.assertEqual(len(batch['children']), 1)
+        self.assertEqual(api.batch_status(batch['task_id'])['children'][0]['seed_used'], 16)
+        self.assertTrue(batch['submission_stopped'])
+        self.assertEqual(len(api.client.posts), posted + 1)

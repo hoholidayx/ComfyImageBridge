@@ -23,6 +23,13 @@ class UbuntuGenerationRuntime:
         return instance is not None and readiness.ready_instance(self.backend) == instance
 
     @contextmanager
+    def accepting(self, task_id):
+        operation = str(uuid.uuid4())
+        with admission.enqueue(self.backend, task_id, operation), guard.hold(
+                self.backend, operation_id=operation, task_id=task_id, purpose='enqueue'):
+            yield
+
+    @contextmanager
     def submitting(self, task_id, readiness):
         operation = str(uuid.uuid4())
 

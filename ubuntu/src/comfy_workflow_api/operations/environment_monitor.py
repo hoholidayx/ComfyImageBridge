@@ -14,7 +14,7 @@ from ..storage import now, read_json, write_json
 from .comfyui import admission, auto_start, readiness, task_observer, thermal_monitor
 from .hardware.gpu_activity import active_clients
 from .hardware.probe import gpu_probe, memory
-from .power import gate
+from .power import gate, guard
 from .process_identity import matches
 
 
@@ -218,9 +218,10 @@ class EnvironmentMonitor:
         offset = gate.resume_offset()
         epoch = gate.admission_epoch(self.api)
         before = admission.service_state(self.api)
-        operation = self.api.data / 'comfyui-service/admission.json'
-        managing = operation.exists()
-        current = readiness.observe(operation.parent, self.client, self.port)
+        folder = self.api.data / 'comfyui-service'
+        with gate.admission_lock(self.api):
+            managing = admission.blocking_operation(folder)
+        current = readiness.observe(folder, self.client, self.port)
         reading = gpu_probe(self.api.root, mode='environment', pci=self.pci)
         gpu = reading.get('target')
         pending_created = self.pending()
@@ -230,7 +231,9 @@ class EnvironmentMonitor:
         stable = (readiness.instance_id(before) == current['service_instance_id'] == readiness.instance_id(after)
                   and before.get('phase') == after.get('phase') and epoch == gate.admission_epoch(self.api)
                   and abs(offset - gate.resume_offset()) <= 0.05 and not asleep)
-        stopped = stable and not managing and not operation.exists() and readiness.confirmed_stopped(current)
+        with gate.admission_lock(self.api):
+            managing = admission.blocking_operation(folder) or managing
+        stopped = stable and managing is None and readiness.confirmed_stopped(current)
         scope = (epoch, current['service_instance_id'], (gpu or {}).get('pci'))
         activity = self._activity(current, gpu, reading.get('clients', []), stopped, stable, scope, offset)
         queue = current['queue'] if stable and current['queue_known'] and current['owned_listener'] else {}
@@ -249,6 +252,8 @@ class EnvironmentMonitor:
         blocker = None
         if asleep:
             blocker = 'sleep_gate'
+        elif managing is not None:
+            blocker = 'management_owner_unknown' if managing['owner_state'] == 'unknown' else 'service_management'
         elif current['listeners'] and not current['owned_listener']:
             blocker = 'port_conflict'
         elif activity['state'] == 'busy':
@@ -281,6 +286,7 @@ class EnvironmentMonitor:
             task_observer.observe(self.api, queue, gpu_sample=(use, [] if use is not None else ['GPU metric unavailable']))
         if not asleep:
             thermal_monitor.maintain(self.api)
+            guard.maintain_queue(self.api, epoch)
         if waiting and stopped and blocker is None and not self.stopping.is_set() and self.worker and epoch['boot_id']:
             auto_start.request_start(self.api, gpu['pci'], self.worker, epoch, offset, pending_created)
         return max(0, interval - (time.monotonic() - started))

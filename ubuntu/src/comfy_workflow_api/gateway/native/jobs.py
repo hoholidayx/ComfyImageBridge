@@ -1,4 +1,5 @@
 """Admission, dispatch and recovery for registered native workflow runners."""
+from contextlib import nullcontext
 from hashlib import sha256
 import json
 import secrets
@@ -16,13 +17,15 @@ class JobError(ValueError):
 
 
 class Jobs:
-    def __init__(self, data, runners, max_pending, *, environment=None, environment_timeout=None, thermal_timeout=None):
+    def __init__(self, data, runners, max_pending, *, environment=None, environment_timeout=None,
+                 thermal_timeout=None, accepting=nullcontext):
         self.home = data / 'gateway'
         self.home.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.slot = self.home / 'gpu.lock'
         self.runners = {runner.workflow: runner for runner in runners}
         self.max_pending = max_pending
         self.environment = environment
+        self.accepting = accepting
         self.environment_timeout = environment_timeout
         self.thermal_timeout = thermal_timeout
         self.store = NativeJobStore(self.home)
@@ -64,36 +67,36 @@ class Jobs:
             return self._replay(row, fingerprint)
 
         # Media inspection can run a subprocess. Allow other submissions and observations to use SQLite meanwhile.
+        task_id = str(uuid.uuid4())
         try:
-            self._check_admission(runner, normalized)
-            validate = getattr(runner, 'validate_inputs', None)
-            if validate is not None:
-                validate(inputs)
-            if self.environment is not None:
-                self.environment.require_gpu_available()
+            with self.accepting(task_id):
+                self._check_admission(runner, normalized)
+                validate = getattr(runner, 'validate_inputs', None)
+                if validate is not None:
+                    validate(inputs)
+                if self.environment is not None:
+                    self.environment.require_gpu_available()
+                with self.store.transaction(immediate=True) as db:
+                    row = self.store.by_key(db, owner, request_key)
+                    if row:
+                        return self._replay(row, fingerprint)
+                    if self.store.pending_count(db) >= self.max_pending:
+                        raise JobError(429, 'queue_full', 'The Bridge native task queue is full')
+                    self.store.insert(db, task_id, owner, request_key, fingerprint, workflow, runner.version,
+                                      normalized, secrets.randbelow(2**31), inputs)
+                    return self._public(self._owned(db, owner, task_id))
         except WorkflowRejected as exc:
             raise JobError(400, exc.code, str(exc)) from exc
+        except JobError:
+            raise
         except ValueError as exc:
             raise JobError(400, 'invalid_request', str(exc)) from exc
-        except ExternalGpuBusy as exc:
+        except BackendUnavailable as exc:
             with self.store.transaction() as db:
                 row = self.store.by_key(db, owner, request_key)
             if row:
                 return self._replay(row, fingerprint)
-            raise JobError(503, exc.code, str(exc)) from exc
-        except BackendUnavailable as exc:
-            raise JobError(503, 'backend_unavailable', str(exc)) from exc
-
-        with self.store.transaction(immediate=True) as db:
-            row = self.store.by_key(db, owner, request_key)
-            if row:
-                return self._replay(row, fingerprint)
-            if self.store.pending_count(db) >= self.max_pending:
-                raise JobError(429, 'queue_full', 'The Bridge native task queue is full')
-            task_id = str(uuid.uuid4())
-            self.store.insert(db, task_id, owner, request_key, fingerprint, workflow, runner.version,
-                              normalized, secrets.randbelow(2**31), inputs)
-            return self._public(self._owned(db, owner, task_id))
+            raise JobError(503, getattr(exc, 'code', 'backend_unavailable'), str(exc)) from exc
 
     def _owned(self, db, owner, task_id):
         row = self.store.owned(db, owner, task_id)

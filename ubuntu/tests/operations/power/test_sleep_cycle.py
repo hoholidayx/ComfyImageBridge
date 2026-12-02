@@ -93,7 +93,7 @@ class SleepCycleTest(unittest.TestCase):
 
     def test_live_inflight_request_prevents_sleep_without_creating_gate(self):
         write_json(self.api.data/'comfyui-service/inflight/op.json', {'owner': {'pid': 123}})
-        with patch.object(sleep_guard, '_lease_owner_state', return_value=True):
+        with patch.object(cycle, 'owner_state', return_value=True):
             with self.assertRaisesRegex(gate.SleepPending, 'in flight'):
                 cycle.pre(self.api, self.manager)
         self.assertFalse(gate.status(self.api)['active'])
@@ -109,14 +109,14 @@ class SleepCycleTest(unittest.TestCase):
     def test_dead_operation_owner_cannot_leave_a_permanent_short_gate(self):
         gate_path = self.api.data/'comfyui-service/admission.json'
         write_json(gate_path, {'blocked': True, 'owner': {'pid': 123}})
-        with patch.object(sleep_guard, '_lease_owner_state', return_value=False):
+        with patch.object(lifecycle, 'owner_state', return_value=False):
             self.assertEqual(cycle.pre(self.api, self.manager)['phase'], 'sleeping')
         self.assertFalse(gate_path.exists())
 
     def test_unknown_operation_owner_is_not_cleaned_up(self):
         gate_path = self.api.data/'comfyui-service/admission.json'
         write_json(gate_path, {'blocked': True, 'owner': {'pid': 123}})
-        with patch.object(sleep_guard, '_lease_owner_state', return_value=None):
+        with patch.object(lifecycle, 'owner_state', return_value=None):
             with self.assertRaisesRegex(gate.SleepPending, 'still holds admission'):
                 cycle.pre(self.api, self.manager)
         self.assertTrue(gate_path.exists())

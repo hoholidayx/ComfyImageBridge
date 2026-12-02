@@ -72,15 +72,10 @@ class ImageJobs:
         return ImageJobs._public(row)
 
     def _check_ready(self):
-        try:
-            if self.environment is not None:
-                self.environment.require_gpu_available()
-            if not self.wait_for_environment:
-                self.api.runtime.require_ready(self.readiness)
-        except ExternalGpuBusy as exc:
-            raise ImageJobError(exc.code, str(exc)) from exc
-        except BackendUnavailable as exc:
-            raise ImageJobError('backend_unavailable', 'ComfyUI is unavailable for generation') from exc
+        if self.environment is not None:
+            self.environment.require_gpu_available()
+        if not self.wait_for_environment:
+            self.api.runtime.require_ready(self.readiness)
 
     def _admission_ready(self, instance_id):
         return self.api.runtime.admission_ready(instance_id, self.readiness)
@@ -109,16 +104,23 @@ class ImageJobs:
                                                  [png_size(data) for data in images])
                 except ValueError as exc:
                     raise ImageJobError('invalid_request', str(exc)) from exc
-                # The original input determines identity. Freeze the actual seed and canvas at acceptance.
-                chosen = payload['seed'] if payload['seed'] is not None else str(secrets.randbits(64))
-                request = json.dumps({**payload, 'seed': chosen, 'output_size': size}, sort_keys=True)
-            self._check_ready()
-        except ImageJobError:
+                def accepted_h3_request():
+                    seed = payload['seed'] if payload['seed'] is not None else str(secrets.randbits(64))
+                    return json.dumps({**payload, 'seed': seed, 'output_size': size}, sort_keys=True)
+
+                request = accepted_h3_request
+
+            accepting = getattr(self.api.runtime, 'accepting', self.api.runtime.fetching)
+            with accepting(task_id):
+                self._check_ready()
+                row = self.store.accept(task_id, fingerprint, request, images, self.max_pending)
+        except (ImageJobError, BackendUnavailable) as exc:
             row = self.store.find(task_id)
             if row is not None:
                 return self._existing(row, fingerprints)
+            if isinstance(exc, BackendUnavailable):
+                raise ImageJobError(getattr(exc, 'code', 'backend_unavailable'), str(exc)) from exc
             raise
-        row = self.store.accept(task_id, fingerprint, request, images, self.max_pending)
         if row is not None:
             return self._existing(row, fingerprints)
         return {'task_id': task_id, 'state': 'pending'}
@@ -141,9 +143,18 @@ class ImageJobs:
             raise ImageJobError('task_not_found', 'Image task was not found')
         if row['state'] == 'expired':
             raise ImageJobError('result_expired', 'Image result has expired')
+        if row['error_code'] == 'output_invalid':
+            raise ImageJobError('output_invalid', 'Stored image failed verification')
         if row['state'] != 'completed':
             raise ImageJobError('result_not_ready', 'Image result is unavailable for this task state')
-        metadata = json.loads(row['result'])
+        try:
+            metadata = json.loads(row['result'])
+            if metadata['task_id'] != task_id:
+                raise ValueError('Stored image metadata belongs to a different task')
+            self._verify_output(row['png'], metadata)
+        except (KeyError, TypeError, ValueError) as exc:
+            self.store.invalidate_result(task_id)
+            raise ImageJobError('output_invalid', 'Stored image failed verification') from exc
         if include_created:
             metadata['created'] = int(row['ended'])
         return metadata, row['png']
@@ -249,15 +260,21 @@ class ImageJobs:
                 raise ValueError('Expected one PNG output')
             image = receipt['outputs'][0]
             png = Path(image['path']).read_bytes()
-            width, height = png_file_size(png)
-            sha256 = hashlib.sha256(png).hexdigest()
-            if sha256 != image['sha256'] or (width, height) != (image['width'], image['height']):
-                raise ValueError('Output verification failed')
-            result = {'task_id': task_id, 'width': width, 'height': height, 'sha256': sha256,
+            result = {'task_id': task_id, 'width': image['width'], 'height': image['height'], 'sha256': image['sha256'],
                       'seed_used': str(image['seed_used'])}
             if receipt.get('workflow') == h3_image.MODEL:
+                canvas = receipt['request_used']['output_size']
+                if (image['width'], image['height']) != (canvas['width'], canvas['height']):
+                    raise ValueError('H3 Image returned an unexpected PNG canvas')
                 result['model'] = h3_image.MODEL
+            self._verify_output(png, result)
             self._finish(task_id, 'completed', result=result, png=png)
+
+    @staticmethod
+    def _verify_output(png, metadata):
+        png_file_size(png, expected_size=(metadata['width'], metadata['height']))
+        if hashlib.sha256(png).hexdigest() != metadata['sha256']:
+            raise ValueError('Output verification failed')
 
     def _retry_collect(self, task_id):
         now = time.time()

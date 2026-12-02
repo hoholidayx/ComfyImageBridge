@@ -30,6 +30,7 @@ def install(directory):
                 raise ValueError('Synthetic API requires its isolated checkout and loopback fixture URL')
             runtime = Mock(spec=GenerationRuntime)
             runtime.submitting.side_effect = lambda *_: nullcontext('fixture-instance')
+            runtime.accepting.side_effect = lambda *_: nullcontext()
             runtime.fetching.side_effect = lambda *_: nullcontext()
             runtime.retired.return_value = None
             super().__init__(root, base_url, client=Backend(), runtime_factory=lambda _: runtime)

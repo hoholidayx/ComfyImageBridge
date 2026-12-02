@@ -364,14 +364,8 @@ class ServiceTest(unittest.TestCase):
             return self.manager._smoke()
 
     def test_smoke_saves_render_evidence_for_the_same_epoch_only(self):
-        import struct
-        import zlib
-
-        def chunk(kind, data):
-            return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
-
-        png = (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 64, 64, 8, 0, 0, 0, 0))
-               + chunk(b'IDAT', zlib.compress(bytes(65 * 64))) + chunk(b'IEND', b''))
+        from support.fixtures import grayscale_png
+        valid = grayscale_png(64, 64)
         image = {}
 
         def backend(path, method='GET', body=None, **kwargs):
@@ -389,7 +383,8 @@ class ServiceTest(unittest.TestCase):
                 return png
             self.fail('Unexpected request: '+path)
 
-        for resume, expected in (('boot:1', True), ('boot:2', False)):
+        for resume, png, expected in (('boot:1', valid, True), ('boot:2', valid, False),
+                                      ('boot:1', valid[:24], False), ('boot:1', grayscale_png(64, 64, pixels=b'\0'), False)):
             with (
                 self.subTest(resume=resume),
                 patch.object(self.manager, 'status', side_effect=self.current),

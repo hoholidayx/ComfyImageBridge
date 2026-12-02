@@ -8,11 +8,13 @@ import unittest
 from unittest.mock import Mock, patch
 
 from comfy_workflow_api.backend import ExternalGpuBusy
+from comfy_workflow_api.gateway.native.jobs import Jobs
 from comfy_workflow_api.operations import environment_monitor as environment
-from comfy_workflow_api.operations.comfyui import auto_start, readiness
+from comfy_workflow_api.operations.comfyui import admission, auto_start, readiness
 from comfy_workflow_api.operations.comfyui.manager import ComfyUIManager
 from comfy_workflow_api.operations.power import gate
 from comfy_workflow_api.storage import read_json, try_file_lock, write_json
+from comfy_workflow_api.workflows.image_jobs.store import ImageJobStore
 
 
 PCI = '0000:03:00.0'
@@ -43,6 +45,13 @@ class EnvironmentMonitorTest(unittest.TestCase):
         self.offset = self.enterContext(patch.object(gate, 'resume_offset', return_value=0))
         self.enterContext(patch.object(environment, 'matches', return_value=True))
         self.pending_since = 100.0
+        self.api.settings['omni'] = {'enabled': True}
+        self.images = self.api.data / 'image-jobs'
+        self.images.mkdir(parents=True)
+        self.store = ImageJobStore(self.images)
+        self.store.accept('image', 'fingerprint', '{}', (), 4)
+        with self.store.transaction() as db:
+            db.execute("UPDATE jobs SET created=100 WHERE task_id='image'")
         self.monitor = environment.EnvironmentMonitor(self.api, WORKER, lambda: self.pending_since)
         self.enterContext(patch.object(environment, 'memory', return_value={'available_bytes': 524288}))
         self.view = environment.EnvironmentView(self.api.data)
@@ -131,6 +140,82 @@ class EnvironmentMonitorTest(unittest.TestCase):
         self.assertEqual(status['mem_available_bytes'], 524288)
         self.assertFalse((self.api.data / 'hardware-monitor').exists())
         launch.assert_not_called()
+
+    def test_monitor_reaps_only_a_proven_stale_management_gate(self):
+        path = self.api.data / 'comfyui-service/admission.json'
+        record = {'blocked': True, 'operation_id': 'owned', 'owner': {'pid': 123}}
+        write_json(path, record)
+        with patch.object(readiness, 'observe', return_value=stopped()), \
+             patch.object(environment, 'gpu_probe', return_value=gpu(0)), \
+             patch.object(auto_start, 'request_start') as launch:
+            for alive, reason in ((True, 'service_management'), (None, 'management_owner_unknown')):
+                with patch.object(admission, 'owner_state', return_value=alive):
+                    self.monitor.sample()
+                self.assertEqual(environment.environment_status(self.api.data)['startup_blocker'], reason)
+                self.assertEqual(read_json(path), record)
+            launch.assert_not_called()
+            with patch.object(admission, 'owner_state', return_value=False):
+                self.monitor.sample()
+        self.assertFalse(path.exists())
+        launch.assert_called_once()
+
+    def test_last_request_withdrawn_during_gpu_probe_preserves_launch_opportunity(self):
+        manager = ComfyUIManager(self.root, settings=self.api.settings)
+        jobs = Jobs(self.api.data, [], 4)
+        with jobs.store.transaction(immediate=True) as db:
+            jobs.store.insert(db, 'video', 'owner', 'key', 'fp', 'video', 'v1', {}, 1, {})
+        def probe(*args, **kwargs):
+            jobs.cancel('owner', 'video')
+            if expire_image:
+                self.store.finish('image', 'failed', 'backend_unavailable', None, None, 4)
+            return {'status': 'idle'}
+
+        def launch(before_launch):
+            before_launch()
+            spawned.append(True)
+            return {}
+
+        spawned = []
+        expire_image = True
+        with patch.object(auto_start, 'ComfyUIManager', return_value=manager), \
+             patch.object(auto_start, 'matches', return_value=True), \
+             patch.object(manager, 'status', return_value=stopped()), \
+             patch.object(manager, '_start', side_effect=launch), \
+             patch.object(manager, '_smoke', return_value={'ready': True}) as smoke, \
+             patch.object(auto_start.guard, 'hold', return_value=nullcontext()), \
+             patch.object(auto_start, 'gpu_probe', side_effect=probe):
+            epoch = gate.admission_epoch(self.api)
+            auto_start.start(self.api, PCI, WORKER, epoch, 0, self.pending_since)
+            self.assertEqual(read_json(auto_start.attempt_path(self.api.data))['phase'], 'deferred')
+            self.assertEqual(spawned, [])
+            smoke.assert_not_called()
+            expire_image = False
+            self.store.accept('another-image', 'other', '{}', (), 4)
+            auto_start.start(self.api, PCI, WORKER, epoch, 0, self.pending_since)
+            self.assertEqual(spawned, [True])
+            smoke.assert_called_once()
+
+    def test_pending_row_expiring_during_idle_window_does_not_start_service(self):
+        self.api.settings['wait_timeout'] = 60
+        manager = ComfyUIManager(self.root, settings=self.api.settings)
+        with self.store.transaction() as db:
+            db.execute('UPDATE jobs SET created=?', (time.time(),))
+
+        def expire_during_probe(*args, **kwargs):
+            with self.store.transaction() as db:
+                db.execute('UPDATE jobs SET created=?', (time.time() - 61,))
+            return {'status': 'idle'}
+
+        with patch.object(auto_start, 'ComfyUIManager', return_value=manager), \
+             patch.object(auto_start, 'matches', return_value=True), patch.object(manager, 'status', return_value=stopped()), \
+             patch.object(manager, '_start', side_effect=lambda before_launch: before_launch()), \
+             patch.object(manager, '_smoke') as smoke, patch.object(auto_start.guard, 'hold', return_value=nullcontext()), \
+             patch.object(auto_start, 'gpu_probe', side_effect=expire_during_probe):
+            auto_start.start(self.api, PCI, WORKER, gate.admission_epoch(self.api), 0)
+        smoke.assert_not_called()
+        attempt = read_json(auto_start.attempt_path(self.api.data))
+        self.assertEqual(attempt['phase'], 'deferred')
+        self.assertIn('timeout', attempt['reason'])
 
     def test_snapshot_is_invalid_after_resume_or_worker_exit(self):
         with patch.object(readiness, 'observe', return_value=stopped()), \

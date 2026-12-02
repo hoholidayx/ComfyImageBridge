@@ -7,8 +7,8 @@ from types import SimpleNamespace
 from ...backend import BackendUnavailable
 from ...storage import now, read_json, write_json
 from ..power.gate import ANY_EPOCH, admission_lock, assert_allowed
-from ..process_identity import identity
-from .readiness import process_identity, process_matches
+from ..process_identity import identity, owner_state
+from .readiness import process_identity
 
 
 def service_state(api):
@@ -36,23 +36,55 @@ def retired(api, service_instance_id):
     return None
 
 
+def blocking_operation(folder):
+    """Caller holds admission.lock. Retire a reservation only on positive owner evidence."""
+    path = folder / 'admission.json'
+    try:
+        record = read_json(path)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return {'owner_state': 'unknown'}
+    if not isinstance(record, dict):
+        return {'owner_state': 'unknown'}
+    if not record.get('blocked', True):
+        return None
+    alive = owner_state(record.get('owner'))
+    if alive is False:
+        path.unlink()
+        return None
+    return {**record, 'owner_state': 'live' if alive else 'unknown'}
+
+
+@contextmanager
+def enqueue(api, task_id, operation_id):
+    path = api.data / 'comfyui-service' / 'enqueuing' / f'{operation_id}.json'
+    with admission_lock(api):
+        assert_allowed(api)
+        write_json(path, {'task_id': task_id, 'owner': identity(os.getpid()), 'created_at': now()})
+    try:
+        yield
+    finally:
+        with admission_lock(api):
+            path.unlink(missing_ok=True)
+
+
 @contextmanager
 def submission(api, task_id, operation_id, readiness=None):
     folder = api.data/'comfyui-service'
     reservation = folder/'inflight'/f'{operation_id}.json'
     with admission_lock(api):
         assert_allowed(api)
-        gate = folder/'admission.json'
-        if gate.exists():
-            value = read_json(gate)
-            if value.get('blocked', True):
-                raise BackendUnavailable(f"Service management in progress ({value.get('operation_id', 'unknown')}); no generation submitted")
+        value = blocking_operation(folder)
+        if value is not None:
+            raise BackendUnavailable(f"Service management in progress ({value.get('operation_id', 'unknown')}); no generation submitted")
         service_instance_id = instance_id(api)
-        if readiness is not None and not readiness(service_instance_id):
-            raise BackendUnavailable('Managed ComfyUI render readiness is unavailable')
         write_json(reservation, {'operation_id': operation_id, 'task_id': task_id,
             'owner': identity(os.getpid()), 'created_at': now(), 'service_instance_id': service_instance_id})
     try:
+        # The reservation fences management and sleep while readiness performs network I/O.
+        if readiness is not None and not readiness(service_instance_id):
+            raise BackendUnavailable('Managed ComfyUI render readiness is unavailable')
         yield service_instance_id
     finally:
         with admission_lock(api):
@@ -85,15 +117,13 @@ def management(data_root, operation_id, expected_sleep_epoch=ANY_EPOCH):
     gate = folder / 'admission.json'
     with admission_lock(context):
         assert_allowed(context, expected_sleep_epoch)
-        if gate.exists():
-            prior = read_json(gate)
-            if prior.get('blocked',True) and prior.get('operation_id') != operation_id:
-                if not prior.get('owner') or process_matches(prior['owner']):
-                    raise RuntimeError('Another service operation blocks new submissions')
+        prior = blocking_operation(folder)
+        if prior is not None and prior.get('operation_id') != operation_id:
+            raise RuntimeError('Another service operation blocks new submissions')
         inflight = []
         for path in (folder/'inflight').glob('*.json'):
             reservation = read_json(path)
-            if not reservation.get('owner') or process_matches(reservation['owner']):
+            if owner_state(reservation.get('owner')) is not False:
                 inflight.append(reservation)
         if inflight:
             raise RuntimeError('SDK submissions are in flight; retry recovery after their bounded operations complete')

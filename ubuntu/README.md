@@ -128,8 +128,10 @@ task = api.submit("qwen-image-2.1-t2i", {
 api.wait(task["task_id"], timeout=1200)
 result = api.fetch(task["task_id"])
 # 可选：batches.submit(api, alias, request, count=2)，count 为 1..4。
-# 文生图 seed 递增；edit 每个子任务独立随机，父批次 seed_used 为 null，子项记录实际值。
+# Qwen 文生图 seed 从给定值或默认 0 递增。Qwen 编辑为每个子任务独立选取 seed。
 ```
+
+`submit_batch` 支持已启用的 `minimax-h3-image`。H3 文生图和编辑显式传入 seed 时按子任务顺序逐张加一，首个子任务提交前校验整批的无符号 64 位范围。省略 seed 时，每个子任务独立随机一次，父回执的 `seed_used` 为 `null`。子回执和执行图均记录实际值。应答不明时沿用父任务 ID 查询。
 
 SDK 提供 `health`、`list_workflows`、`compile`、`submit`、`status`、`wait`、`fetch`、`run`、`cancel` 和 `cleanup`。批次逐项排队，不增大 GPU latent batch。
 
@@ -159,6 +161,8 @@ Bridge Monitor 统一执行派发、人工启停、就绪检查和睡眠恢复�
 
 默认使用现有运维命令启动 ComfyUI。读过目标机的原 `run_comfyui.sh` 并完成实机验收后，可将 `[environment_monitor]` 下的 `auto_start` 设为 `true`。有待派发任务时，管理器确认旧实例退出、端口空闲、睡眠门禁开放，以及间隔 1 秒的连续三次 GPU 空闲采样，再经原脚本启动并执行渲染烟测。单次非零利用率重置空闲计数，连续两次非零才确认为占用。人工停止后，以停止完成之后新受理的任务触发启动。同一停机周期只尝试一次启动，失败原因见 `environment.startup`。运行中但未就绪由原管理入口处理。
 
+启动脚本执行前，管理器在两份 SQLite 队列中复核仍需启动的任务。最后一个合格任务已取消或超时会结束本次检查，下一次合格请求仍可触发启动。`service_management` 表示已有管理操作，`management_owner_unknown` 表示持有者身份无法核实。环境监控只在确认原持有者退出、PID 复用或来自上次开机后清理管理登记。
+
 已确认的外部 GPU 占用逐层返回 `external_gpu_busy`，该事件只写入环境状态和任务回执。待派发任务在确认占用时以同码失败。已交给 ComfyUI 的任务继续执行，查询时可附带环境错误。ComfyUI 管理其队列与模型缓存。用原任务 ID 续查同步等待中断的任务。
 
 ### 任务温控
@@ -166,6 +170,8 @@ Bridge Monitor 统一执行派发、人工启停、就绪检查和睡眠恢复�
 图片、视频和运维烟测提交前登记实例、恢复纪元和 prompt ID。任务期守护脱离共享 worker，持续保护已提交任务。每秒只读目标 GPU 的热点温度和风扇 PWM。`pwm1` 的 0–255 换算为百分比，204 对应 80%。[AMDGPU 传感器接口](https://docs.kernel.org/gpu/amdgpu/thermal.html)
 
 热点 **高于 100°C** 且 PWM **达到 80%** 同时连续超过 10 秒时，暂停新派发，并定向取消确认正在运行的受管任务。缺样、断档或任一条件失效会重置计时。已进入降温等待后，连续三次有效采样中热点均低于 97°C、PWM 均低于 80%，才恢复派发。确认中断的任务返回 `thermal_stop`，完成结果仍按原 ID 查询或取回。
+
+休眠准备期间暂缓普通任务的定向取消。休眠被拒后，原实例和本次开机、恢复证据仍匹配的 prompt 继续受保护。守护优先处理降温时正在运行的 prompt，再逐轮核查离开队列的任务历史。恢复烟测的取消还要匹配本次恢复令牌与管理操作。
 
 `environment.thermal` 显示热点、PWM、采样时间和降温状态。守护在内存循环保留最近 32 次采样，原子覆盖 `comfyui-service/thermal/state.json`，日志写到同目录的 `observer.log`。重启后继续核实降温。取消证据保存在对应任务目录的 `thermal-stop.json`。H3 的显存和可用内存继续写入独立资源摘要。
 
@@ -214,7 +220,7 @@ uv run comfy-workflow cleanup
 
 已确认定时休眠却无法取得锁时，Bridge 在上传和提交前复查策略。策略仍启用则返回 `backend_unavailable`，策略已关闭或无法确认则继续。实际挂起、恢复及 ComfyUI 的渲染就绪检查单独生效。检测使用宿主的只读接口。[GNOME 空闲策略](https://teams.pages.gitlab.gnome.org/Websites/help.gnome.org/system-admin-guide/logout-automatic.html) · [logind 管理接口](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.login1.html)
 
-已授予的 lease 与持有进程身份绑定。队列空且无 lease 后按宽限期释放锁。队列暂时不可读时，已有任务票据继续保护已提交工作。
+图片和原生视频在受理时先登记，写入 SQLite 后由持久队列接续保护。即使 ComfyUI 尚未启动，休眠准备也会检查两份队列和正在交接的任务。休眠门禁生效时新请求返回 `backend_unavailable`，已有请求仍可按原 ID 和参数重放。启用定时休眠时，共享 worker 会为持久队列恢复已退出的防睡眠守护。Bridge 与 ComfyUI 的队列清空且没有活动 lease 后，守护按宽限期释放锁。后端暂时不可读时，已有任务票据继续保护已提交工作。
 
 ## 验证范围
 

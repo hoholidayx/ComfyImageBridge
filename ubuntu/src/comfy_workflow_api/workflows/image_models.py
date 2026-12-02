@@ -1,13 +1,31 @@
 """Public image model IDs and sampling implementations shared by both protocols."""
 from . import h3_image
 from .h3_image import backend as h3
-from .qwen_uni import compiler, sampling
+from .qwen_uni import compiler, contract, sampling
+from .qwen_uni import seed_policy as qwen_seeds
 
 QWEN = 'qwen-image-2.1'
 
 
 def enabled_models(settings):
     return (QWEN, h3_image.MODEL) if settings['h3_image']['enabled'] else (QWEN,)
+
+
+def seed_policy(workflow):
+    return 'provided_or_random' if workflow == h3_image.MODEL else qwen_seeds.seed_policy(workflow)
+
+
+def prepare_request(workflow, request, settings, *, choose_seed=True, exclusions=()):
+    if workflow == h3_image.MODEL:
+        return h3.prepare(request, settings['h3_image'], choose_seed=choose_seed)
+    effective = (qwen_seeds.prepare_request(request, workflow, exclude_seeds=exclusions)
+                 if choose_seed else contract.normalize(request, workflow))
+    if workflow == qwen_seeds.EDIT_WORKFLOW:
+        effective.setdefault('output_size', {'mode': 'follow_image'})
+        effective.setdefault('reference_resolution', 1024)
+    else:
+        effective.setdefault('output_size', {'mode': 'explicit', 'width': 1024, 'height': 1024})
+    return effective
 
 
 def compile_graph(workflow, snapshot, request, uploaded=None, prefix='comfy-workflow-api/preview'):

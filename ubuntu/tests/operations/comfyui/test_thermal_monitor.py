@@ -9,7 +9,7 @@ from uuid import uuid4
 from comfy_workflow_api.backend import ThermalPaused
 from comfy_workflow_api.operations.comfyui import readiness, thermal_monitor
 from comfy_workflow_api.operations.hardware.thermal_guard import ThermalWindow, sample
-from comfy_workflow_api.operations.power import gate
+from comfy_workflow_api.operations.power import cycle, gate
 from comfy_workflow_api.storage import read_json, write_json
 
 
@@ -123,6 +123,85 @@ class ThermalMonitorTest(unittest.TestCase):
             thermal_monitor.reconcile(self.api, self.client, 8188)
         self.assertFalse((scope / 'thermal-stop.json').exists())
         self.assertTrue(all(call.args == ('/queue',) for call in self.client.request.call_args_list))
+
+    def test_refused_sleep_keeps_a_live_legacy_registration_until_actual_resume(self):
+        prompt, scope = self.enrol()
+        path = self.home / 'prompts' / f'{prompt}.json'
+        entry = read_json(path)
+        entry['epoch'] = {'boot_id': entry.pop('boot_id'), 'cycle_token': None}
+        write_json(path, entry)
+        running = {'queue_running': [[0, prompt]], 'queue_pending': []}
+        self.client.request.side_effect = lambda route, *_: running if route == '/queue' else {'cancelled': True}
+        write_json(self.home / 'state.json', {'cooling': True})
+        manager = Mock()
+        manager.status.return_value = {'owned_process_running': True, 'owned_listener': True, 'queue_known': True}
+
+        def observe_preparing(*_):
+            self.assertEqual(gate.status(self.api)['phase'], 'preparing')
+            thermal_monitor.reconcile(self.api, self.client, 8188)
+            self.assertTrue(path.is_file())
+            self.assertFalse((scope / 'thermal-stop.json').exists())
+            return [prompt]
+
+        manager.queue_ids.side_effect = observe_preparing
+        with patch.object(thermal_monitor, '_owned_listener', return_value=True), \
+             patch.object(cycle, '_event'), self.assertRaises(gate.SleepPending):
+            cycle.pre(self.api, manager)
+        self.assertEqual(gate.status(self.api)['phase'], 'aborted')
+        manager.execute.assert_not_called()
+        with patch.object(thermal_monitor, '_owned_listener', return_value=True):
+            thermal_monitor.reconcile(self.api, self.client, 8188)
+            self.assertEqual(read_json(scope / 'thermal-stop.json')['prompt_id'], prompt)
+            with patch.object(gate, 'resume_offset', return_value=3):
+                thermal_monitor.reconcile(self.api, self.client, 8188)
+        self.assertFalse(path.exists())
+
+    def test_unresponsive_history_cannot_starve_running_prompts_or_later_histories(self):
+        stale, _ = self.enrol()
+        finished, _ = self.enrol()
+        live, scope = self.enrol()
+        write_json(self.home / 'state.json', {'cooling': True})
+        routes = []
+
+        def reply(route, *_):
+            routes.append(route)
+            if route == '/queue':
+                return {'queue_running': [[0, live]], 'queue_pending': []}
+            if route == '/history/' + stale:
+                raise TimeoutError('offline history')
+            return {finished: {'status': {'completed': True}}}
+
+        self.client.request.side_effect = reply
+        sweep = thermal_monitor.Sweep()
+        with patch.object(thermal_monitor, '_owned_listener', return_value=True), \
+             self.assertLogs(thermal_monitor.LOG, level='WARNING') as logs:
+            for _ in range(4):
+                thermal_monitor.reconcile(self.api, self.client, 8188, sweep)
+        cancel = '/api/jobs/' + live + '/cancel'
+        self.assertEqual(routes.count(cancel), 1)
+        self.assertLess(routes.index(cancel), min(i for i, path in enumerate(routes) if path.startswith('/history/')))
+        self.assertTrue((scope / 'thermal-stop.json').is_file())
+        self.assertFalse((self.home / 'prompts' / f'{finished}.json').exists())
+        self.assertTrue((self.home / 'prompts' / f'{stale}.json').exists())
+        self.assertEqual(len(logs.output), 1)
+
+    def test_restore_smoke_requires_both_cycle_and_management_identity(self):
+        op = self.api.data / 'comfyui-service/admission.json'
+        cycle_file = gate.home(self.api) / 'state.json'
+        write_json(cycle_file, {'boot_id': 'boot', 'phase': 'restoring', 'cycle_token': 'cycle'})
+        write_json(op, {'operation_id': 'probe'})
+        with gate.internal(self.api, 'cycle'):
+            prompt, scope = self.enrol('smoke')
+        write_json(self.home / 'state.json', {'cooling': True})
+        queue = {'queue_running': [[0, prompt]], 'queue_pending': []}
+        self.client.request.side_effect = lambda route, *_: queue if route == '/queue' else {}
+        with patch.object(thermal_monitor, '_owned_listener', return_value=True), \
+             patch.object(thermal_monitor.admission, 'owner_state', return_value=True):
+            for token, operation in (('other', 'probe'), ('cycle', 'other'), ('cycle', None), ('cycle', 'probe')):
+                write_json(cycle_file, {'boot_id': 'boot', 'phase': 'restoring', 'cycle_token': token})
+                write_json(op, {'operation_id': operation})
+                thermal_monitor.reconcile(self.api, self.client, 8188)
+                self.assertEqual((scope / 'thermal-stop.json').exists(), token == 'cycle' and operation == 'probe')
 
     def test_cancellation_receipt_uses_the_current_overheat_trigger(self):
         prompt, scope = self.enrol()

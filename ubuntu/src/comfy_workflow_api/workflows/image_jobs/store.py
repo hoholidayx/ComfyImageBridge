@@ -73,15 +73,22 @@ class ImageJobStore:
                                  ACTIVE).fetchone()[0]
             if pending >= max_pending:
                 raise ImageJobError('queue_full', 'The image queue is full')
+            # A new H3 request can defer its random seed until this transaction owns the key.
+            stored = request() if callable(request) else request
             db.execute("INSERT INTO jobs (task_id, fingerprint, request, created, state) VALUES (?, ?, ?, ?, 'pending')",
-                       (task_id, fingerprint, request, time.time()))
+                       (task_id, fingerprint, stored, time.time()))
             db.executemany('INSERT INTO references_png VALUES (?, ?, ?)',
                            ((task_id, index, image) for index, image in enumerate(images)))
         return None
 
     def result(self, task_id):
         with self.transaction() as db:
-            return db.execute('SELECT state, result, png, ended FROM jobs WHERE task_id=?', (task_id,)).fetchone()
+            return db.execute('SELECT state, error_code, result, png, ended FROM jobs WHERE task_id=?', (task_id,)).fetchone()
+
+    def invalidate_result(self, task_id):
+        with self.transaction() as db:
+            db.execute("""UPDATE jobs SET state='failed', error_code='output_invalid'
+                          WHERE task_id=? AND state='completed'""", (task_id,))
 
     def begin_submission(self, task_id, backend_id, seed, image_hashes):
         with self.transaction() as db:

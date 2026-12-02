@@ -8,7 +8,7 @@ import urllib.parse
 import uuid
 
 from ...backend import BackendUnavailable
-from ...client import APIError, png_size
+from ...client import APIError, png_file_size
 from ...compiler import compile_graph
 from .readiness import instance_id, queue_ids, resume_evidence, same_resume
 from ...snapshots import read_snapshot
@@ -142,8 +142,10 @@ def run_probe(*, root, data, comfy_dir, client, status, cold=False, protect=None
                         raise RuntimeError('Smoke output does not belong to this probe')
                     query = {key:image[key] for key in ('filename','subfolder','type')}
                     payload = probe_read('/view?'+urllib.parse.urlencode(query), receipt, folder, deadline, binary=True)
-                    if png_size(payload) != (64,64):
-                        raise RuntimeError('Smoke output is not 64x64')
+                    try:
+                        png_file_size(payload, expected_size=(64, 64))
+                    except ValueError as exc:
+                        raise RuntimeError(f'Smoke returned an invalid 64x64 PNG: {exc}') from exc
                     server_path = comfy_dir/'output'/image['subfolder']/image['filename']
                     if not server_path.is_file() or server_path.read_bytes() != payload:
                         raise RuntimeError('Smoke PNG was not durably saved at the server output path')

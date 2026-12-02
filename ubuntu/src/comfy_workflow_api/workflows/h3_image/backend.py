@@ -20,7 +20,7 @@ def read_snapshot():
     return json.loads(content), {'source': MODEL, 'sha256': hashlib.sha256(content).hexdigest()}
 
 
-def prepare(request, config):
+def prepare(request, config, *, choose_seed=True):
     if not config['enabled']:
         raise BackendUnavailable('MiniMax H3 Image is disabled')
     if set(request) - {'images', 'prompt', 'output_size', 'preset', 'seed'}:
@@ -36,9 +36,9 @@ def prepare(request, config):
             refs.append(png_size(image.read(24)))
     size = check_budget(config, request.get('output_size', {'mode': 'follow_image'}), refs)
     seed = request.get('seed')
-    if seed is None:
+    if seed is None and choose_seed:
         seed = secrets.randbits(64)
-    if type(seed) is not int or not 0 <= seed < 2**64:
+    if seed is not None and (type(seed) is not int or not 0 <= seed < 2**64):
         raise ValueError('H3 Image seed must be an unsigned 64-bit integer')
     return {**request, 'output_size': size, 'seed': seed}
 

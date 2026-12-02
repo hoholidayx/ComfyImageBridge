@@ -2,8 +2,7 @@
 import copy
 import re
 import uuid
-from .contract import normalize
-from .seed_policy import seed_policy
+from .workflows import image_models
 from .metadata import backend_metadata
 from .storage import now, read_json, write_json
 
@@ -17,31 +16,32 @@ def directory(api, task_id):
 def submit(api, alias, request, count=1):
     if type(count) is not int or not 1 <= count <= 4:
         raise ValueError('count must be an integer from 1 to 4')
-    effective = normalize(request, alias)
-    effective.setdefault('output_size', {'mode': 'follow_image'} if alias.endswith('edit') else {'mode': 'explicit', 'width': 1024, 'height': 1024})
-    if alias.endswith('edit'):
-        effective.setdefault('reference_resolution', 1024)
-    edit = seed_policy(alias) == 'random_per_edit'
-    if not edit and effective['seed'] + count - 1 >= 2**64:
+    effective = image_models.prepare_request(alias, request, api.settings, choose_seed=False)
+    policy = image_models.seed_policy(alias)
+    first_seed = None if policy == 'random_per_edit' else effective['seed']
+    if first_seed is not None and first_seed + count - 1 >= 2**64:
         raise ValueError('seed + count - 1 exceeds unsigned 64-bit range')
-    api.compile(alias, effective)  # reject the complete request before any job is submitted
+    # A seedless H3 batch validates the graph without consuming a child's random seed.
+    api.compile(alias, effective if effective['seed'] is not None else {**effective, 'seed': 0})
     task_id = str(uuid.uuid4())
     folder = directory(api, task_id)
     folder.mkdir(parents=True)
     batch = {'task_id': task_id, 'workflow': alias, 'state': 'submitting', 'count': count,
              'created_at': now(), 'children': [], 'request_used': effective,
-             'seed_used': None if edit else effective['seed'], 'seed_policy': seed_policy(alias),
+             'seed_used': first_seed, 'seed_policy': policy,
              'metadata': backend_metadata()}
     write_json(folder/'batch.json', batch, create_parent=False)
     for index in range(count):
-        child_request = {**copy.deepcopy(effective), 'seed': effective['seed'] if edit else effective['seed'] + index}
+        child_request = copy.deepcopy(effective)
+        if first_seed is not None:
+            child_request['seed'] = first_seed + index
         try:
             child = api.submit(alias, child_request)
             batch['children'].append({'task_id': child['task_id'], 'seed_used': child['seed_used'], 'state': child['state']})
         except Exception as exc:
             match = re.search(r'Task ([0-9a-f-]{36}):', str(exc))
             if match:
-                batch['children'].append({'task_id': match.group(1), 'seed_used': None if edit else child_request['seed'], 'state': 'submission_uncertain'})
+                batch['children'].append({'task_id': match.group(1), 'seed_used': None if first_seed is None else child_request['seed'], 'state': 'submission_uncertain'})
             batch['submission_error'] = str(exc)
             batch['submission_stopped'] = True
             write_json(folder/'batch.json', batch, create_parent=False)

@@ -17,7 +17,6 @@ from .h3_image import backend as h3
 from .image_models import compile_graph
 from ..storage import cleanup_lock, now, read_json, write_json
 from .qwen_uni.retention import cleanup_after_fetch, result_pin
-from .qwen_uni.seed_policy import prepare_request, seed_policy
 from ..metadata import backend_metadata
 from .qwen_uni import snapshots
 from ..task_diagnostics import TERMINAL, THERMAL_STOP, decorate, thermal_interruption
@@ -60,16 +59,14 @@ class WorkflowRuns(BackendContext):
 
     def _prepare_image_request(self, workflow, request, request_dir, exclusions=()):
         request = self._request(request, request_dir)
-        if workflow == h3_image.MODEL:
-            return h3.prepare(request, self.settings['h3_image'])
-        return prepare_request(request, workflow, exclude_seeds=exclusions)
+        return image_models.prepare_request(workflow, request, self.settings, exclusions=exclusions)
 
     def compile(self, workflow, request, request_dir=None):
         snapshot, manifest = self._snapshot(workflow)
         request = self._prepare_image_request(workflow, request, request_dir)
         return {"workflow": workflow, "snapshot": manifest, "submitted": False,
                 "prompt": compile_graph(workflow, snapshot, request),
-                "request_used": request, "seed_used": request['seed'], 'seed_policy': 'provided_or_random' if workflow == h3_image.MODEL else seed_policy(workflow)}
+                "request_used": request, "seed_used": request['seed'], 'seed_policy': image_models.seed_policy(workflow)}
 
     def _directory(self, task_id):
         if str(uuid.UUID(task_id)) != task_id:
@@ -87,9 +84,6 @@ class WorkflowRuns(BackendContext):
         snapshot, manifest = self._snapshot(workflow)
         original_request = copy.deepcopy(request)
         request = self._prepare_image_request(workflow, request, request_dir, _edit_seed_exclusions)
-        request.setdefault('output_size', {'mode': 'follow_image'} if workflow.endswith('edit') else {'mode': 'explicit', 'width': 1024, 'height': 1024})
-        if workflow.endswith('edit'):
-            request.setdefault('reference_resolution', 1024)
         compile_graph(workflow, snapshot, request)  # validate before copying or uploading
         task_id = task_id or str(uuid.uuid4())
         self._directory(task_id)  # validate a caller-reserved ID before writing admission state
@@ -109,7 +103,7 @@ class WorkflowRuns(BackendContext):
                  "state": "preparing", "created_at": now(), "prompt_id": None,
                  "service_instance_id": service_instance_id, "last_progress_at": now(),
                  "base_url": self.client.base_url, 'request_used': request, 'seed_used': request['seed'],
-                 'seed_policy': 'provided_or_random' if workflow == h3_image.MODEL else seed_policy(workflow), 'metadata': backend_metadata()}
+                 'seed_policy': image_models.seed_policy(workflow), 'metadata': backend_metadata()}
         write_json(directory / 'original-request.json', original_request)
         write_json(directory / "request.json", request)
         write_json(directory / "source-workflow.json", snapshot)
@@ -353,14 +347,14 @@ class WorkflowRuns(BackendContext):
         output_dir = directory / "outputs"
         output_dir.mkdir(exist_ok=True)
         outputs = []
+        expected_size = None
+        if state['workflow'] == h3_image.MODEL:
+            canvas = state['request_used']['output_size']
+            expected_size = (canvas['width'], canvas['height'])
         for image in history.get("outputs", {}).get("save", {}).get("images", []):
             query = {key: image[key] for key in ("filename", "subfolder", "type")}
             data = self.client.request("/view?" + urllib.parse.urlencode(query), binary=True)
-            size = png_file_size(data)
-            if state['workflow'] == h3_image.MODEL:
-                canvas = state['request_used']['output_size']
-                if size != (canvas['width'], canvas['height']):
-                    raise ValueError('H3 Image returned an unexpected PNG canvas')
+            size = png_file_size(data, expected_size=expected_size)
             path = output_dir / f"{len(outputs)+1}.png"
             temporary = path.with_suffix(".download")
             temporary.write_bytes(data)

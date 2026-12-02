@@ -4,12 +4,14 @@ import json
 import logging
 import os
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
 import uuid
 
 from ...backend import BackendContext, BackendUnavailable, ExternalGpuBusy
+from ...queue_demand import startup_demand
 from ...settings import environment_gpu_pci
 from ...storage import now, read_json, try_file_lock, write_json
 from ..bridge.control import NOHUP, reap_on_exit
@@ -101,8 +103,11 @@ def start(api, pci, worker, epoch, offset, pending_created=None):
     monitor = ComfyMonitor(ComfyUIManager(api.root, settings=api.settings))
     operation = str(uuid.uuid4())
     record = {'epoch': epoch, 'resume_offset': offset, 'worker': worker, 'process': identity(os.getpid()), 'pci': pci,
-              'started_at': now(), 'operation_id': operation, 'log': str(home / 'worker.log')}
+              'started_at': now(), 'operation_id': operation, 'log': str(home / 'worker.log'),
+              'sampled_pending_created': pending_created}
     prepared = False
+    native = api.settings.get('omni', {}).get('enabled', False)
+    stopped = {}
 
     def save(phase, reason=None):
         record.update(phase=phase, reason=reason, observed_at=now(), sampled_at=time.monotonic())
@@ -116,14 +121,21 @@ def start(api, pci, worker, epoch, offset, pending_created=None):
         if state.get('phase') != 'running' or state.get('process') != worker or not matches(worker):
             raise BackendUnavailable('The requesting Bridge worker is no longer running')
 
+    def require_demand(created):
+        if created is None or not new_after_stop(created, stopped):
+            raise BackendUnavailable('No eligible task is waiting after the operator stop')
+        timeout = api.settings.get('wait_timeout')
+        if timeout is not None and time.time() - created >= timeout:
+            raise BackendUnavailable('The last pending task exceeded its environment wait timeout')
+
     def prepare(current):
-        nonlocal prepared
+        nonlocal prepared, stopped
         require_worker()
         stopped = read_manual_stop(api.data, current, epoch)
-        if not new_after_stop(pending_created, stopped):
-            raise BackendUnavailable('Automatic startup requires a new task after the operator stop')
         if already_attempted(read_attempt(api.data), epoch, current, offset, stopped):
             raise BackendUnavailable('Automatic startup already attempted in this stopped period')
+        with startup_demand(api.data, native=native) as created:
+            require_demand(created)
         prepared = True
         save('checking')
 
@@ -135,7 +147,10 @@ def start(api, pci, worker, epoch, offset, pending_created=None):
             raise ExternalGpuBusy()
         if gpu['status'] != 'idle':
             raise BackendUnavailable('The target GPU idle window could not be verified')
-        save('starting')
+        with startup_demand(api.data, native=native, reserve=True) as created:
+            require_worker()
+            require_demand(created)
+            save('starting')
 
     try:
         require_worker()
@@ -144,7 +159,7 @@ def start(api, pci, worker, epoch, offset, pending_created=None):
                                               prepare=prepare, before_launch=before_launch)
     except ExternalGpuBusy:
         save('deferred', ExternalGpuBusy.code)
-    except BackendUnavailable as exc:
+    except (BackendUnavailable, sqlite3.Error) as exc:
         if prepared:
             save('deferred', str(exc))
     except (OSError, subprocess.SubprocessError, ValueError, RuntimeError) as exc:

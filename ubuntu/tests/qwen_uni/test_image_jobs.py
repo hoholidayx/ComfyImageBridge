@@ -15,7 +15,7 @@ from comfy_workflow_api.image_jobs import ImageJobError, ImageJobs
 from comfy_workflow_api.operations.environment_monitor import EnvironmentView
 from comfy_workflow_api.storage import read_json, write_json
 
-from support.fixtures import FakeComfyUI, PALETTE, ROBOT, ROOT
+from support.fixtures import FakeComfyUI, PALETTE, ROBOT, ROOT, grayscale_png
 
 
 class WorkerExit(BaseException):
@@ -132,17 +132,19 @@ class ImageJobsTest(unittest.TestCase):
 
     def test_confirmed_sleep_policy_requires_a_lock_before_any_gpu_request(self):
         self.api.settings['sleep_guard']['enabled'] = True
+        task = str(uuid.uuid4())
         with patch('comfy_workflow_api.operations.power.guard.policy_for', return_value='gnome'), \
                 patch('comfy_workflow_api.operations.power.guard.start', side_effect=PermissionError):
-            task = self.submit(images=(ROBOT,))
-            self.jobs.tick()
-        self.assertEqual(self.jobs.status(task), {'task_id': task, 'state': 'failed', 'error_code': 'backend_unavailable'})
+            with self.assertRaises(ImageJobError) as refused:
+                self.jobs.submit(task, 'Shapes', images=(ROBOT,))
+        self.assertEqual(refused.exception.code, 'backend_unavailable')
+        self.assertIsNone(self.jobs.store.find(task))
         self.assertFalse(self.client.uploads or self.client.posts)
         self.assertFalse(list((self.api.data/'sleep-guard/leases').glob('*.json')))
 
     def test_desktop_disappearing_during_lock_acquisition_allows_one_prompt(self):
         self.api.settings['sleep_guard']['enabled'] = True
-        with patch('comfy_workflow_api.operations.power.guard.policy_for', side_effect=['gnome', 'unknown', 'unknown']), \
+        with patch('comfy_workflow_api.operations.power.guard.policy_for', side_effect=['gnome', 'unknown', 'unknown', 'unknown']), \
                 patch('comfy_workflow_api.operations.power.guard.start', side_effect=RuntimeError) as start:
             task = self.submit()
             self.jobs.tick()
@@ -327,7 +329,7 @@ class ImageJobsTest(unittest.TestCase):
         original = self.client.request
         corrupt = bytearray(ROBOT)
         corrupt[corrupt.index(b'IDAT') + 4] ^= 1
-        for damaged in (ROBOT[:24], ROBOT[:-12], bytes(corrupt)):
+        for damaged in (ROBOT[:24], ROBOT[:-12], bytes(corrupt), grayscale_png(64, 64, pixels=b'\0')):
             with self.subTest(length=len(damaged)):
                 task_id = self.submit()
                 self.jobs.tick()
@@ -342,7 +344,7 @@ class ImageJobsTest(unittest.TestCase):
                     self.jobs.tick()
                 self.assertEqual(self.jobs.status(task_id).get('error_code'), 'output_invalid')
                 self.assertIsNone(self.jobs.store.result(task_id)['png'])
-        self.assertEqual(len(self.client.posts), 3)
+        self.assertEqual(len(self.client.posts), 4)
 
     def test_recovery_rejects_truncated_png_even_with_matching_saved_hash(self):
         task_id = self.submit()
@@ -352,7 +354,7 @@ class ImageJobsTest(unittest.TestCase):
             backend_id = self.jobs.store.progress(db, task_id)['backend_id']
         receipt = self.api.fetch(backend_id)
         output = receipt['outputs'][0]
-        truncated = ROBOT[:-12]
+        truncated = grayscale_png(output['width'], output['height'], pixels=b'\0')
         Path(output['path']).write_bytes(truncated)
         output['sha256'] = hashlib.sha256(truncated).hexdigest()
         write_json(self.api.data / 'runs' / backend_id / 'result.json', receipt)
@@ -361,6 +363,20 @@ class ImageJobsTest(unittest.TestCase):
         self.assertEqual(self.jobs.status(task_id)['error_code'], 'output_invalid')
         self.assertIsNone(self.jobs.store.result(task_id)['png'])
         self.assertEqual(len(self.client.posts), 1)
+
+    def test_legacy_archive_is_rechecked_without_replacing_bytes_or_request_identity(self):
+        task_id = self.submit()
+        damaged = grayscale_png(64, 64, pixels=b'\0')
+        metadata = {'task_id': task_id, 'width': 64, 'height': 64, 'seed_used': '0',
+                    'sha256': hashlib.sha256(damaged).hexdigest()}
+        self.jobs.store.finish(task_id, 'completed', None, metadata, damaged, 4)
+        with self.assertRaises(ImageJobError) as invalid:
+            self.jobs.result(task_id)
+        self.assertEqual(invalid.exception.code, 'output_invalid')
+        replay = self.jobs.submit(task_id, 'A geometric robot')
+        self.assertEqual((replay['state'], replay['error_code']), ('failed', 'output_invalid'))
+        self.assertEqual(self.jobs.store.result(task_id)['png'], damaged)
+        self.assertEqual(self.client.posts, [])
 
     def test_missing_output_fails_without_repeating_the_post(self):
         for with_output, error in ((False, None), (True, APIError(404, 'gone')), (True, TimeoutError())):

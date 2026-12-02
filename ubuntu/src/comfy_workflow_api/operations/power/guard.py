@@ -14,11 +14,12 @@ import time
 import uuid
 from ...client import Client
 from ...backend import BackendUnavailable
+from ...queue_demand import protects_work
 from ...storage import now, read_json, write_json
 from . import policy as sleep_policy
 from .inhibitor import command as inhibitor_command, environment, inhibited
 from .gate import ANY_EPOCH, admission_lock, assert_allowed
-from ..process_identity import identity, matches
+from ..process_identity import identity, matches, owner_state
 
 _protected_task = ContextVar('sleep_guard_task', default=None)
 
@@ -41,29 +42,13 @@ def state(api):
     return read_json(path) if path.exists() else {}
 
 
-def _lease_owner_state(owner):
-    if not isinstance(owner, dict) or not owner.get('pid'):
-        return None
-    if matches(owner):
-        return True
-    proc = Path('/proc')/str(owner['pid'])
-    try:
-        process_state = (proc/'stat').read_text().rsplit(')',1)[1].split()[0]
-        if process_state == 'Z':
-            return False
-        # A readable changed identity proves the old owner ended or execed.
-        return False if identity(owner['pid']) is not None else None
-    except (FileNotFoundError, ProcessLookupError):
-        return False
-    except (OSError, ValueError, IndexError):
-        return None
-
-
 def live_leases(api):
     result = []
     for path in (home(api)/'leases').glob('*.json'):
         try:
             value = read_json(path)
+        except FileNotFoundError:
+            continue  # The holder finished while sleep preparation inspected the directory.
         except (OSError, ValueError) as exc:
             result.append({'lease_id':path.stem,'owner_state':'unknown','error':str(exc)})
             continue
@@ -73,7 +58,7 @@ def live_leases(api):
         owner = value.get('owner')
         if matches(owner):
             result.append(value)
-        elif _lease_owner_state(owner) is False:
+        elif owner_state(owner) is False:
             path.unlink(missing_ok=True)
         else:
             result.append({**value, 'owner_state':'unknown'})
@@ -99,7 +84,7 @@ def status(api, *, policy=None):
             value = read_json(path)
             if not isinstance(value, dict):
                 raise ValueError('Lease is not an object')
-            alive = _lease_owner_state(value.get('owner'))
+            alive = owner_state(value.get('owner'))
             age = round(seconds(value.get('created_at')), 3)
             lease_details.append({**value, 'owner_alive': alive, 'age_seconds': age,
                                   'age_warning': age >= 600})
@@ -180,12 +165,11 @@ def hold(api, operation_id=None, task_id=None, service_instance_id=None, purpose
         return
     lease = uuid.uuid4().hex
     path = home(api)/'leases'/f'{lease}.json'
-    with admission_lock(api):
+    with control(api), admission_lock(api):
         assert_allowed(api, expected_sleep_epoch)
-        with control(api):
-            write_json(path, {'lease_id': lease, 'owner': identity(os.getpid()), 'created_at': now(),
-                'operation_id': operation_id or str(uuid.uuid4()), 'task_id': task_id,
-                'service_instance_id': service_instance_id, 'purpose': purpose or 'request'})
+        write_json(path, {'lease_id': lease, 'owner': identity(os.getpid()), 'created_at': now(),
+            'operation_id': operation_id or str(uuid.uuid4()), 'task_id': task_id,
+            'service_instance_id': service_instance_id, 'purpose': purpose or 'request'})
     try:
         try:
             start(api, policy=policy)
@@ -220,6 +204,18 @@ def ticket(api, task_id, remove=False):
             write_json(path, {'task_id': task_id, 'created_at': now(), 'service_instance_id': instance_id(api)})
 
 
+def maintain_queue(api, epoch):
+    """Reacquire the policy's inhibitor when a detached guard has exited with work pending."""
+    if not api.settings.get('sleep_guard', {}).get('enabled') or not protects_work(api.data):
+        return
+    path = api.data / 'sleep-guard/state.json'
+    current = read_json(path) if path.exists() else {}
+    if current.get('phase') == 'watching' and matches(current.get('worker')) and matches(current.get('supervisor')):
+        return
+    with hold(api, purpose='queue_recovery', expected_sleep_epoch=epoch):
+        pass  # The detached worker inherits coverage by reading the durable queues.
+
+
 def stop(api, force=False):
     policy = policy_for(api)
     with control(api):
@@ -228,9 +224,13 @@ def stop(api, force=False):
             if current.get('phase') not in (None, 'stopped'):
                 raise RuntimeError('Recorded process identity no longer matches; refusing to signal any PID')
             return current
-        queue = api.client.request('/queue') if not force else {}
-        if not force and (live_leases(api) or any(queue.get(k) for k in ('queue_running', 'queue_pending'))):
-            raise RuntimeError('Guard protects active work; stop refused (explicit --force stops only the guard)')
+        if not force:
+            protected = live_leases(api) or protects_work(api.data)
+            if not protected:
+                queue = api.client.request('/queue')
+                protected = any(queue.get(k) for k in ('queue_running', 'queue_pending'))
+            if protected:
+                raise RuntimeError('Guard protects active work; stop refused (explicit --force stops only the guard)')
         # Exact PID, birth time, UID and argv were checked immediately before signalling.
         if not matches(current['worker']):
             raise RuntimeError('Worker identity changed; refusing to signal')
@@ -274,6 +274,12 @@ def worker(api, token):
             while not stopping:
                 with control(api):
                     leases = live_leases(api)
+                    try:
+                        bridge_busy = protects_work(api.data)
+                        bridge_error = None
+                    except BackendUnavailable as exc:
+                        bridge_busy = None
+                        bridge_error = str(exc)
                     tickets = list((home(api)/'tickets').glob('*.json'))
                     # Only verified termination of the exact bound instance can
                     # retire queue memory. Network errors or lease age cannot.
@@ -303,21 +309,22 @@ def worker(api, token):
                                     or environment.get('queue') is None):
                                 task_observer.observe(api, queue)
                             last_observation = time.monotonic()
-                        if not busy and not leases:
+                        if not busy and not leases and bridge_busy is False:
                             for path in tickets:
                                 path.unlink(missing_ok=True)
                             tickets = []
                     except Exception as exc:
                         busy = None
                         error = str(exc)
-                    protected = bool(leases or busy or (busy is None and (tickets or saw_busy)))
+                    protected = bool(leases or bridge_busy is not False or busy or (busy is None and (tickets or saw_busy)))
                     if protected:
                         last_busy = time.monotonic()
                     current = state(api)
                     if current.get('token') != token:
                         raise RuntimeError('Guard token replaced unexpectedly')
                     current.update(heartbeat=now(), service_instance_id=observed_instance, leases=len(leases), queued_or_running=busy,
-                        outstanding_tickets=len(tickets), queue_error=error)
+                        outstanding_tickets=len(tickets), queue_error=error,
+                        bridge_queue_active=bridge_busy, bridge_queue_error=bridge_error)
                     if not protected and time.monotonic()-last_busy >= settings['idle_grace_seconds']:
                         reason = 'queue_empty_and_no_requests'
                         current.update(phase='exiting', ready=False)

@@ -75,11 +75,11 @@ stdio 输入每行是一条 UTF-8 JSON-RPC 消息，最大 48 MiB。超限会关
 
 工具业务错误携带 `error_code`。`worker_unavailable` 时检查 Bridge worker，`backend_unavailable` 时单独检查 ComfyUI 的渲染就绪。`h3_image_unavailable` 时从 worker 日志查出失败的加载器或输入项，再核对模型文件、文本编码器的 `minimax` 类型及参考图槽位。`queue_full` 可稍后沿用原请求 ID 重试。遇到 `invalid_request` 或 `request_conflict` 时核对参数及原请求，取图时按 `task_not_found`、`result_not_ready` 或 `result_expired` 处理。
 
-共享 worker 确认目标 GPU 有外部活动时，受理前直接返回 `external_gpu_busy`，已受理且尚未派发的任务变为 `failed` 并记录同码。已交给 ComfyUI 的任务继续执行，`image_generate` 返回该错误及原任务 ID，`image_status` 在仍可确认占用时附带 `environment_error` 的 `code` 和 `observed_at`。按原 ID 续查和取图。启用按需启动时，ComfyUI 未就绪的请求可以先入队。[共享 worker 环境监控](../ubuntu/README.md#共享-worker-环境监控与按需启动)
+共享 worker 确认目标 GPU 有外部活动时，受理前直接返回 `external_gpu_busy`，已受理且尚未派发的任务变为 `failed` 并记录同码。已交给 ComfyUI 的任务继续执行，`image_generate` 返回该错误及原任务 ID，`image_status` 在仍可确认占用时附带 `environment_error` 的 `code` 和 `observed_at`。按原 ID 续查和取图。启用按需启动且休眠门禁开放时，ComfyUI 未就绪的请求可以先入队。系统准备休眠或正在恢复时，新请求返回 `backend_unavailable`，已有任务可以用原参数重放和查询。[共享 worker 环境监控](../ubuntu/README.md#共享-worker-环境监控与按需启动)
 
 降温等待时，新图片任务保留在 `pending`。确认温控中断后，`image_status` 返回 `failed/thermal_stop`，同步工具返回同码和原任务 ID。[任务温控](../ubuntu/README.md#任务温控)
 
-ComfyUI 已完成但取图暂时失败时，服务在 `wait_timeout` 内重试取图。产物缺失或取图超时记录为 `output_unavailable`，PNG 数据块截断、CRC 校验失败、缺少结束块，或文件与回执的尺寸、哈希不符时，任务记录为 `output_invalid`。恢复取图时也会检查已落盘的 PNG。
+ComfyUI 已完成但取图暂时失败时，服务在 `wait_timeout` 内重试取图。产物缺失或取图超时记录为 `output_unavailable`，PNG 分块或压缩像素流损坏、扫描行不完整、过滤器无效，或尺寸、SHA-256 与回执不符时，任务记录为 `output_invalid`。归档恢复和读取旧结果都会复核 PNG。已确认损坏的旧结果保留原任务 ID 和指纹，再次取图返回 `output_invalid`。
 
 ### 单次调用等待出图
 
@@ -113,6 +113,17 @@ uv run --locked --extra mcp python examples/mcp_client.py --state-dir "$(mktemp 
 ```
 
 实际客户端可用 `--url` 显式连接部署好的 MCP 入口。该命令会提交真实生图请求。可重复传入 `--image` 指定有序参考图，也可传入 `--task-id` 续查已有任务。
+
+### Novia Bot 用一次性唤醒交付图片（待接入方案）
+
+目标是让 Novia 在原 Orca 会话受理请求后结束回合，用户稍后从手机的 **Novia → Items → 对应工作项 → Activity** 打开成图。第一版使用 Skill 编排 Orca 已有工具，由固定取图脚本处理 PNG。这是接入方的设计记录，尚待实现及手机验收。
+
+1. **受理。** Novia 建立或复用本次请求的工作项，保存原会话、工作项 ID 和本次生成的 `request_id`，再调用 `image_submit`。把返回的 `task_id` 记入工作项。提交回执丢失时先按原 UUID 查状态。
+2. **预约。** 在原 bot 会话调用 `orca automations create`，用 `--bot` 选择 Novia、`--once --by` 指定含时区的未来时间、`--item` 关联工作项。提示中携带任务 ID 和本次检查的职责。核实预约成功后结束回合。若预约失败，保留已受理任务并补约。每个任务同时只保留一个待触发的检查。
+3. **续查。** 每次唤醒只调用一次 `image_status`。仍在排队或执行时，根据预计剩余耗时再约一次。短暂连接失败时延后重查。预设跟踪时限，超过时限或持续 `submission_uncertain` 时记录状态并保留 ID 供恢复。任务失败或结果过期时把原因记入工作项并停止。单张 5 分钟是日常配置的性能门槛，任务状态以 Bridge 回执为准。
+4. **交付。** `completed` 后由固定脚本调用 `image_result`，核对任务 ID 和 SHA-256，保存 PNG，仅向 bot 返回文件路径、尺寸和摘要。同一 `(原会话 ID, task_id)` 固定关联一个工作项。记下首次读取的工作项版本，查全相关 Activity（分页使用 `--after`），核对任务标记、摘要和同一条活动上的可用附件。分页期间版本有变动时从新版本重新核对。已交付则结束，仍待交付时执行 `orca bot item set <工作项 ID> --expected-version <读到的版本> --status done --comment "<任务 ID 与 SHA-256>" --file "<宿主 PNG 路径>"`。版本冲突或应答丢失均重新读取版本和相关活动，确认尚未交付且工作项仍允许完成后才按新版本重试。宿主缺少 `bots.item-set-version.v1` 时保留待交付状态，待兼容宿主恢复处理。[取图与校验示例](../ubuntu/examples/mcp_client.py)
+
+验收时让原回合在受理后退出，分别验证首次唤醒已完成、需要二次唤醒、两个唤醒按同一版本并发交付，以及写入成功后断连并从原任务恢复。每个成功任务应只提交一次，手机工作项可打开一份校验通过的图片。
 
 ## 独立验收
 

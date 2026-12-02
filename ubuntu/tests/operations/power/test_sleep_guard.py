@@ -26,6 +26,29 @@ class SleepGuardTest(unittest.TestCase):
             with patch.object(process_identity, 'identity', return_value=changed):
                 self.assertFalse(guard.matches(saved))
 
+    def test_management_owner_needs_positive_evidence_to_retire(self):
+        proc = self.api.data / 'proc'
+        boot = proc / 'sys/kernel/random/boot_id'
+        boot.parent.mkdir(parents=True)
+        boot.write_text('boot')
+        pid = proc / '123'
+        pid.mkdir()
+        (pid / 'stat').write_text('123 (manager) ' + ' '.join(['S'] + ['0'] * 18 + ['987']))
+        (pid / 'cmdline').write_bytes(b'manager\0')
+        owner = {'pid': 123, 'start_ticks': '987', 'uid': os.getuid(), 'boot_id': 'boot', 'command': ['manager']}
+        with patch.object(process_identity, 'Path', side_effect=lambda path: self.api.data / path.lstrip('/')):
+            self.assertTrue(process_identity.owner_state(owner))
+            self.assertFalse(process_identity.owner_state({**owner, 'start_ticks': '2'}))
+            self.assertFalse(process_identity.owner_state({**owner, 'boot_id': 'previous'}))
+            self.assertIsNone(process_identity.owner_state({**owner, 'command': ['unverified']}))
+            (pid / 'cmdline').unlink()
+            self.assertIsNone(process_identity.owner_state(owner))
+            (pid / 'stat').unlink()
+            for outcome, expected in ((None, None), (PermissionError(), None), (ProcessLookupError(), False)):
+                with patch.object(process_identity.os, 'kill', side_effect=outcome) as lookup:
+                    self.assertIs(process_identity.owner_state(owner), expected)
+                    lookup.assert_called_once_with(owner['pid'], 0)
+
     def test_lease_is_removed_even_when_submission_raises(self):
         owner = {'pid': 123}
         with patch.object(guard, 'policy_for', return_value='gnome'), patch.object(guard, 'identity', return_value=owner), patch.object(guard, 'start'):

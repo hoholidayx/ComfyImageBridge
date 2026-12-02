@@ -2,6 +2,7 @@
 import argparse
 from contextlib import nullcontext
 import logging
+import math
 import os
 import signal
 import subprocess
@@ -98,7 +99,8 @@ def maintain(api):
 
 
 def register(api, kind, task_id, prompt_id, service_instance_id):
-    if not service_instance_id or not gate.boot_id() or not readiness.managed_url(api):
+    boot = gate.boot_id()
+    if not service_instance_id or not boot or not readiness.managed_url(api):
         return  # An unmanaged SDK target is outside local process ownership.
     if kind not in _SCOPES or not is_job_id(task_id) or not is_job_id(prompt_id):
         raise ValueError('Invalid thermal prompt registration')
@@ -114,7 +116,7 @@ def register(api, kind, task_id, prompt_id, service_instance_id):
         cycle = gate.status(api)
         management = _read_record(api.data / 'comfyui-service/admission.json') if kind == 'smoke' else {}
         write_json(path, {'kind': kind, 'task_id': task_id, 'prompt_id': prompt_id,
-                          'service_instance_id': service_instance_id, 'epoch': gate.admission_epoch(api),
+                          'service_instance_id': service_instance_id, 'boot_id': boot,
                           'resume_offset': gate.resume_offset(), 'registered_at': time.monotonic(),
                           'operation_id': management.get('operation_id'),
                           'restore_token': cycle.get('cycle_token') if cycle['active'] else None})
@@ -137,9 +139,18 @@ def _scope(data, entry):
     return data / _SCOPES[entry['kind']] / entry['task_id']
 
 
-def _bound(api, entry):
-    return (entry['epoch'] == gate.admission_epoch(api)
-            and abs(entry['resume_offset'] - gate.resume_offset()) <= 0.05)
+def _same_execution(entry):
+    # 0.14.0 stored boot_id inside the admission epoch, alongside the sleep attempt token.
+    recorded = entry.get('boot_id') or entry.get('epoch', {}).get('boot_id')
+    boot = gate.boot_id()
+    if not boot or not recorded:
+        return None
+    if recorded != boot:
+        return False
+    offset = entry.get('resume_offset')
+    if type(offset) not in (int, float) or not math.isfinite(offset):
+        return None
+    return abs(offset - gate.resume_offset()) <= 0.05
 
 
 def _owned_listener(api, port, instance):
@@ -154,14 +165,16 @@ def _cancel(api, client, port, entry):
     receipt = _scope(api.data, entry) / 'thermal-stop.json'
     with gate.admission_lock(api):
         cycle = gate.status(api)
-        if cycle['active'] and (cycle.get('phase') != 'restoring'
-                               or not entry.get('restore_token') or cycle.get('cycle_token') != entry['restore_token']):
+        management = admission.blocking_operation(api.data / 'comfyui-service') or {}
+        if cycle['active'] and (entry['kind'] != 'smoke' or cycle.get('phase') != 'restoring'
+                               or not entry.get('restore_token') or cycle.get('cycle_token') != entry['restore_token']
+                               or not entry.get('operation_id') or entry['operation_id'] != management.get('operation_id')):
             return
-        management = _read_record(api.data / 'comfyui-service/admission.json')
-        if management and (entry['kind'] != 'smoke' or management.get('operation_id') != entry['operation_id']):
+        if management and (management['owner_state'] != 'live' or entry['kind'] != 'smoke'
+                           or not entry.get('operation_id') or management.get('operation_id') != entry['operation_id']):
             return
         latest = _read_record(_home(api.data) / 'state.json')
-        if (receipt.exists() or not _bound(api, entry)
+        if (receipt.exists() or _same_execution(entry) is not True
                 or not latest.get('cooling')
                 or not _owned_listener(api, port, entry['service_instance_id'])
                 or prompt not in _present_ids(client.request('/queue'), 'queue_running')):
@@ -174,10 +187,14 @@ def _cancel(api, client, port, entry):
             if isinstance(response, dict) and response.get('cancelled') is False:
                 value['state'] = 'rejected'
         except APIError as exc:
+            value['http_status'] = exc.status
             if 400 <= exc.status < 500:
-                value.update(state='rejected', http_status=exc.status)
-        except (OSError, RuntimeError):
-            pass  # Only a terminal history entry can resolve an uncertain response.
+                value['state'] = 'rejected'
+            else:
+                LOG.warning('Thermal cancellation response for %s is uncertain: HTTP %s', prompt, exc.status)
+        except (OSError, RuntimeError) as exc:
+            value['response_error'] = type(exc).__name__
+            LOG.warning('Thermal cancellation response for %s is uncertain: %s', prompt, type(exc).__name__)
         write_json(receipt, value, create_parent=False)
 
 
@@ -191,7 +208,23 @@ def _still_submitting(api, entry):
                for record in map(_read_record, inflight.glob('*.json')))
 
 
-def reconcile(api, client, port):
+class Sweep:
+    def __init__(self):
+        self.history_after = ''
+        self.warned = {}
+
+    def warning(self, operation, prompt, error):
+        at = time.monotonic()
+        if operation not in self.warned or at - self.warned[operation] >= 60:
+            LOG.warning('Thermal %s for %s: %s', operation, prompt, error)
+            self.warned[operation] = at
+
+
+def reconcile(api, client, port, sweep=None):
+    sweep = sweep or Sweep()
+    cycle = gate.status(api)
+    if cycle['active'] and cycle.get('phase') != 'restoring':
+        return
     latest = _read_record(_home(api.data) / 'state.json')
     current = readiness.instance_id(admission.service_state(api))
     entries = []
@@ -201,13 +234,14 @@ def reconcile(api, client, port):
             if (entry['kind'] not in _SCOPES or not is_job_id(entry['task_id'])
                     or not is_job_id(entry['prompt_id']) or path.stem != entry['prompt_id']):
                 continue
-            if (not _bound(api, entry) or (entry['service_instance_id'] != current
-                                           and admission.retired(api, entry['service_instance_id']))):
+            bound = _same_execution(entry)
+            if (bound is False or (entry['service_instance_id'] != current
+                                   and admission.retired(api, entry['service_instance_id']))):
                 path.unlink(missing_ok=True)
-            else:
+            elif bound and entry['service_instance_id'] == current:
                 entries.append((path, entry))
-        except _READ_ERRORS:
-            continue
+        except _READ_ERRORS as exc:
+            sweep.warning('registration', path.stem, exc)
     if not entries:
         return
     if not current or not _owned_listener(api, port, current):
@@ -215,20 +249,32 @@ def reconcile(api, client, port):
     queue = client.request('/queue')
     running = _present_ids(queue, 'queue_running')
     pending = _present_ids(queue, 'queue_pending')
+    history = []
     for path, entry in entries:
-        if entry['service_instance_id'] != current:
-            continue
         prompt = entry['prompt_id']
         if prompt in running and latest.get('cooling'):
-            _cancel(api, client, port, entry)
-        elif prompt not in running and prompt not in pending and not _still_submitting(api, entry):
-            item = client.request('/history/' + prompt).get(prompt, {})
-            result = item.get('status', {})
-            terminal = (result.get('completed') or result.get('status_str') == 'error'
-                        or any(isinstance(row, list) and row and row[0] == 'execution_interrupted'
-                               for row in result.get('messages', [])))
-            if terminal or time.monotonic() - entry['registered_at'] >= api.settings['wait_timeout']:
-                path.unlink(missing_ok=True)
+            try:
+                _cancel(api, client, port, entry)
+            except (*_READ_ERRORS, RuntimeError) as exc:
+                sweep.warning('cancellation', prompt, exc)
+        elif prompt not in running and prompt not in pending:
+            history.append((path, entry))
+    if not history:
+        return
+    # One bounded history lookup per sweep. Rotate past a timed-out entry as well.
+    path, entry = min(history, key=lambda row: (row[0].stem <= sweep.history_after, row[0].stem))
+    prompt = sweep.history_after = entry['prompt_id']
+    try:
+        if _still_submitting(api, entry):
+            return
+        result = client.request('/history/' + prompt).get(prompt, {}).get('status', {})
+        terminal = (result.get('completed') or result.get('status_str') == 'error'
+                    or any(isinstance(row, list) and row and row[0] == 'execution_interrupted'
+                           for row in result.get('messages', [])))
+        if terminal or time.monotonic() - entry['registered_at'] >= api.settings['wait_timeout']:
+            path.unlink(missing_ok=True)
+    except (*_READ_ERRORS, RuntimeError) as exc:
+        sweep.warning('history', prompt, exc)
 
 
 def run(api):
@@ -248,11 +294,12 @@ def run(api):
     idle_since = None
 
     def supervise():
+        sweep = Sweep()
         while not closing.is_set():
             try:
-                reconcile(api, client, port)
-            except (*_READ_ERRORS, RuntimeError):
-                pass
+                reconcile(api, client, port, sweep)
+            except (*_READ_ERRORS, RuntimeError) as exc:
+                sweep.warning('queue inspection', 'observer', exc)
             closing.wait(SAMPLE_SECONDS)
 
     thread = Thread(target=supervise, name='bridge-thermal-cancel')

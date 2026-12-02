@@ -68,6 +68,7 @@ class OpenAIImagesTest(unittest.IsolatedAsyncioTestCase):
         self.backend = _Backend()
         self.runtime = Mock(spec=GenerationRuntime)
         self.runtime.submitting.side_effect = lambda *_: nullcontext('test-instance')
+        self.runtime.accepting.side_effect = lambda *_: nullcontext()
         self.runtime.fetching.side_effect = lambda *_: nullcontext()
         self.runtime.retired.return_value = None
         self.api = WorkflowAPI(self.root, client=self.backend, runtime_factory=lambda _: self.runtime)

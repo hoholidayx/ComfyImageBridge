@@ -51,6 +51,7 @@ class GenerationBoundaryTests(unittest.TestCase):
             client = FakeComfyUI()
             runtime = Mock(spec=GenerationRuntime)
             runtime.submitting.return_value = nullcontext('test-instance')
+            runtime.accepting.return_value = nullcontext()
             runtime.fetching.return_value = nullcontext()
             runtime.retired.return_value = None
             api = WorkflowAPI(root, client=client, runtime_factory=lambda backend: runtime)

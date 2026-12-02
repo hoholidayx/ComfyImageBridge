@@ -11,6 +11,7 @@ from ..operations.bridge.worker_control import WorkerControl
 from ..operations.environment_monitor import EnvironmentMonitor, EnvironmentView
 from ..operations.maintenance.cleanup import automatic_cleanup
 from ..operations.process_identity import identity
+from ..queue_demand import startup_demand
 from ..settings import bridge_base_url, load_settings, module_root
 from ..workflows.image_jobs.service import ImageJobs, worker_lock
 
@@ -30,7 +31,8 @@ def native_queue(api):
     wait = api.settings['wait_timeout'] if api.settings['environment_monitor']['auto_start'] else None
     return Jobs(api.data, [OmniRunner(api), OmniMultirefRunner(api)], api.settings['gateway']['max_pending_tasks'],
                 environment=EnvironmentView(api.data), environment_timeout=wait,
-                thermal_timeout=api.settings['wait_timeout'])
+                thermal_timeout=api.settings['wait_timeout'],
+                accepting=getattr(api.runtime, 'accepting', api.runtime.fetching))
 
 
 def run_worker(root, stop):
@@ -46,10 +48,8 @@ def run_worker(root, stop):
         tick = partial(dispatch_tick, images, native)
 
         def pending():
-            times = [images.store.latest_pending_created()]
-            if native is not None:
-                times.append(native.store.latest_pending_created())
-            return max((created for created in times if created is not None), default=None)
+            with startup_demand(api.data, native=native is not None) as created:
+                return created
 
         @contextmanager
         def lifespan():

@@ -12,7 +12,10 @@ import time
 import uuid
 
 from ...backend import BackendContext
+from ...queue_demand import protects_work
 from ...storage import now, read_json, write_json
+from ..comfyui import admission
+from ..process_identity import owner_state
 from . import gate, guard
 
 
@@ -87,19 +90,18 @@ def pre(api, manager):
             if gate.status(api)['active']:
                 raise gate.SleepPending('Previous sleep cycle has not finished')
             folder = api.data/'comfyui-service'
-            gate_path = folder/'admission.json'
-            if gate_path.exists() and (prior := read_json(gate_path)).get('blocked', True):
-                if guard._lease_owner_state(prior.get('owner')) is False:
-                    gate_path.unlink()
-                else:
-                    raise gate.SleepPending('A service operation still holds admission')
-            for path in (folder/'inflight').glob('*.json'):
-                reservation = read_json(path)
-                if guard._lease_owner_state(reservation.get('owner')) is not False:
-                    raise gate.SleepPending('SDK submission is still in flight')
-            with guard.control(api):
-                if guard.live_leases(api):
-                    raise gate.SleepPending('An active request still holds a sleep lease')
+            if admission.blocking_operation(folder) is not None:
+                raise gate.SleepPending('A service operation still holds admission')
+            for reservations in ('inflight', 'enqueuing'):
+                for path in (folder / reservations).glob('*.json'):
+                    if owner_state(read_json(path).get('owner')) is not False:
+                        raise gate.SleepPending('SDK submission is still in flight')
+                    path.unlink(missing_ok=True)
+            if protects_work(api.data):
+                raise gate.SleepPending('Bridge has queued or dispatching tasks')
+            # A new lease must take admission_lock. Existing holders may finish as we read.
+            if guard.live_leases(api):
+                raise gate.SleepPending('An active request still holds a sleep lease')
             identity = gate.boot_id()
             if not identity:
                 raise RuntimeError('Cannot identify the current kernel boot')

@@ -201,6 +201,7 @@ class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
         backend = FakeComfyUI()
         runtime = Mock(spec=GenerationRuntime)
         runtime.submitting.side_effect = lambda *_: nullcontext('test-instance')
+        runtime.accepting.side_effect = lambda *_: nullcontext()
         runtime.fetching.side_effect = lambda *_: nullcontext()
         runtime.retired.return_value = None
         api = WorkflowAPI(root, client=backend, runtime_factory=lambda _: runtime)
