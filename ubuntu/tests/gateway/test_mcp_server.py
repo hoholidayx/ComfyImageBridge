@@ -5,9 +5,10 @@ import fcntl
 import hashlib
 from importlib.util import find_spec
 from io import BytesIO
+import json
 from pathlib import Path
 
-from support.fixtures import FakeComfyUI, PALETTE, ROBOT, ROOT
+from support.fixtures import FakeComfyUI, PALETTE, ROBOT, ROOT, grayscale_png
 import shutil
 import tempfile
 from threading import Event, current_thread
@@ -24,10 +25,12 @@ if MCP_INSTALLED:
     from PIL import Image
     from comfy_workflow_api import WorkflowAPI
     from comfy_workflow_api.backend import GenerationRuntime
+    from comfy_workflow_api.gateway.protocols.mcp import create_mcp_app
     from comfy_workflow_api.image_jobs import ImageJobError, ImageJobs
     from comfy_workflow_api.mcp_server import MAX_HTTP_BODY
     from comfy_workflow_api.server import create_app
     from comfy_workflow_api.gateway.worker import run_worker
+    from comfy_workflow_api.workflows.h3_image import MODEL as H3_IMAGE
 
 
 def png_bytes(color):
@@ -194,6 +197,83 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
 
 @unittest.skipUnless(MCP_INSTALLED, 'requires the optional mcp extra')
 class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
+    async def test_h3_fast_replay_with_omitted_preset(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        shutil.copytree(ROOT/'config', root/'config')
+        backend = FakeComfyUI()
+        response_png = grayscale_png(64, 96)
+        original_request = backend.request
+
+        def fake_request(path, *args, **kwargs):
+            return response_png if path.startswith('/view?') else original_request(path, *args, **kwargs)
+
+        self.enterContext(patch.object(backend, 'request', side_effect=fake_request))
+        self.enterContext(patch('comfy_workflow_api.workflows.h3_image.backend.check_nodes'))
+        random = self.enterContext(patch('comfy_workflow_api.workflows.image_jobs.service.secrets'))
+        random.randbits.side_effect = (71, 72, 73)
+
+        api = WorkflowAPI(root, client=backend)
+        api.settings['h3_image']['enabled'] = True
+        api.settings['poll_interval'] = 0
+        api.settings['retention']['max_tasks'] = 1
+        jobs = ImageJobs(api, readiness=lambda: True)
+        app = create_mcp_app(jobs, name='h3-replay', worker_ready=lambda: True,
+                             hosts=['127.0.0.1:*'], origins=[])
+        base = 'http://127.0.0.1:8787'
+        common = {'model': H3_IMAGE, 'prompt': 'Draw a blue circle', 'size': '64x96'}
+        text = {**common, 'request_id': str(uuid4())}
+        edit = {**common, 'request_id': str(uuid4()),
+                'images': [base64.b64encode(png).decode('ascii') for png in (ROBOT, PALETTE)]}
+        async with app.router.lifespan_context(app), AsyncClient(transport=ASGITransport(app), base_url=base) as http:
+            async with Client(streamable_http_client(f'{base}/mcp', http_client=http)) as client:
+                for submitted, seed in ((text, 71), (edit, 72)):
+                    task_id = submitted['request_id']
+                    executions = len(backend.posts) + 1
+                    expected = {'task_id': task_id, 'state': 'pending'}
+                    initial = await client.call_tool('image_submit', submitted | {'preset': 'fast'})
+                    self.assertEqual(initial.structured_content, expected)
+                    replay = await client.call_tool('image_submit', submitted)
+                    self.assertEqual(replay.structured_content, expected)
+
+                    changes = [{'preset': 'quality'}, {'model': 'qwen-image-2.1'},
+                               {'prompt': 'Draw a red triangle'}, {'size': '96x64'}, {'seed': '93'}]
+                    if 'images' in submitted:
+                        changes.append({'images': submitted['images'][::-1]})
+                    for change in changes:
+                        with self.subTest(change=next(iter(change))):
+                            conflict = await client.call_tool('image_submit', submitted | change)
+                            self.assertTrue(conflict.is_error)
+                            self.assertEqual(conflict.structured_content['error_code'], 'request_conflict')
+
+                    self.assertTrue(jobs.dispatch_next())
+                    graph = backend.posts[-1]['prompt']
+                    self.assertEqual(graph['sample']['inputs']['seed'], seed)
+                    backend.complete()
+                    self.assertTrue(jobs.observe_next())
+                    generated = await client.call_tool('image_generate', submitted)
+                    self.assertFalse(generated.is_error, generated.structured_content)
+                    self.assertEqual(generated.structured_content['task_id'], task_id)
+                    self.assertEqual(generated.structured_content['seed_used'], str(seed))
+                    self.assertEqual(base64.b64decode(generated.content[0].data), response_png)
+                    self.assertFalse(jobs.dispatch_next())
+                    self.assertEqual(len(backend.posts), executions)
+                    self.assertEqual(random.randbits.call_count, executions)
+
+                expired = await client.call_tool('image_submit', text)
+                self.assertEqual(expired.structured_content, {'task_id': text['request_id'], 'state': 'expired',
+                                                              'error_code': 'result_expired'})
+                result = await client.call_tool('image_generate', text)
+                self.assertTrue(result.is_error)
+                self.assertEqual(result.structured_content['error_code'], 'result_expired')
+                self.assertEqual(random.randbits.call_count, 2)
+
+                fresh = await client.call_tool('image_submit', common | {'request_id': str(uuid4())})
+                self.assertEqual(fresh.structured_content['state'], 'pending')
+                saved = json.loads(jobs.store.next_job(pending=True)['request'])
+                self.assertEqual((saved['preset'], saved['seed']), ('quality', '73'))
+                self.assertEqual(backend.uploads, [ROBOT, PALETTE])
+                self.assertEqual(len(backend.posts), 2)
+
     async def test_synchronous_timeout_and_edit_reuse_the_durable_async_queue(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         for directory in ('config', 'workflows'):

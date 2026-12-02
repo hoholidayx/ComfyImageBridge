@@ -88,10 +88,10 @@ class ImageJobs:
         identity = request if idempotency_context is None else json.dumps([payload, idempotency_context], sort_keys=True)
         fingerprint = hashlib.sha256(identity.encode()).hexdigest()
         fingerprints = {fingerprint}
-        if model == QWEN and preset is None and idempotency_context is None:
-            # Before 0.8.1 an omitted preset was persisted as fast.
-            legacy = json.dumps({**payload, 'preset': 'fast'}, sort_keys=True)
-            fingerprints.add(hashlib.sha256(legacy.encode()).hexdigest())
+        if preset is None and idempotency_context is None:
+            # An omitted preset can replay an existing fast task. New tasks keep the default fingerprint.
+            fast_request = json.dumps({**payload, 'preset': 'fast'}, sort_keys=True)
+            fingerprints.add(hashlib.sha256(fast_request.encode()).hexdigest())
         row = self.store.find(task_id)
         if row is not None:
             return self._existing(row, fingerprints)
