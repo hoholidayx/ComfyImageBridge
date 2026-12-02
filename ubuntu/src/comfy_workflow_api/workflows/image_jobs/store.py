@@ -57,7 +57,7 @@ class ImageJobStore:
 
     @staticmethod
     def _find(db, task_id):
-        return db.execute('SELECT task_id, fingerprint, state, error_code FROM jobs WHERE task_id=?',
+        return db.execute('SELECT task_id, fingerprint, state, error_code, prompt_id FROM jobs WHERE task_id=?',
                           (task_id,)).fetchone()
 
     def find(self, task_id):
@@ -149,6 +149,10 @@ class ImageJobStore:
             return db.execute('SELECT task_id, state, request, backend_id, prompt_id, chosen_seed, error_code, created FROM jobs '
                               'WHERE state IN (?, ?, ?, ?, ?) AND next_check<=?' + restriction + ' ORDER BY next_check, created LIMIT 1',
                               (*ACTIVE, time.time())).fetchone()
+
+    def latest_pending_created(self):
+        with self.transaction() as db:
+            return db.execute("SELECT max(created) FROM jobs WHERE state='pending'").fetchone()[0]
 
     def results_to_unpin(self):
         with self.transaction() as db:

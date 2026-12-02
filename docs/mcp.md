@@ -75,6 +75,10 @@ stdio 输入每行是一条 UTF-8 JSON-RPC 消息，最大 48 MiB。超限会关
 
 工具业务错误携带 `error_code`。`worker_unavailable` 时检查 Bridge worker，`backend_unavailable` 时单独检查 ComfyUI 的渲染就绪。`h3_image_unavailable` 时从 worker 日志查出失败的加载器或输入项，再核对模型文件、文本编码器的 `minimax` 类型及参考图槽位。`queue_full` 可稍后沿用原请求 ID 重试。遇到 `invalid_request` 或 `request_conflict` 时核对参数及原请求，取图时按 `task_not_found`、`result_not_ready` 或 `result_expired` 处理。
 
+共享 worker 确认目标 GPU 有外部活动时，受理前直接返回 `external_gpu_busy`，已受理且尚未派发的任务变为 `failed` 并记录同码。已交给 ComfyUI 的任务继续执行，`image_generate` 返回该错误及原任务 ID，`image_status` 在仍可确认占用时附带 `environment_error` 的 `code` 和 `observed_at`。按原 ID 续查和取图。启用按需启动时，ComfyUI 未就绪的请求可以先入队。[共享 worker 环境监控](../ubuntu/README.md#共享-worker-环境监控与按需启动)
+
+降温等待时，新图片任务保留在 `pending`。确认温控中断后，`image_status` 返回 `failed/thermal_stop`，同步工具返回同码和原任务 ID。[任务温控](../ubuntu/README.md#任务温控)
+
 ComfyUI 已完成但取图暂时失败时，服务在 `wait_timeout` 内重试取图。产物缺失或取图超时记录为 `output_unavailable`，PNG 数据块截断、CRC 校验失败、缺少结束块，或文件与回执的尺寸、哈希不符时，任务记录为 `output_invalid`。恢复取图时也会检查已落盘的 PNG。
 
 ### 单次调用等待出图

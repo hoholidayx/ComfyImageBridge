@@ -55,6 +55,11 @@ enabled = true
 poll_seconds = 2
 idle_grace_seconds = 10
 
+[environment_monitor]
+# Enable after validating cold-start checks on the target host.
+auto_start = false
+# gpu_pci = "0000:03:00.0"
+
 [monitor]
 sample_seconds = 15
 probe_timeout_seconds = 5

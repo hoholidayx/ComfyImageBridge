@@ -7,7 +7,6 @@ import argparse
 from datetime import datetime
 import fcntl
 import json
-import os
 import signal
 import time
 import uuid
@@ -68,20 +67,18 @@ def quiesce_gpu(api, timeout_seconds=6):
     """Wait for an already-running probe, never synchronously reap it."""
     folder = api.data/'hardware-probe'
     folder.mkdir(parents=True, exist_ok=True)
-    descriptor = os.open(folder/'gpu.lock', os.O_CREAT | os.O_RDWR, 0o600)
     deadline = time.monotonic()+timeout_seconds
-    try:
-        while True:
-            try:
-                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return
-            except BlockingIOError:
-                remaining = deadline-time.monotonic()
-                if remaining <= 0:
-                    raise TimeoutError('GPU probe is still running; sleep refused without waiting for a stuck driver')
-                time.sleep(min(.05, remaining))
-    finally:
-        os.close(descriptor)
+    for path in (folder/'gpu.lock', folder/'thermal.lock'):
+        with path.open('ab') as descriptor:
+            while True:
+                try:
+                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    remaining = deadline-time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError('GPU probe is still running; sleep refused without waiting for a stuck driver')
+                    time.sleep(min(.05, remaining))
 
 
 def pre(api, manager):
@@ -148,6 +145,7 @@ def _gpu_ready(probe):
 
 
 def resume_owner(api, manager, token=None, gpu_wait_seconds=120):
+    from ..comfyui import thermal_monitor
     from ..hardware.probe import gpu_probe
     with gate.control(api):
         value = _current(api, token)
@@ -164,11 +162,14 @@ def resume_owner(api, manager, token=None, gpu_wait_seconds=120):
             deadline = time.monotonic()+gpu_wait_seconds
             consecutive = 0
             while time.monotonic() < deadline:
+                if thermal_monitor.status(api.data)['cooling']:
+                    thermal_monitor.maintain(api)
                 sample = gpu_probe(api.root, timeout_seconds=min(5, deadline-time.monotonic()),
                                    allow_during_restore=True)
-                consecutive = consecutive+1 if _gpu_ready(sample) else 0
+                cooling = thermal_monitor.status(api.data)['cooling']
+                consecutive = consecutive+1 if _gpu_ready(sample) and not cooling else 0
                 value = _save(api, value, 'restoring', gpu_sample=sample,
-                              consecutive_healthy_samples=consecutive)
+                              consecutive_healthy_samples=consecutive, thermal_cooldown=cooling)
                 if consecutive >= 3:
                     break
                 time.sleep(min(3, max(0, deadline-time.monotonic())))
@@ -296,8 +297,9 @@ def main():
         signal.alarm(540 if args.action == 'resume-owner' else 150)
     try:
         from ..comfyui.manager import ComfyUIManager
+        from ..environment_monitor import ComfyMonitor
 
-        manager = ComfyUIManager(api.root, settings=api.settings)
+        manager = ComfyMonitor(ComfyUIManager(api.root, settings=api.settings))
         if args.action == 'pre':
             result = pre(api, manager)
         elif args.action == 'resume-owner':

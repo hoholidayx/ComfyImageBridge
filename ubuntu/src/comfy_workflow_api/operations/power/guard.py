@@ -266,6 +266,7 @@ def worker(api, token):
         last_busy = time.monotonic()
         saw_busy = False
         from ..comfyui import admission, task_observer
+        from ..environment_monitor import fresh_environment
         observed_instance = admission.instance_id(api)
         last_observation = 0
         reason = 'stopped_by_operator'
@@ -297,7 +298,10 @@ def worker(api, token):
                         saw_busy = busy
                         observed_instance = admission.instance_id(api)
                         if busy and time.monotonic()-last_observation >= 5:
-                            task_observer.observe(api, queue)
+                            environment = fresh_environment(api.data)
+                            if (environment is None or environment.get('base_url') != client.base_url
+                                    or environment.get('queue') is None):
+                                task_observer.observe(api, queue)
                             last_observation = time.monotonic()
                         if not busy and not leases:
                             for path in tickets:

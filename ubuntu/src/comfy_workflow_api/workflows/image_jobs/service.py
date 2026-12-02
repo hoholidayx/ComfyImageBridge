@@ -11,7 +11,7 @@ import tempfile
 import time
 import uuid
 
-from ...backend import BackendUnavailable, OutputUnavailable
+from ...backend import BackendUnavailable, ExternalGpuBusy, OutputUnavailable, ThermalPaused
 from ...client import APIError, png_file_size, png_size
 from .. import h3_image
 from ..h3_image.backend import H3ImageUnavailable
@@ -34,9 +34,11 @@ def worker_lock(home):
 
 
 class ImageJobs:
-    def __init__(self, api, readiness=None):
+    def __init__(self, api, readiness=None, *, environment=None, wait_for_environment=False):
         self.api = api
         self.readiness = readiness
+        self.environment = environment
+        self.wait_for_environment = wait_for_environment
         self.home = api.data / 'image-jobs'
         self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.max_pending = api.settings['image_jobs']['max_pending_tasks']
@@ -71,7 +73,12 @@ class ImageJobs:
 
     def _check_ready(self):
         try:
-            self.api.runtime.require_ready(self.readiness)
+            if self.environment is not None:
+                self.environment.require_gpu_available()
+            if not self.wait_for_environment:
+                self.api.runtime.require_ready(self.readiness)
+        except ExternalGpuBusy as exc:
+            raise ImageJobError(exc.code, str(exc)) from exc
         except BackendUnavailable as exc:
             raise ImageJobError('backend_unavailable', 'ComfyUI is unavailable for generation') from exc
 
@@ -120,7 +127,13 @@ class ImageJobs:
         row = self.store.find(canonical_task_id(task_id))
         if row is None:
             raise ImageJobError('task_not_found', 'Image task was not found')
-        return self._public(row)
+        result = self._public(row)
+        if (self.environment is not None and row['prompt_id']
+                and row['state'] in ('submitting', 'queued', 'running', 'submission_uncertain')):
+            error = self.environment.external_error(prompt_id=row['prompt_id'])
+            if error is not None:
+                result['environment_error'] = error
+        return result
 
     def result(self, task_id, *, include_created=False):
         row = self.store.result(canonical_task_id(task_id))
@@ -150,6 +163,18 @@ class ImageJobs:
 
     def _submit_pending(self, job):
         task_id = job['task_id']
+        try:
+            if self.environment is not None:
+                self.environment.require_dispatch()
+            if self.wait_for_environment:
+                self.api.runtime.require_ready(self.readiness)
+        except ExternalGpuBusy as exc:
+            self._finish(task_id, 'failed', exc.code)
+            return
+        except BackendUnavailable:
+            if time.time() - job['created'] >= self.reconcile_seconds:
+                self._finish(task_id, 'failed', 'backend_unavailable')
+            return
         request = json.loads(job['request'])
         backend_id = str(uuid.uuid4())
         seed = int(request['seed']) if request['seed'] is not None else 0
@@ -169,13 +194,23 @@ class ImageJobs:
                         raise ValueError('Saved references are incomplete')
                 self.api.submit(workflow, effective, task_id=backend_id, readiness=self._admission_ready,
                                 _edit_seed_exclusions=excluded,
+                                check_dispatch=self.environment.require_dispatch if self.environment is not None else None,
                                 before_prompt=lambda prompt_id: self._before_prompt(task_id, backend_id, prompt_id))
+        except ExternalGpuBusy as exc:
+            self._finish(task_id, 'failed', exc.code)
+            return
         except H3ImageUnavailable as exc:
             LOG.warning('H3 Image preflight failed for %s: %s', task_id, exc)
             self._finish(task_id, 'failed', 'h3_image_unavailable')
             return
-        except BackendUnavailable:
-            self._finish(task_id, 'failed', 'backend_unavailable')
+        except BackendUnavailable as exc:
+            if ((self.wait_for_environment or isinstance(exc, ThermalPaused)) and not self.store.prompt_id(task_id)
+                    and time.time() - job['created'] < self.reconcile_seconds):
+                self.api.abandon_unsubmitted(backend_id)
+                self._release_pin(backend_id)
+                self.store.restore_pending(task_id)
+            else:
+                self._finish(task_id, 'failed', 'backend_unavailable')
             return
         except (ValueError, OSError, RuntimeError):
             # The durable marker differentiates an attempted POST from preparation.
@@ -240,7 +275,8 @@ class ImageJobs:
             self.store.restore_pending(task_id)
             return
         try:
-            state = self.api.status(job['backend_id'])['state']
+            observed = self.api.status(job['backend_id'])
+            state = observed['state']
         except FileNotFoundError:
             self._record_state(task_id, 'submission_uncertain', 'submission_uncertain')
             return
@@ -264,7 +300,7 @@ class ImageJobs:
             except (OSError, RuntimeError):
                 self._retry_collect(task_id)
         elif state in ('failed', 'cancelled', 'interrupted_by_restart'):
-            self._finish(task_id, 'failed', state if state != 'failed' else 'generation_failed')
+            self._finish(task_id, 'failed', observed.get('error_code') or (state if state != 'failed' else 'generation_failed'))
         elif state in ('queued', 'running'):
             self._record_state(task_id, state)
         else:

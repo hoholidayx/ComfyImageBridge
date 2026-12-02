@@ -137,14 +137,21 @@ def _temperatures(hwmon):
     return values
 
 
+def memory():
+    rows = dict(re.findall(r'^(\w+):\s+(\d+)\s+kB', _text('/proc/meminfo') or '', re.MULTILINE))
+    total = int(rows['MemTotal']) * 1024 if 'MemTotal' in rows else None
+    available = int(rows['MemAvailable']) * 1024 if 'MemAvailable' in rows else None
+    return {'total_bytes': total, 'available_bytes': available,
+            'used_percent': 100 * (total - available) / total if total and available is not None else None}
+
+
 class CpuSampler:
     def __init__(self):
         self._previous = None
 
     def sample(self):
         result = {'status': 'unknown', 'observed_at': _now(), 'utilization_percent': None,
-                  'logical_cpus': os.cpu_count(), 'load_average': None, 'temperatures': [],
-                  'memory': {'total_bytes': None, 'available_bytes': None, 'used_percent': None}}
+                  'logical_cpus': os.cpu_count(), 'load_average': None, 'temperatures': [], 'memory': memory()}
         try:
             result['load_average'] = list(os.getloadavg())
         except OSError:
@@ -162,14 +169,6 @@ class CpuSampler:
                 self._previous = current
             except (ValueError, IndexError):
                 pass
-        memory = _text('/proc/meminfo')
-        if memory:
-            rows = dict(re.findall(r'^(\w+):\s+(\d+)\s+kB', memory, re.MULTILINE))
-            total = int(rows['MemTotal']) * 1024 if 'MemTotal' in rows else None
-            available = int(rows['MemAvailable']) * 1024 if 'MemAvailable' in rows else None
-            result['memory'] = {'total_bytes': total, 'available_bytes': available,
-                                'used_percent': 100 * (total - available) / total
-                                if total and available is not None else None}
         for hwmon in sorted(Path('/sys/class/hwmon').glob('hwmon*')):
             if _text(hwmon / 'name') in ('k10temp', 'coretemp', 'zenpower', 'k8temp'):
                 result['temperatures'].extend(_temperatures(hwmon))
@@ -220,17 +219,29 @@ def _rocm_records(payload):
     return result
 
 
+def _amd_display_devices():
+    for device in sorted(Path('/sys/bus/pci/devices').glob('*')):
+        if _text(device / 'vendor') == '0x1002' and (_text(device / 'class') or '').startswith('0x03'):
+            yield device
+
+
+def _driver(device):
+    try:
+        return (device / 'driver').resolve(strict=True).name
+    except OSError:
+        return None
+
+
+def _utilization(device):
+    use = _number(_text(device / 'gpu_busy_percent'))
+    return use if use is not None and 0 <= use <= 100 else None
+
+
 def _collect_gpu(lock_fd, identity_path, deadline):
     gpus = []
-    for device in sorted(Path('/sys/bus/pci/devices').glob('*')):
-        if _text(device / 'vendor') != '0x1002' or not (_text(device / 'class') or '').startswith('0x03'):
-            continue
-        try:
-            driver = (device / 'driver').resolve(strict=True).name
-        except OSError:
-            driver = None
-        gpu = {'pci': device.name.lower(), 'driver': driver, 'temperatures': [],
-               'utilization_percent': None, 'vram_used_bytes': None, 'vram_total_bytes': None,
+    for device in _amd_display_devices():
+        gpu = {'pci': device.name.lower(), 'driver': _driver(device), 'temperatures': [],
+               'utilization_percent': _utilization(device), 'vram_used_bytes': None, 'vram_total_bytes': None,
                'kfd_present': Path('/dev/kfd').exists(), 'sources': [],
                'runtime_status': _text(device / 'power/runtime_status'),
                'power_watts': None, 'power_sensor': None}
@@ -243,8 +254,6 @@ def _collect_gpu(lock_fd, identity_path, deadline):
                         gpu['power_watts'] = power / 1_000_000
                         gpu['power_sensor'] = sensor
                         break
-        use = _number(_text(device / 'gpu_busy_percent'))
-        gpu['utilization_percent'] = use if use is not None and 0 <= use <= 100 else None
         gpu['vram_used_bytes'] = _integer(_text(device / 'mem_info_vram_used'))
         gpu['vram_total_bytes'] = _integer(_text(device / 'mem_info_vram_total'))
         gpu['sources'].append('sysfs')
@@ -303,7 +312,64 @@ def _collect_gpu(lock_fd, identity_path, deadline):
     return result
 
 
-def gpu_probe(root, timeout_seconds=5, allow_during_restore=False):
+def _idle_window(pci, deadline):
+    device = Path('/sys/bus/pci/devices') / pci
+    if _driver(device) != 'amdgpu' or not Path('/dev/kfd').exists():
+        return {'status': 'unknown', 'error': 'Target AMD GPU or ROCm compute device is unavailable'}
+    idle_samples = busy_samples = 0
+    for index in range(5):
+        if index:
+            time.sleep(1)
+        if time.monotonic() >= deadline:
+            return {'status': 'unknown', 'error': 'The GPU idle window exceeded its time budget'}
+        use = _utilization(device)
+        if use is None:
+            return {'status': 'unknown', 'error': 'Target GPU utilization is unavailable'}
+        if use > 0:
+            idle_samples = 0
+            busy_samples += 1
+            if busy_samples == 2:
+                return {'status': 'busy', 'utilization_percent': use}
+        else:
+            busy_samples = 0
+            idle_samples += 1
+            if idle_samples == 3:
+                return {'status': 'idle', 'utilization_percent': 0}
+    return {'status': 'unknown', 'error': 'The target GPU did not provide a stable idle or busy window'}
+
+
+def _environment_readings(pci, lock_fd, identity_path, deadline):
+    from comfy_workflow_api.operations.hardware.gpu_activity import amd_smi_clients, drm_clients
+
+    cards = [device for device in _amd_display_devices()
+             if (not pci or device.name.lower() == pci) and _driver(device) == 'amdgpu']
+    if len(cards) != 1:
+        return {'target': None, 'clients': []}
+    device = cards[0]
+    pci = device.name.lower()
+    use = _utilization(device)
+    busy_confirmed = False
+    if use and time.monotonic() + .35 < deadline:
+        time.sleep(.25)
+        busy_confirmed = bool(_utilization(device))
+    target = {'pci': pci, 'driver': 'amdgpu', 'utilization_percent': use,
+              'busy_confirmed': busy_confirmed, 'kfd_present': Path('/dev/kfd').exists()}
+    clients = drm_clients(pci, min(deadline - 0.15, time.monotonic() + 1.5))
+    executable = shutil.which('amd-smi')
+    budget = min(1, deadline - time.monotonic() - 0.1)
+    if executable and budget > 0 and hasattr(time, 'CLOCK_BOOTTIME'):
+        before_ticks = int(time.clock_gettime(time.CLOCK_BOOTTIME) * os.sysconf('SC_CLK_TCK'))
+        try:
+            query = _bounded_command([executable, 'process', '--gpu', pci, '--json'], budget,
+                                     pass_fds=(lock_fd,), identity_path=identity_path)
+            if not query['timed_out'] and query['returncode'] == 0:
+                clients.extend(amd_smi_clients(json.loads(query['stdout']), before_ticks))
+        except (OSError, ValueError):
+            pass  # DRM evidence remains usable when the optional tool is unavailable.
+    return {'target': target, 'clients': clients}
+
+
+def gpu_probe(root, timeout_seconds=5, allow_during_restore=False, *, mode='health', pci=None):
     from ...settings import load_settings
     from ..power.gate import gpu_probe_block_reason
     observed = _now()
@@ -314,14 +380,16 @@ def gpu_probe(root, timeout_seconds=5, allow_during_restore=False):
                 'error': 'GPU probe paused: ' + phase}
     home = data / 'hardware-probe'
     home.mkdir(parents=True, exist_ok=True)
-    lock_fd = os.open(home / 'gpu.lock', os.O_CREAT | os.O_RDWR, 0o600)
+    channel = 'thermal' if mode == 'thermal' else 'gpu'
+    lock_fd = os.open(home / (channel + '.lock'), os.O_CREAT | os.O_RDWR, 0o600)
+    process_path = home / (channel + '-process.json')
     process = None
     try:
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             try:
-                previous = _read_json(home / 'gpu-process.json')
+                previous = _read_json(process_path)
             except (OSError, ValueError):
                 previous = {}
             return {'status': 'unknown', 'observed_at': observed, 'gpus': [],
@@ -335,9 +403,12 @@ def gpu_probe(root, timeout_seconds=5, allow_during_restore=False):
         budget = max(0.05, min(5.0, float(timeout_seconds)))
         deadline = time.monotonic() + budget
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-            process = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), '--gpu-helper',
-                                        str(lock_fd), str(home / 'gpu-process.json'), str(deadline),
-                                        str(int(bool(allow_during_restore)))],
+            command = [sys.executable, str(Path(__file__).resolve()), '--gpu-helper',
+                       str(lock_fd), str(process_path), str(deadline),
+                       str(int(bool(allow_during_restore)))]
+            if mode != 'health':
+                command.extend((mode, pci or ''))
+            process = subprocess.Popen(command,
                                        stdin=subprocess.DEVNULL, stdout=out, stderr=err,
                                        start_new_session=True, pass_fds=(lock_fd,))
             os.close(lock_fd)
@@ -449,8 +520,19 @@ def _helper_main():
         return
     _write_json(path, {'helper': _identity(os.getpid()), 'pgid': os.getpgrp(),
                        'boot_id': _boot_id(), 'command': sys.argv, 'observed_at': _now()})
-    print(json.dumps(_collect_gpu(lock_fd, path, deadline)), flush=True)
+    mode, pci = sys.argv[6:] if len(sys.argv) == 8 else ('health', None)
+    if mode == 'idle':
+        result = _idle_window(pci, deadline) if pci and _PCI.fullmatch(pci) else {'status': 'unknown'}
+    elif mode == 'thermal':
+        from comfy_workflow_api.operations.hardware.thermal_guard import sample
+
+        result = sample(pci or None) if not pci or _PCI.fullmatch(pci) else {}
+    elif mode == 'environment':
+        result = _environment_readings(pci, lock_fd, path, deadline)
+    else:
+        result = _collect_gpu(lock_fd, path, deadline)
+    print(json.dumps(result), flush=True)
 
 
-if __name__ == '__main__' and len(sys.argv) == 6 and sys.argv[1] == '--gpu-helper':
+if __name__ == '__main__' and len(sys.argv) in (6, 8) and sys.argv[1] == '--gpu-helper':
     _helper_main()

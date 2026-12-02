@@ -3,7 +3,8 @@ from contextlib import contextmanager
 import uuid
 
 from ..backend import BackendUnavailable
-from .comfyui import admission, readiness
+from .comfyui import admission, readiness, thermal_monitor
+from .comfyui.readiness import managed_url
 from .power import gate, guard
 
 
@@ -24,10 +25,19 @@ class UbuntuGenerationRuntime:
     @contextmanager
     def submitting(self, task_id, readiness):
         operation = str(uuid.uuid4())
-        with admission.submission(self.backend, task_id, operation, readiness) as instance:
+
+        def ready_for_dispatch(instance):
+            if instance and managed_url(self.backend):
+                thermal_monitor.require_dispatch(self.backend.data)
+            return readiness(instance) if readiness is not None else True
+
+        with admission.submission(self.backend, task_id, operation, ready_for_dispatch) as instance:
             with guard.hold(self.backend, operation_id=operation, task_id=task_id,
                             service_instance_id=instance, purpose='submit'):
                 yield instance
+
+    def protect_prompt(self, kind, task_id, prompt_id, instance):
+        thermal_monitor.register(self.backend, kind, task_id, prompt_id, instance)
 
     def fetching(self, task_id):
         return guard.hold(self.backend, task_id=task_id,

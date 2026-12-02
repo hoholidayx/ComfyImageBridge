@@ -185,7 +185,11 @@ def main():
     args = parser.parse_args()
     os.umask(0o077)
     try:
-        result = WorkerControl(args.root).run(args.action)
+        control = WorkerControl(args.root)
+        result = control.run(args.action)
+        if args.action == 'status':
+            from ..environment_monitor import environment_status
+            result['environment'] = environment_status(control.data)
     except (OSError, RuntimeError, ValueError) as exc:
         print(json.dumps({'error': str(exc)}), file=sys.stderr)
         return 1

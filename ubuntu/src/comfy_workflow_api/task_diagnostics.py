@@ -3,6 +3,17 @@ from datetime import datetime
 from .storage import now, read_json
 
 TERMINAL = frozenset(('completed', 'failed', 'cancelled', 'interrupted_by_restart'))
+THERMAL_STOP = 'thermal_stop'
+
+
+def thermal_interruption(scope, prompt_id, instance):
+    """Attribute backend-confirmed interruption to an attempted, bound thermal stop."""
+    try:
+        decision = read_json(scope / 'thermal-stop.json')
+        return (decision['state'] == 'attempted' and decision['prompt_id'] == prompt_id
+                and instance is not None and decision['service_instance_id'] == instance)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def seconds(start, end=None):

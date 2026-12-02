@@ -6,12 +6,14 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import uuid
 
 from comfy_workflow_api import APIError, WorkflowAPI
+from comfy_workflow_api.backend import ExternalGpuBusy
 from comfy_workflow_api.image_jobs import ImageJobError, ImageJobs
-from comfy_workflow_api.storage import write_json
+from comfy_workflow_api.operations.environment_monitor import EnvironmentView
+from comfy_workflow_api.storage import read_json, write_json
 
 from support.fixtures import FakeComfyUI, PALETTE, ROBOT, ROOT
 
@@ -45,6 +47,74 @@ class ImageJobsTest(unittest.TestCase):
         task_id = str(uuid.uuid4())
         self.jobs.submit(task_id, 'A geometric robot', **kwargs)
         return task_id
+
+    def test_auto_start_admission_persists_while_backend_is_unready(self):
+        self.ready = False
+        self.jobs = ImageJobs(self.api, lambda: self.ready, wait_for_environment=True)
+        task_id = self.submit()
+        self.jobs.tick()
+        self.assertEqual(self.jobs.status(task_id)['state'], 'pending')
+        self.assertEqual(self.client.posts, [])
+        self.ready = True
+        self.jobs.tick()
+        self.assertEqual(self.jobs.status(task_id)['state'], 'queued')
+        self.assertEqual(len(self.client.posts), 1)
+
+    def test_idle_wait_timeout_ends_an_image_that_never_dispatched(self):
+        self.ready = False
+        self.jobs = ImageJobs(self.api, lambda: self.ready, wait_for_environment=True)
+        task_id = self.submit()
+        with self.jobs.store.transaction() as db:
+            db.execute('UPDATE jobs SET created=0 WHERE task_id=?', (task_id,))
+        self.jobs.tick()
+        self.assertEqual(self.jobs.status(task_id),
+                         {'task_id': task_id, 'state': 'failed', 'error_code': 'backend_unavailable'})
+        self.assertEqual(self.client.posts, [])
+
+    def test_external_activity_after_preparation_fails_without_a_prompt_attempt(self):
+        environment = Mock()
+        environment.require_dispatch.side_effect = [None, ExternalGpuBusy()]
+        self.jobs = ImageJobs(self.api, lambda: self.ready, environment=environment)
+        task_id = self.submit()
+        self.jobs.tick()
+        self.assertEqual(self.jobs.status(task_id),
+                         {'task_id': task_id, 'state': 'failed', 'error_code': ExternalGpuBusy.code})
+        self.assertIsNone(self.jobs.store.prompt_id(task_id))
+        self.assertEqual(self.client.posts, [])
+
+    def test_cooling_defers_a_new_image_and_confirmed_interruption_reaches_the_queue(self):
+        service = self.api.data / 'comfyui-service'
+        write_json(service / 'state.json', {'service_instance_id': 'instance'})
+        thermal = service / 'thermal/state.json'
+        write_json(thermal, {'cooling': True})
+        self.jobs = ImageJobs(self.api, lambda: self.ready, environment=EnvironmentView(self.api.data))
+        task_id = self.submit()
+        self.jobs.tick()
+        self.assertEqual(self.jobs.status(task_id)['state'], 'pending')
+        self.assertEqual(self.client.posts, [])
+        write_json(thermal, {'cooling': False})
+        self.jobs.tick()
+        scope, = (self.api.data / 'runs').glob('*')
+        prompt = read_json(scope / 'task.json')['prompt_id']
+        write_json(scope / 'thermal-stop.json', {'state': 'attempted', 'prompt_id': prompt,
+                                                  'service_instance_id': 'instance'})
+        self.client.histories[prompt] = {'status': {'messages': [['execution_interrupted', {}]]}}
+        self.jobs.tick()
+        self.assertEqual(self.jobs.status(task_id)['error_code'], 'thermal_stop')
+        self.assertEqual(len(self.client.posts), 1)
+
+    def test_completion_wins_if_thermal_stop_races_with_result(self):
+        write_json(self.api.data / 'comfyui-service/state.json', {'service_instance_id': 'instance'})
+        task_id = self.submit()
+        self.jobs.tick()
+        scope, = (self.api.data / 'runs').glob('*')
+        prompt = read_json(scope / 'task.json')['prompt_id']
+        write_json(scope / 'thermal-stop.json', {'state': 'attempted', 'prompt_id': prompt,
+                                                  'service_instance_id': 'instance'})
+        self.client.complete()
+        self.jobs.tick()
+        self.assertEqual(self.jobs.status(task_id)['state'], 'completed')
+        self.assertEqual(self.jobs.result(task_id)[1], ROBOT)
 
     def test_optional_sleep_guard_allows_submission_and_png_without_a_desktop(self):
         self.api.settings['sleep_guard']['enabled'] = True

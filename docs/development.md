@@ -37,9 +37,10 @@ uv run --project ubuntu --locked --extra mcp python ubuntu/scripts/check.py
 | SDK 与 CLI | `api.py`、`cli.py` |
 | 运行时接口与 Ubuntu 实现 | `backend.py`、`operations/runtime.py` |
 | Bridge 监听与启停 | `operations/bridge/` |
-| ComfyUI 管理器、准入、就绪与烟测 | `operations/comfyui/` |
+| Bridge 环境观测和 ComfyUI 生命周期规则 | `operations/environment_monitor.py` |
+| ComfyUI 管理器、准入、就绪、烟测和任务温控 | `operations/comfyui/` |
 | 睡眠门禁、恢复与防睡眠 | `operations/power/` |
-| 探测、告警事件、SMTP 与温控 | `operations/hardware/` |
+| 硬件采样、温控条件、独立硬件告警和 SMTP | `operations/hardware/` |
 | 周期清理和日志轮转 | `operations/maintenance/` |
 
 表中 Python 模块路径从 `ubuntu/src/comfy_workflow_api/` 起算。`ubuntu/scripts/` 提供现有管理入口，root systemd 协调器独立安装。测试在 `ubuntu/tests/` 内按 `gateway/`、`qwen_uni/`、`h3_image/`、`h3_omni/` 和 `operations/` 分组，替身与合成素材加载器位于 `support/`。原检查命令会递归运行各组。依赖方向和提交时序见[架构说明](architecture.md#生图与-ubuntu-运维的边界)。

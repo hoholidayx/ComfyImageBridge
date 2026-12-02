@@ -8,9 +8,16 @@ from threading import Event
 
 from ..api import WorkflowAPI
 from ..operations.bridge.worker_control import WorkerControl
+from ..operations.environment_monitor import EnvironmentMonitor, EnvironmentView
 from ..operations.maintenance.cleanup import automatic_cleanup
+from ..operations.process_identity import identity
 from ..settings import bridge_base_url, load_settings, module_root
 from ..workflows.image_jobs.service import ImageJobs, worker_lock
+
+
+def image_queue(api):
+    return ImageJobs(api, environment=EnvironmentView(api.data),
+                     wait_for_environment=api.settings['environment_monitor']['auto_start'])
 
 
 def native_queue(api):
@@ -20,7 +27,10 @@ def native_queue(api):
     from ..workflows.h3_omni.multiref import OmniMultirefRunner
     from ..workflows.h3_omni.runner import OmniRunner
 
-    return Jobs(api.data, [OmniRunner(api), OmniMultirefRunner(api)], api.settings['gateway']['max_pending_tasks'])
+    wait = api.settings['wait_timeout'] if api.settings['environment_monitor']['auto_start'] else None
+    return Jobs(api.data, [OmniRunner(api), OmniMultirefRunner(api)], api.settings['gateway']['max_pending_tasks'],
+                environment=EnvironmentView(api.data), environment_timeout=wait,
+                thermal_timeout=api.settings['wait_timeout'])
 
 
 def run_worker(root, stop):
@@ -30,21 +40,27 @@ def run_worker(root, stop):
     with worker_lock(control.lock_file.parent):
         control.record('starting')
         api = WorkflowAPI(root=root, base_url=base_url)
-        images = ImageJobs(api)
+        images = image_queue(api)
         native = native_queue(api)
-        tick = None
-        if native is not None:
-            from .dispatch import dispatch_tick
-            tick = partial(dispatch_tick, images, native)
+        from .dispatch import dispatch_tick
+        tick = partial(dispatch_tick, images, native)
+
+        def pending():
+            times = [images.store.latest_pending_created()]
+            if native is not None:
+                times.append(native.store.latest_pending_created())
+            return max((created for created in times if created is not None), default=None)
 
         @contextmanager
         def lifespan():
             with automatic_cleanup(api):
+                monitor = EnvironmentMonitor(api, identity(os.getpid()), pending)
                 control.record('stopping' if stop.is_set() else 'running')
-                try:
-                    yield
-                finally:
-                    control.record('stopping')
+                with monitor.running():
+                    try:
+                        yield
+                    finally:
+                        control.record('stopping')
 
         images.run_locked(stop, worker_lifespan=lifespan, tick=tick)
 

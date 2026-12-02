@@ -7,11 +7,13 @@ import time
 import urllib.parse
 import uuid
 
+from ...backend import BackendUnavailable
 from ...client import APIError, png_size
 from ...compiler import compile_graph
 from .readiness import instance_id, queue_ids, resume_evidence, same_resume
 from ...snapshots import read_snapshot
 from ...storage import is_job_id, now, read_json, write_json
+from ...task_diagnostics import THERMAL_STOP, thermal_interruption
 
 
 def prune_probes(home, outputs, active, keep=10):
@@ -65,7 +67,7 @@ def _probe_read(client, state_file, path, receipt, folder, deadline, **kwargs):
             time.sleep(.25)
 
 
-def run_probe(*, root, data, comfy_dir, client, status, cold=False):
+def run_probe(*, root, data, comfy_dir, client, status, cold=False, protect=None):
     state_file = data/'state.json'
     probe_read = partial(_probe_read, client, state_file)
     current = status()
@@ -88,10 +90,18 @@ def run_probe(*, root, data, comfy_dir, client, status, cold=False):
     receipt = {'probe_id':probe_id, 'prompt_id':prompt_id, 'service_instance_id': current['service_instance_id'],
                'resume_id':current['resume']['resume_id'], 'snapshot':manifest,
                'request':request, 'created_at':now(), 'deadline_seconds':120 if cold else 30, 'cold':cold,
-               'success':False, 'submission_uncertain':True}
+               'success':False, 'submission_uncertain':False}
     write_json(folder/'prompt.json', graph)
-    write_json(folder/'receipt.json', receipt)  # Persist ID before POST, never retry.
+    write_json(folder/'receipt.json', receipt)
     try:
+        if protect is not None:
+            try:
+                protect(probe_id, prompt_id, receipt['service_instance_id'])
+            except BackendUnavailable as exc:
+                receipt.update(error_code=getattr(exc, 'code', 'backend_unavailable'), failure_kind='runtime_admission')
+                raise
+        receipt['submission_uncertain'] = True
+        write_json(folder/'receipt.json', receipt)  # Persist the uncertain outcome before POST, never retry.
         result = client.request('/prompt','POST', {'prompt':graph,'client_id':probe_id,'prompt_id':prompt_id})
         if result.get('node_errors') or result.get('prompt_id') != prompt_id:
             raise ValueError('Smoke graph rejected: '+str(result))
@@ -106,13 +116,19 @@ def run_probe(*, root, data, comfy_dir, client, status, cold=False):
             item = probe_read('/history/'+prompt_id, receipt, folder, deadline).get(prompt_id)
             if item:
                 write_json(folder/'history.json', item)
-                messages = item.get('status', {}).get('messages', [])
+                execution = item.get('status', {})
+                messages = execution.get('messages', [])
+                if (execution.get('status_str') != 'success'
+                        and any(event and event[0] == 'execution_interrupted' for event in messages)
+                        and thermal_interruption(folder, prompt_id, receipt['service_instance_id'])):
+                    receipt['error_code'] = THERMAL_STOP
+                    raise RuntimeError('ComfyUI thermal protection stopped the render verification')
                 cached = [node for kind, data in messages if kind == 'execution_cached' for node in data.get('nodes', [])]
                 if '458' in cached:
                     raise RuntimeError('Sampler was cached; smoke does not prove GPU execution')
-                if item.get('status', {}).get('status_str') == 'error':
+                if execution.get('status_str') == 'error':
                     raise RuntimeError('Smoke execution failed; see history')
-                if item.get('status', {}).get('completed'):
+                if execution.get('completed'):
                     duration = execution_seconds(item)
                     duration = duration if duration is not None else time.monotonic()-(started if started is not None else queued_at)
                     if duration > receipt['deadline_seconds']:
@@ -167,7 +183,8 @@ def run_probe(*, root, data, comfy_dir, client, status, cold=False):
             time.sleep(.25)
     except Exception as exc:
         configuration_failure = isinstance(exc, (ValueError, FileNotFoundError)) or (isinstance(exc, APIError) and 400 <= exc.status < 500)
-        receipt.update(error=str(exc), failed_at=now(), failure_kind='configuration' if configuration_failure else 'execution_or_unknown')
+        receipt.setdefault('failure_kind', 'configuration' if configuration_failure else 'execution_or_unknown')
+        receipt.update(error=str(exc), failed_at=now())
     try:
         state = read_json(state_file)
         same_instance = instance_id(state) == receipt['service_instance_id']

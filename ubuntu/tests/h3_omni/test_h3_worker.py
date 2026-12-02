@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from comfy_workflow_api.storage import read_json, write_json
+from comfy_workflow_api.storage import read_json, try_file_lock, write_json
 from comfy_workflow_api.workflows.h3_omni.compiler import compile_graph, snapshot
 
 
@@ -28,6 +28,23 @@ class OmniSnapshotTests(unittest.TestCase):
 
 @unittest.skipUnless(find_spec('mcp') is not None, 'requires the optional mcp extra')
 class OmniWorkerTests(unittest.TestCase):
+    def test_thermal_stop_is_attributed_to_the_bound_running_prompt(self):
+        from comfy_workflow_api.workflows.h3_omni.runner import OmniRunner
+
+        task_id = str(uuid4())
+        with tempfile.TemporaryDirectory() as directory:
+            api = Mock()
+            api.data = Path(directory)
+            api.settings = {'omni': {'gpu_pci': '0000:03:00.0'}}
+            runner = OmniRunner(api)
+            scope = runner.scope(task_id)
+            write_json(scope / 'receipt.json', {'state': 'running', 'prompt_id': task_id, 'service_instance_id': 'instance'})
+            write_json(scope / 'thermal-stop.json',
+                       {'state': 'attempted', 'prompt_id': task_id, 'service_instance_id': 'instance'})
+            api.client.request.return_value = {task_id: {'status': {'messages': [['execution_interrupted', {}]]}}}
+            self.assertEqual(runner.status(task_id)['error_code'], 'thermal_stop')
+            api.client.request.assert_called_once_with('/history/' + task_id, timeout=3)
+
     def test_lost_submission_response_reconciles_once(self):
         from comfy_workflow_api.workflows.h3_omni.runner import OmniRunner
 
@@ -37,20 +54,23 @@ class OmniWorkerTests(unittest.TestCase):
             api = Mock()
             api.data = root
             api.settings = {'omni': {'gpu_pci': '0000:03:00.0'}, 'wait_timeout': 1}
-            api.runtime.submitting.side_effect = lambda *args: nullcontext()
+            api.runtime.submitting.side_effect = lambda *args: nullcontext('instance')
             runner = OmniRunner(api)
             runner.pci = root / 'pci'
             runner.pci.mkdir()
             (runner.pci / 'mem_info_vram_total').write_text('24000')
             used = runner.pci / 'mem_info_vram_used'
             used.write_text('7000')
-            runner._require_ready = Mock(return_value={'MemAvailable': 2**30})
+            runner._require_ready = Mock()
             runner.client.upload.side_effect = lambda source, task, name, namespace: f'{namespace}/{task}/{name}.png'
             source = b'fixture'
             filename = sha256(source).hexdigest() + '.png'
             scope = runner.scope(task_id)
             scope.mkdir()
             (scope / filename).write_bytes(source)
+            submission_lock = root / 'submission.lock'
+            history_checks = 0
+            unlocked_during_prompt = []
             graph = {'92': {}}
             write_json(scope / 'graph.json', graph)
             write_json(scope / 'receipt.json', {
@@ -59,24 +79,37 @@ class OmniWorkerTests(unittest.TestCase):
             })
 
             def request(path, method='GET', body=None, **options):
+                nonlocal history_checks
                 if path.startswith('/view?'):
                     return source
                 if path == '/prompt':
                     self.assertFalse((scope / 'resources.json').exists())
+                    with try_file_lock(submission_lock) as contender:
+                        unlocked_during_prompt.append(contender is not None)
                     used.write_text('17000')
                     raise TimeoutError('ack lost after enqueue')
                 if path.startswith('/history/'):
+                    with try_file_lock(submission_lock) as contender:
+                        self.assertIsNotNone(contender)
+                    history_checks += 1
+                    if history_checks == 1:
+                        return {}
                     return {task_id: {'status': {'status_str': 'success', 'completed': True}, 'outputs': {'92': {'videos': [
                         {'type': 'output', 'subfolder': f'video/comfy-bridge-omni/{task_id}', 'filename': 'clip_001.mp4'},
                     ]}}}}
+                if path == '/queue':
+                    return {'queue_running': [[0, 'different-task']], 'queue_pending': [[1, task_id]]}
                 raise AssertionError(path)
 
             runner.client.request.side_effect = request
-            with patch('comfy_workflow_api.operations.hardware.thermal_guard.sample', return_value={
-                'monotonic_s': 0, 'temperatures': {'junction': 60, 'edge': 50}, 'thermal_fresh': True,
-                'MemAvailable': 2**30,
-            }):
-                runner.worker(task_id)
+            with patch('comfy_workflow_api.operations.hardware.probe._text', return_value='MemAvailable: 1048576 kB\n'), \
+                 patch('comfy_workflow_api.workflows.h3_omni.runner.Thread') as sampler, \
+                 try_file_lock(submission_lock) as slot:
+                sampler.return_value.ident = None
+                runner.worker(task_id, slot)
+            sampler.return_value.start.assert_not_called()
+            api.runtime.protect_prompt.assert_called_once_with('omni', task_id, task_id, 'instance')
+            self.assertEqual(unlocked_during_prompt, [False])
             self.assertEqual(runner.status(task_id)['state'], 'collecting')
             self.assertEqual(sum(call.args[0] == '/prompt' for call in runner.client.request.call_args_list), 1)
             resources = read_json(scope / 'resources.json')

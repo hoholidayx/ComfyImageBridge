@@ -44,9 +44,9 @@ max_total_image_pixels = 48_000_000
 
 构建后的离线验收运行 `ubuntu/.venv/bin/python ubuntu/scripts/check.py`。人员确认原 ComfyUI 就绪后，用 `ubuntu/scripts/mcp-service.sh` 管理 HTTP，用 `ubuntu/scripts/bridge-worker.sh` 管理 Qwen/H3 共享 worker。两者均支持 `start`、`status`、`stop`、`restart`。切换版本前处理在途任务，CLI 指定所检出的 `ubuntu/` 为 `--root`。使用 `scripts/comfyui-service.sh status` 复核渲染就绪。[共享 worker 与切换](mcp.md#共享-worker-与切换)
 
-Omni 依赖目标 ComfyUI 已装的对应节点与模型权重、可读 AMD 温控和任务级取消。取片使用现有 `ffprobe`，缺少时使用配置中 ComfyUI 环境自带的 PyAV。包的依赖、工作流和代码从同一检出生成。
+Omni 依赖目标 ComfyUI 已装的对应节点与模型权重。对目标 AMD GPU，用只读传感器校验热点和风扇 PWM，并核对 ComfyUI 的任务级取消接口。取片使用现有 `ffprobe`，缺少时使用配置中 ComfyUI 环境自带的 PyAV。包的依赖、工作流和代码从同一检出生成。[任务温控](../ubuntu/README.md#任务温控)
 
-H3 执行守护从本机记录资源读数，并在收尾时写入 `<data_dir>/omni-runs/<task_id>/resources.json`。`vram_before_bytes` 为提交前显存用量，`vram_peak_bytes` 为观测峰值，`vram_total_bytes` 为显存容量，`mem_available_min_bytes` 为系统可用内存低点，`vram_sample_count` 为有效显存采样数。采样约每秒一次，峰值与计数包含有效基线，缺失的读数记为 `null`。摘要供运维比较冷启动、热运行和模型切换，派发与温控沿用现有准入规则。
+H3 派发后由 ComfyUI 管理执行队列，由 Bridge Monitor 提供任务温控。执行子进程确认本任务运行后约每秒做一次独立资源采样，收尾时写入 `<data_dir>/omni-runs/<task_id>/resources.json`。`vram_before_bytes` 为提交前显存用量，`vram_peak_bytes` 为观测峰值，`vram_total_bytes` 为显存容量，`mem_available_min_bytes` 为系统可用内存低点，`vram_sample_count` 为有效显存采样数。峰值与计数包含提交前的有效基线，缺失的读数记为 `null`。[任务温控](../ubuntu/README.md#任务温控)
 
 ## 请求与恢复
 
@@ -104,3 +104,7 @@ H3 执行守护从本机记录资源读数，并在收尾时写入 `<data_dir>/o
 | `GET /api/v1/jobs/{id}/result` | 取回 MP4 文件流。响应带 `X-Content-SHA256`，任务回执的 `result` 带字节数和哈希。 |
 
 Bridge 按同一任务 ID 恢复。调用方断连后查询原 ID 或原幂等键。ComfyUI 明确拒绝校验时任务为 `failed/prompt_rejected`。提交状态不确定时观察原 prompt 的队列或历史，客户端可按原任务继续查。媒体转存和分镜归属由调用方处理。
+
+确认外部 GPU 活动后，新请求返回 `503 external_gpu_busy`。仍在 Bridge 等待派发的任务保存为 `failed/external_gpu_busy`。已交给 ComfyUI 的任务继续执行，单任务查询在占用证据有效时附带 `environment_error` 的 `code` 和 `observed_at`。后端尚未就绪时可在 Bridge 队列等待，启用按需启动的部署使用 `wait_timeout` 作为环境等待上限。
+
+温控降温等待期间，新任务保持 `queued`，并可见 `thermal_cooldown`。确认温控中断的任务为 `failed/thermal_stop`。取消结果不确定时沿用原 ID 续查，在中断前已成功的成片仍可取回。

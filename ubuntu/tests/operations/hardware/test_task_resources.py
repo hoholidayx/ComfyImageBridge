@@ -2,8 +2,9 @@ from pathlib import Path
 import stat
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from comfy_workflow_api.operations.hardware.task_resources import TaskResources
+from comfy_workflow_api.operations.hardware import task_resources
 from comfy_workflow_api.storage import read_json
 
 
@@ -16,7 +17,7 @@ class TaskResourceTests(unittest.TestCase):
         self.scope = self.root / 'task'
         self.pci.mkdir()
         self.scope.mkdir()
-        self.resources = TaskResources(self.pci)
+        self.resources = task_resources.TaskResources(self.pci)
 
     def observe(self, used, total, memory, *, before_submit=False):
         for key, value in (('used', used), ('total', total)):
@@ -25,7 +26,8 @@ class TaskResourceTests(unittest.TestCase):
                 path.unlink(missing_ok=True)
             else:
                 path.write_text(str(value))
-        self.resources.observe({'MemAvailable': memory}, before_submit=before_submit)
+        with patch.object(task_resources, 'memory', return_value={'available_bytes': memory}):
+            self.resources.sample(before_submit=before_submit)
 
     def test_baseline_peak_and_ram_low_water_mark_are_saved_in_a_private_file(self):
         self.observe(0, 100, 80, before_submit=True)

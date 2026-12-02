@@ -1,7 +1,8 @@
-"""Best-effort resource summary for a guarded H3 execution."""
+"""Best-effort resource summary for H3 execution, independent of thermal control."""
 import logging
 
 from ...storage import write_json
+from .probe import memory
 
 
 def _counter(path):
@@ -22,8 +23,8 @@ class TaskResources:
             'vram_sample_count': 0,
         }
 
-    def observe(self, thermal, *, before_submit=False):
-        available = thermal.get('MemAvailable') if isinstance(thermal, dict) else None
+    def sample(self, *, before_submit=False):
+        available = memory()['available_bytes']
         if type(available) is int and available >= 0:
             previous = self.summary['mem_available_min_bytes']
             self.summary['mem_available_min_bytes'] = available if previous is None else min(previous, available)

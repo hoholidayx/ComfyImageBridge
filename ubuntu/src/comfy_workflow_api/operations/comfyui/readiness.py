@@ -10,6 +10,7 @@ import time
 from urllib.parse import urlsplit
 
 from ...client import Client
+from ...settings import bridge_base_url
 from ..process_identity import identity, matches
 from ...storage import now, read_json
 
@@ -142,6 +143,14 @@ def queue_ids(current):
                    for row in current.get('queue', {}).get(key, []) if len(row) > 1})
 
 
+def confirmed_stopped(current):
+    if current['owned_process_running'] or current['listeners'] or current['http_healthy']:
+        return False
+    return current['processes_exited'] or (
+        not current.get('process') and not current.get('managed_processes')
+        and current['recorded_phase'] in (None, 'stopped'))
+
+
 def health(client):
     observed = now()
     try:
@@ -188,12 +197,18 @@ def owns_listeners(sockets, state, live):
         owned_owner(owner, state, live) for owner in item['owners']) for item in sockets))
 
 
+def managed_url(api):
+    try:
+        configured = bridge_base_url(api.settings).rstrip('/')
+    except ValueError:
+        return None
+    return configured if api.client.base_url == configured else None
+
+
 def ready_instance(api):
     """Return the verified instance ID, or None when evidence is incomplete."""
-    configured = api.settings['base_url'].rstrip('/')
-    target = urlsplit(configured)
-    if (target.scheme != 'http' or target.hostname not in ('127.0.0.1', 'localhost', '::1')
-            or api.client.base_url != configured):
+    configured = managed_url(api)
+    if configured is None:
         return None
     data = api.data/'comfyui-service'
     try:
@@ -205,7 +220,7 @@ def ready_instance(api):
         if not verified:
             return None
         live = known_members(state)
-        sockets = listeners(target.port or 80)
+        sockets = listeners(urlsplit(configured).port or 80)
         if not owns_listeners(sockets, state, live):
             return None
         return instance if health(Client(configured, timeout=2))['http_healthy'] else None

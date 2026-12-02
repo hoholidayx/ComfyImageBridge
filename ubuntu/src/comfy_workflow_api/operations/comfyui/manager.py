@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from urllib.parse import urlparse
 import uuid
 
+from ...backend import BackendUnavailable
 from ...client import Client
 from ...settings import load_settings, module_root, service_paths
 from ...storage import now, read_json, write_json
@@ -43,6 +44,7 @@ class ComfyUIManager:
     def __init__(self, root, *, settings=None, client=None):
         self.root = module_root(root)
         settings = load_settings(self.root) if settings is None else settings
+        self.settings = settings
         self.comfy_dir, self.run_script, self.uv_bin = service_paths(self.root, settings)
         self.data_root = Path(settings['data_dir'])
         self.data = self.data_root / 'comfyui-service'
@@ -262,7 +264,7 @@ class ComfyUIManager:
                 'state':'blocked', 'approval_required':False,
                 'message':'Owned process did not exit after SIGKILL; possible driver/kernel wait. No repeated restart or reboot.'}
 
-    def _start(self):
+    def _start(self, before_launch=None):
         current = self.status()
         if current.get('processes_exited') and self.state_path.exists():
             saved = read_json(self.state_path)
@@ -297,6 +299,10 @@ class ComfyUIManager:
         retries_started = None
         while True:
             offset = self.log.stat().st_size if self.log.exists() else 0
+            if before_launch is not None:
+                before_launch()
+                if self.listeners():
+                    raise BackendUnavailable(f'Port {self.port} acquired a listener before launch')
             with self.log.open('ab', buffering=0) as log:
                 process = subprocess.Popen(command, cwd=self.comfy_dir, env=env, stdin=subprocess.DEVNULL,
                                            stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
@@ -317,7 +323,7 @@ class ComfyUIManager:
                         stream.seek(offset)
                         tail = stream.read()[-12000:].lower()
                     address_in_use = b'address already in use' in tail or b'errno 98' in tail
-                    if address_in_use and not self.listeners():
+                    if before_launch is None and address_in_use and not self.listeners():
                         retries_started = time.monotonic() if retries_started is None else retries_started
                         if time.monotonic()-retries_started < 15:
                             time.sleep(.5)
@@ -344,8 +350,24 @@ class ComfyUIManager:
                 raise TimeoutError('No healthy owned listener after 180 seconds; process retained, inspect log')
 
     def _smoke(self, cold=False):
+        from . import thermal_monitor
+
+        api = SimpleNamespace(root=self.root, settings=self.settings, data=self.data_root, client=self.client)
         return run_probe(root=self.root, data=self.data, comfy_dir=self.comfy_dir, client=self.client,
-                         status=self.status, cold=cold)
+                         status=self.status, cold=cold,
+                         protect=lambda task, prompt, instance: thermal_monitor.register(api, 'smoke', task, prompt, instance))
+
+    def start_if_stopped(self, *, operation_id, expected_sleep_epoch, prepare, before_launch):
+        """Demand startup may start an absent instance and verify only that launch."""
+        with self.lock(), management(self.data_root, operation_id, expected_sleep_epoch):
+            current = self.status()
+            if current['ready']:
+                return current
+            if not readiness.confirmed_stopped(current):
+                raise BackendUnavailable('Automatic startup requires a stopped instance and a free port')
+            prepare(current)
+            started = self._start(before_launch=before_launch)
+            return started if started.get('reused_existing') else self._smoke(cold=True)
 
     def _ensure_ready(self):
         current = self.status()
@@ -391,7 +413,12 @@ class ComfyUIManager:
             result = self._smoke(cold=False)
         if result.get('ready'):
             return result
-        if result.get('smoke',{}).get('failure_kind') == 'configuration':
+        smoke = result.get('smoke', {})
+        if smoke.get('error_code') in ('thermal_stop', 'thermal_cooldown'):
+            return {**result, 'blocked': True, 'message': 'Thermal protection blocked render verification'}
+        if smoke.get('failure_kind') == 'runtime_admission':
+            return {**result, 'blocked': True, 'message': 'Runtime admission blocked render verification'}
+        if smoke.get('failure_kind') == 'configuration':
             return {**result, 'blocked':True, 'message':'Smoke configuration rejected; fix workflow/nodes rather than restarting'}
         current = self.status()
         if current.get('service_instance_id') != before.get('service_instance_id'):
@@ -407,13 +434,15 @@ class ComfyUIManager:
             result.update(blocked=True, message='One automatic recovery attempt completed but rendering still fails; no repeated restart/reboot')
         return result
 
-    def execute(self, action, operation_id=None, expected_sleep_epoch=gate.ANY_EPOCH):
+    def execute(self, action, operation_id=None, expected_sleep_epoch=gate.ANY_EPOCH, *, before_action=None, after_stop=None):
         if action == 'status':
             return self.status()
         if action not in ('start','stop','restart','ensure_ready','recover'):
             raise ValueError('Unsupported service action')
         operation_id = operation_id or str(uuid.uuid4())
         with self.lock(), management(self.data_root, operation_id, expected_sleep_epoch):
+            if before_action is not None:
+                before_action()
             if self.state_path.exists():
                 state = read_json(self.state_path)
                 state['operation_id'] = operation_id
@@ -421,7 +450,10 @@ class ComfyUIManager:
             if action == 'start':
                 return self._ensure_ready()
             if action == 'stop':
-                return self._stop()
+                stopped = self._stop()
+                if after_stop is not None:
+                    after_stop(stopped)
+                return stopped
             if action == 'restart':
                 result = self._stop()
                 if result.get('busy') or result.get('blocked'):
@@ -434,13 +466,18 @@ class ComfyUIManager:
 
 
 def main(root, argv=None):
+    from ..environment_monitor import ComfyMonitor
+
     parser = argparse.ArgumentParser()
     parser.add_argument('action', choices=['start', 'stop', 'restart', 'status', 'ensure_ready', 'recover'])
     args = parser.parse_args(argv)
     manager = ComfyUIManager(root)
     try:
-        print(json.dumps(manager.execute(args.action), ensure_ascii=False, indent=2))
+        print(json.dumps(ComfyMonitor(manager, operator=True).execute(args.action), ensure_ascii=False, indent=2))
     except Exception as exc:
-        print(json.dumps({'error': str(exc), 'log': str(manager.log)}), file=sys.stderr)
+        error = {'error': str(exc), 'log': str(manager.log)}
+        if getattr(exc, 'code', None):
+            error['error_code'] = exc.code
+        print(json.dumps(error), file=sys.stderr)
         return 1
     return 0

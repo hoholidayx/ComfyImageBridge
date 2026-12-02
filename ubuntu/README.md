@@ -29,6 +29,7 @@ uv run python scripts/check.py
 | `retention.max_tasks` | 保留最多 100 个符合清理条件的结束任务 |
 | `retention.comfy_*_dir` | 留空时按 ComfyUI 根目录派生独立 input/output 子目录 |
 | `sleep_guard` | 默认自动检测定时休眠。持锁时在队列空且无 lease 后等待 10 秒释放 |
+| `environment_monitor` | 共享 worker 环境监控。按需启动默认关闭，多卡部署可指定目标 GPU 的 PCI 地址 |
 
 `COMFY_WORKFLOW_HOME` 可指定本包运行根目录；SDK 的 `WorkflowAPI(root=...)` 和 CLI 的 `--root` 可以显式指定。`COMFYUI_URL` 或 `--base-url` 可覆盖 SDK HTTP 目标；跨主机目标不允许执行本地文件清理。
 
@@ -152,6 +153,22 @@ bash scripts/sleep-guard.sh status
 
 管理器会离线检查原 ComfyUI uv 锁及同步计划；若受保护依赖将变化则停止。不会编辑原启动脚本、ComfyUI 锁文件或电源设置。用户明确授权的可选系统监控、邮件与睡眠协调安装方式见 [硬件监控与睡眠恢复](../docs/hardware-monitor.md)。
 
+### 共享 worker 环境监控与按需启动
+
+Bridge Monitor 统一执行派发、人工启停、就绪检查和睡眠恢复的运维规则。共享 worker 的环境观测在活跃时每 5 秒采样，空闲时每 15 秒采样。`scripts/bridge-worker.sh status` 和 `scripts/comfyui-service.sh status` 都显示 `environment`，包括温控状态和启动阻塞原因。占用巡检读取目标卡利用率、KFD 状态和进程证据，用 DRM 引擎计数和已有 AMD SMI 数据确认进程活动。不可核对的活动保持 `unknown`。服务实例或睡眠周期变化后，旧快照失效。
+
+默认使用现有运维命令启动 ComfyUI。读过目标机的原 `run_comfyui.sh` 并完成实机验收后，可将 `[environment_monitor]` 下的 `auto_start` 设为 `true`。有待派发任务时，管理器确认旧实例退出、端口空闲、睡眠门禁开放，以及间隔 1 秒的连续三次 GPU 空闲采样，再经原脚本启动并执行渲染烟测。单次非零利用率重置空闲计数，连续两次非零才确认为占用。人工停止后，以停止完成之后新受理的任务触发启动。同一停机周期只尝试一次启动，失败原因见 `environment.startup`。运行中但未就绪由原管理入口处理。
+
+已确认的外部 GPU 占用逐层返回 `external_gpu_busy`，该事件只写入环境状态和任务回执。待派发任务在确认占用时以同码失败。已交给 ComfyUI 的任务继续执行，查询时可附带环境错误。ComfyUI 管理其队列与模型缓存。用原任务 ID 续查同步等待中断的任务。
+
+### 任务温控
+
+图片、视频和运维烟测提交前登记实例、恢复纪元和 prompt ID。任务期守护脱离共享 worker，持续保护已提交任务。每秒只读目标 GPU 的热点温度和风扇 PWM。`pwm1` 的 0–255 换算为百分比，204 对应 80%。[AMDGPU 传感器接口](https://docs.kernel.org/gpu/amdgpu/thermal.html)
+
+热点 **高于 100°C** 且 PWM **达到 80%** 同时连续超过 10 秒时，暂停新派发，并定向取消确认正在运行的受管任务。缺样、断档或任一条件失效会重置计时。已进入降温等待后，连续三次有效采样中热点均低于 97°C、PWM 均低于 80%，才恢复派发。确认中断的任务返回 `thermal_stop`，完成结果仍按原 ID 查询或取回。
+
+`environment.thermal` 显示热点、PWM、采样时间和降温状态。守护在内存循环保留最近 32 次采样，原子覆盖 `comfyui-service/thermal/state.json`，日志写到同目录的 `observer.log`。重启后继续核实降温。取消证据保存在对应任务目录的 `thermal-stop.json`。H3 的显存和可用内存继续写入独立资源摘要。
+
 ## 产物、防睡眠与清理
 
 ```text
@@ -180,7 +197,7 @@ uv run comfy-workflow cleanup
 | SDK 任务 | 最近 100 个可清理的终态任务。一起清理请求、执行图、输出及该任务在 ComfyUI 专用目录下的输入输出。活动任务、待核实提交、未取图及固定中的 SDK 结果均保留。MCP 已最终判定无法交付的结果可以清理。 |
 | MCP 数据库 | 保留最近 100 个完成或失败任务的结果，淘汰 PNG、结果正文和已提交的参考图。保留 ID 和指纹防重提，保留 SHA-256 与 seed 作来源校验。这两类小记录随使用增长。SQLite 重用空闲页，新建库还启用增量空间回收。 |
 | 批次与实例回执 | 子任务均已清理的批次、无现存任务引用的已退役服务实例，各保留最近 100 份。 |
-| 普通日志 | MCP、ComfyUI、预检、防睡眠、清理日志及任务日志，每份 8 MiB，每个日志保留 3 份归档。轮转保留当前文件的 inode，持续写入的进程可继续使用已打开的描述符。每次归档最近一个分片，检查间隔内允许临时超限。复制并截短的瞬间可能丢失并发写入的少量日志。 |
+| 普通日志 | MCP、ComfyUI、预检、任务温控、防睡眠、清理日志及任务日志，每份 8 MiB，每个日志保留 3 份归档。轮转保留当前文件的 inode，持续写入的进程可继续使用已打开的描述符。每次归档最近一个分片，检查间隔内允许临时超限。复制并截短的瞬间可能丢失并发写入的少量日志。 |
 | 其他 | 就绪烟测按最近 10 份管理。硬件监控已发送邮件保留 30 天，内核去重游标保留 7 天。监控标准输出由系统 journal 管理。人工保存的验收报告、图片及旧版运维回执由维护者管理。 |
 
 `retention.auto_cleanup` 默认开启。共享 worker 启动时执行维护，随后每 5 分钟检查一次，即使没有成功任务也会执行。SDK 成功取图也会触发任务数量清理。关闭 `auto_cleanup` 可停用自动文件维护，MCP 数据库仍按 `max_tasks` 淘汰图片。只运行 SDK 或已停止共享 worker 时，可用上方 CLI 执行完整维护。队列不可读取时推迟任务删除，本机日志仍可轮转。配置项见[配置说明](../docs/configuration.md)。

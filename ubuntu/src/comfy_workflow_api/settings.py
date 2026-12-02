@@ -13,6 +13,7 @@ from .workflows.h3_omni import max_total_image_pixels
 
 
 _PRIVATE_NETWORKS = tuple(map(IPv4Network, ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')))
+_PCI_ADDRESS = re.compile(r'[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]')
 
 
 def private_lan(address):
@@ -106,8 +107,16 @@ def load_settings(root):
             raise ValueError('omni.output_dimensions requires positive integer min, max and step for width and height')
         if not dimensions_allowed(default_dimensions, limits):
             raise ValueError(f'omni.output_dimensions must include the default {default_resolution} on its grid')
-    if omni['enabled'] and not re.fullmatch(r'[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]', str(omni.get('gpu_pci', ''))):
+    if omni['enabled'] and not _PCI_ADDRESS.fullmatch(str(omni.get('gpu_pci', ''))):
         raise ValueError('omni.gpu_pci must be a PCI address such as 0000:03:00.0')
+    environment = settings.setdefault('environment_monitor', {})
+    if not isinstance(environment, dict) or type(environment.setdefault('auto_start', False)) is not bool:
+        raise ValueError('environment_monitor.auto_start must be a boolean')
+    pci = environment.get('gpu_pci')
+    if pci is not None and (not isinstance(pci, str) or not _PCI_ADDRESS.fullmatch(pci)):
+        raise ValueError('environment_monitor.gpu_pci must be a PCI address such as 0000:03:00.0')
+    if pci is not None and omni['enabled'] and pci != omni['gpu_pci']:
+        raise ValueError('environment_monitor.gpu_pci must match omni.gpu_pci when Omni is enabled')
     gateway = settings.setdefault('gateway', {})
     if not isinstance(gateway, dict) or type(gateway.setdefault('max_pending_tasks', 8)) is not int or gateway['max_pending_tasks'] < 1:
         raise ValueError('gateway.max_pending_tasks must be a positive integer')
@@ -125,6 +134,12 @@ def load_settings(root):
         # Preserve symlinks for retention._safe_root to reject before deleting.
         retention[key] = str((path if path.is_absolute() else Path(root)/path).absolute())
     return settings
+
+
+def environment_gpu_pci(settings):
+    configured = settings.get('environment_monitor', {}).get('gpu_pci')
+    omni = settings.get('omni', {}).get('gpu_pci')
+    return configured or (omni if _PCI_ADDRESS.fullmatch(str(omni)) else None)
 
 
 def gateway_clients(root, settings):

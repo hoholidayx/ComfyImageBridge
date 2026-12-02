@@ -11,7 +11,8 @@ def rotate_logs(api, dry_run):
     retention = api.settings['retention']
     size, keep = retention['log_max_bytes'], retention['log_backups']
     logs = [api.data / name for name in ('cleanup.log', 'mcp-service/mcp.log', 'bridge-worker/worker.log', 'comfyui-service/comfyui.log',
-                                         'comfyui-service/preflight.log', 'sleep-guard/guard.log')]
+                                         'comfyui-service/preflight.log', 'comfyui-service/thermal/observer.log',
+                                         'sleep-guard/guard.log')]
     logs.extend(path for path in (api.data / 'runs').glob('*/task.log') if is_job_id(path.parent.name))
     report = {'rotated_logs': [], 'expired_log_archives': [], 'log_errors': []}
     for path in logs:

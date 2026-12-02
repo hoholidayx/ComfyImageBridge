@@ -21,16 +21,17 @@ def gpu_utilization():
     return (max(values) if values and not errors else None), errors or (['GPU metric unavailable'] if not values else [])
 
 
-def observe(api, queue):
-    """Called by the existing inhibitor worker; never launches another observer."""
-    gpu, errors = gpu_utilization()
+def observe(api, queue, *, gpu_sample=None):
+    """Preserve task progress evidence for the shared worker and standalone SDK."""
+    gpu, errors = gpu_utilization() if gpu_sample is None else gpu_sample
     log = api.data/'comfyui-service/comfyui.log'
     try:
         info = log.stat()
         log_mark = [info.st_ino, info.st_size, info.st_mtime_ns]
     except OSError:
         log_mark = None
-    running = {row[1] for row in queue.get('queue_running', [])}
+    running = {row[1] for row in queue.get('queue_running', [])
+               if isinstance(row, (list, tuple)) and len(row) > 1 and isinstance(row[1], str)}
     for folder in (api.data/'runs').glob('*'):
         path = folder/'task.json'
         try:

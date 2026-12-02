@@ -30,5 +30,6 @@ description: 用 ComfyImageBridge MCP 的 Qwen UNI 或 MiniMax H3 Image 文生�
 - `submission_uncertain` 表示后端受理情况待查，按原 ID 在服务查证窗口内轮询，超时后保留 ID 供后续查询。`result_not_ready` 时继续查状态。`queue_full` 或 `image_concurrency_limited` 可稍后按原 ID 重试。
 - `completed` 后调用 `image_result`。它与成功的 `image_generate` 都在 `content` 中返回 `type=image`、`mimeType=image/png` 的条目。宿主解码其 `data`，核对 `structuredContent.sha256` 后保存 PNG，以原会话 ID 和任务 ID 去重交付。只能在当前对话调用工具时，保留任务 ID 供下次取图。
 - `worker_unavailable` 时请运维检查 Bridge worker，`backend_unavailable` 时检查 ComfyUI 就绪状态。遇到 `failed`、`expired` 或 `result_expired`，报告任务 ID 和实际错误码。`output_invalid` 或 `output_unavailable` 需要检查产物和 worker 日志。
+- `external_gpu_busy` 表示目标 GPU 有外部活动。已获得任务 ID 时先用原 ID 查询，仍在执行即可继续取图。`thermal_stop` 表示 ComfyUI 已确认温控中断，向用户报告原任务 ID 和错误码。
 
 [MCP 接入与宿主示例](https://github.com/hoholidayx/ComfyImageBridge/blob/main/docs/mcp.md)

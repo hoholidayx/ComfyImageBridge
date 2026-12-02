@@ -6,9 +6,9 @@ Ubuntu 的 Bridge HTTP 应用与每个 stdio 子进程分别装配协议。HTTP 
 
 `workflows/image_jobs/` 保存公共请求、幂等指纹和 PNG。`workflows/image_runs.py` 负责提交、续查和取图，按模型选择 `workflows/qwen_uni/` 的 UNI 编译器或 `workflows/h3_image/` 的静态图、编码预算和本机节点校验。执行器从已保存的有效请求提供实际 seed。生图队列在提交前记录 prompt ID、固定结果，并用原 ID 续查。Qwen 快照位于 `ubuntu/workflows/`。
 
-`workflows/h3_omni/` 管理有序输入、版本化执行图、runner 与 MP4 校验。原生任务按工作流 ID 选择 runner，网关将工作流拒绝原因转换为 HTTP 错误。H3 新任务在幂等查询之后、完整 PNG 解码之前检查总像素。带参考视频时，入队前用现有 ComfyUI Python 环境的 PyAV 检查 MP4。派发时检查本机节点能力，并将素材按内容哈希上传至任务目录。H3 子进程继承 GPU 准入锁和任务锁，每秒记录任务级显存取样和温控采样中的可用内存。温控规则位于 `operations/hardware/thermal_guard.py`。
+`workflows/h3_omni/` 管理有序输入、版本化执行图、runner 与 MP4 校验。原生任务按工作流 ID 选择 runner，网关将工作流拒绝原因转换为 HTTP 错误。H3 新任务在幂等查询之后、完整 PNG 解码之前检查总像素。带参考视频时，入队前用现有 ComfyUI Python 环境的 PyAV 检查 MP4。派发时检查本机节点能力，并将素材按内容哈希上传至任务目录。H3 子进程继承提交锁和任务锁，任务运行时每秒记录用于资源摘要的显存和可用内存。
 
-`gateway/dispatch.py` 先核对两套队列中已派发的任务，再按收单顺序选择下一项，时间相同时原生任务优先。H3 等待已有 ComfyUI 队列清空后派发。Qwen 和 H3 Image 使用同一文件的共享锁，H3 Omni 持有排他锁直到执行结束。子进程写入原 prompt ID 后只提交一次。丢失回执时根据该 ID 查询，缺少证据时保留未知状态。
+`gateway/dispatch.py` 先核对两套队列中已派发的任务，再按收单顺序选择下一项，时间相同时原生任务优先。图片和视频都进入 ComfyUI 自己的队列。H3 Omni 子进程持有排他提交锁，单次 `/prompt` 请求结束后释放该锁，并持有自己的任务锁直到收尾。丢失回执时根据原 prompt ID 查询，缺少证据时保留未知状态。
 
 原生接口接入客户端见[任务接口](native-jobs.md)。Asset Studio 已从 Bridge 构建和运行依赖中移除。
 
@@ -29,9 +29,9 @@ Ubuntu 的 Bridge HTTP 应用与每个 stdio 子进程分别装配协议。HTTP 
 | 运行时适配 | `backend.py` 的 `GenerationRuntime`、`operations/runtime.py` | 为任务提供就绪判断、提交保护、取图保护和实例退役证据 |
 | Ubuntu 运维 | `operations/` 的 `bridge/`、`comfyui/`、`power/`、`hardware/` 和 `maintenance/` | Bridge 与 ComfyUI 启停、睡眠门禁、硬件告警和周期维护 |
 
-MCP 接单时先检查就绪。worker 即将提交时，在准入锁内重新核对当前实例的就绪凭据，再登记在途任务。管理操作会检查这份登记，避免在提交途中停止进程。接单检查失败时，提交工具直接返回 `backend_unavailable`。任务入队后检查失败时，worker 将同一错误码写入任务状态。服务启动和恢复由运维入口执行。
+共享 worker 承载环境观测。按需启动、人工启停和睡眠恢复调用同一个 ComfyUI Monitor。提交时在准入锁内核对当前实例的就绪凭据，登记在途请求与 prompt 后单次提交。占用探测读取目标卡利用率和进程证据。占用快照随 worker、服务实例或睡眠周期变化失效。确认的外部活动经任务层传到调用入口。持有独立锁的任务期温控守护覆盖图片、视频和烟测，按当前实例和恢复纪元查证已登记任务后再定向取消。温控采样只读取热点和风扇 PWM，循环覆盖最新快照。[环境监控与按需启动](../ubuntu/README.md#共享-worker-环境监控与按需启动) · [任务温控](../ubuntu/README.md#任务温控)
 
-`operations/power/gate.py` 管理睡眠门禁和恢复授权。提交、服务管理和 inhibitor 使用同一个准入锁。睡眠协调器直接接收 ComfyUI 管理器，故障通过硬件事件库进入邮件队列。监控采样与 SMTP 发送分别运行。只有确认策略已启用的请求才登记防休眠 lease。
+`operations/power/gate.py` 管理睡眠门禁和恢复授权。提交、服务管理和 inhibitor 使用同一个准入锁。睡眠协调器经 Monitor 调用 ComfyUI 管理器，故障通过硬件事件库进入邮件队列。监控采样与 SMTP 发送分别运行。只有确认策略已启用的请求才登记防休眠 lease。
 
 运维烟测读取并校验当前快照，使用独立的 prompt ID、输出目录和回执。就绪检查读取当前进程与监听归属、恢复纪元、成功烟测及后续失效记录。旧回执仍可读取，新回执省去源码指纹。受保护的 ComfyUI 启动脚本和依赖文件仍在启动前后核对。
 

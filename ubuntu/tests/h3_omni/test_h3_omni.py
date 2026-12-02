@@ -483,8 +483,6 @@ class OmniDimensionsTests(unittest.TestCase):
 
         with (
             patch.object(runner.client, 'request', side_effect=request),
-            patch.object(module.thermal_guard, 'sample', return_value={}),
-            patch.object(module.thermal_guard, 'tick', return_value=None),
             patch('comfy_workflow_api.operations.hardware.task_resources.write_json',
                   side_effect=PermissionError('synthetic write failure')),
             self.assertLogs('comfy_workflow_api.operations.hardware.task_resources', level='WARNING'),
@@ -532,8 +530,7 @@ class OmniDimensionsTests(unittest.TestCase):
         executor.client.request.side_effect = reject
         receipt['template_version'] = executor.compatible_versions[1]
         write_json(scope / 'receipt.json', receipt)
-        with patch.object(mod.thermal_guard, 'sample', return_value={}), patch.object(mod.thermal_guard, 'tick', return_value=False):
-            executor.worker(task_id)
+        executor.worker(task_id)
         self.assertEqual(executor.client.upload.call_count, 3)
         self.assertEqual(executor.status(task_id)['error_code'], 'prompt_rejected')
         dispatch_tick(self.image_jobs, self.jobs)

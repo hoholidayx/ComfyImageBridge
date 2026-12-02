@@ -6,7 +6,11 @@ stdio 和 HTTP 生图先用 `scripts/bridge-worker.sh status` 检查共享 worke
 
 检查 `ready`、`suspect_stale_gpu`、`observed_at`、服务实例/恢复信息和渲染验证记录。唤醒后旧 GPU 上下文可能失效，HTTP 活着不能证明 GPU 可用。
 
-任务返回 `stalled` 时看耗时、最后进度、日志与 GPU 观测；GPU 字段未知不能按 0% 处理。不要不断重新生成、清空全局队列或中断别人的任务。`comfy_task` 可查询/取消本任务；无法正常结束时才使用管理诊断/恢复流程。
+收到 `external_gpu_busy` 时，查看 `scripts/bridge-worker.sh status` 的 `environment.external_gpu`，核对目标 GPU、采样时间和可归因的 PID。实例或睡眠周期变化后等待新快照。已提交到 ComfyUI 的任务按原 ID 续查。按需启动受阻时查看 `environment.startup_blocker`，一次启动失败后用 `environment.startup` 和 worker 日志定位原因。[环境监控与按需启动](../ubuntu/README.md#共享-worker-环境监控与按需启动)
+
+`thermal_cooldown` 表示 Monitor 正在等待热点和 PWM 一起回落。两个管理脚本的 `environment.thermal` 可查看读数和新鲜度。读数缺失时核对配置的 PCI 地址及 `comfyui-service/thermal/observer.log`。收到 `thermal_stop` 时，在对应任务目录用 `thermal-stop.json` 核对原 prompt ID 和触发读数。[任务温控](../ubuntu/README.md#任务温控)
+
+任务返回 `stalled` 时查看耗时、最后进度、日志与 GPU 观测。未知的 GPU 利用率保留为未知。用 `comfy-workflow status TASK_ID` 和 `comfy-workflow cancel TASK_ID` 查询或取消对应 SDK 任务，确认异常后再用管理入口诊断和恢复。[SDK 任务命令](../ubuntu/README.md)
 
 `recover` 只针对身份核对过的受管实例，信号超时自动升级并写回执。活动队列正常时不应主动恢复。出现内核 GPU reset、KFD 错误或传感器 EBUSY 时，服务重启也未必能修复驱动；本工具不会自动重启整机或变更 ROCm。
 

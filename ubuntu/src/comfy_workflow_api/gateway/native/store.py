@@ -76,6 +76,10 @@ class NativeJobStore:
             return db.execute("SELECT task_id, created FROM jobs WHERE state='queued' AND next_check<=? "
                               "ORDER BY created, task_id LIMIT 1", (time.time(),)).fetchone()
 
+    def latest_pending_created(self):
+        with self.transaction() as db:
+            return db.execute("SELECT max(created) FROM jobs WHERE state='queued'").fetchone()[0]
+
     def observing(self):
         with self.transaction() as db:
             return db.execute(

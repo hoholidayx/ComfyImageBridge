@@ -15,6 +15,8 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from ...backend import ExternalGpuBusy
+from ...task_diagnostics import THERMAL_STOP
 from ...workflows import h3_image
 from ...workflows.image_models import QWEN
 from ...contract import DEFAULT_PRESET, MAX_PROMPT_LENGTH
@@ -35,7 +37,8 @@ _POLL_SECONDS = 0.5
 _FORM_VALUES = {'n': ('1', 1), 'stream': ('false', False), 'partial_images': ('0', 0)}
 _JOB_ERROR_STATUS = {
     'model_not_found': 404, 'invalid_request': 400, 'task_not_found': 404, 'request_conflict': 409, 'result_expired': 410,
-    'queue_full': 429, 'backend_unavailable': 503, 'h3_image_unavailable': 503,
+    'queue_full': 429, 'backend_unavailable': 503, 'h3_image_unavailable': 503, ExternalGpuBusy.code: 503,
+    THERMAL_STOP: 503,
 }
 
 
@@ -272,6 +275,8 @@ class _SubmitImages:
                     else:
                         raise ClientDisconnect
                     job = await asyncio.to_thread(self.jobs.status, task_id)
+                    if 'environment_error' in job:
+                        raise ImageJobError(job['environment_error']['code'], ExternalGpuBusy.message)
                     if job['state'] in ACTIVE and not self.worker_ready():
                         raise _ImagesError(503, 'worker_unavailable', 'Image job worker is unavailable')
         except TimeoutError as exc:
@@ -281,7 +286,7 @@ class _SubmitImages:
         if job['state'] == 'expired':
             raise ImageJobError('result_expired', 'Image result has expired')
         code = job.get('error_code') or 'generation_failed'
-        raise ImageJobError(code, 'The image job failed')
+        raise ImageJobError(code, ExternalGpuBusy.message if code == ExternalGpuBusy.code else 'The image job failed')
 
 
 def routes(jobs, worker_ready, *, wait_timeout):

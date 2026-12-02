@@ -10,7 +10,7 @@ import urllib.parse
 import uuid
 from pathlib import Path
 from ..client import APIError, png_file_size, png_size
-from ..backend import BackendContext, GenerationRuntime, OutputUnavailable
+from ..backend import BackendContext, BackendUnavailable, GenerationRuntime, OutputUnavailable
 from .qwen_uni.compiler import digest
 from . import h3_image, image_models
 from .h3_image import backend as h3
@@ -20,7 +20,7 @@ from .qwen_uni.retention import cleanup_after_fetch, result_pin
 from .qwen_uni.seed_policy import prepare_request, seed_policy
 from ..metadata import backend_metadata
 from .qwen_uni import snapshots
-from ..task_diagnostics import TERMINAL, decorate
+from ..task_diagnostics import TERMINAL, THERMAL_STOP, decorate, thermal_interruption
 
 
 class WorkflowRuns(BackendContext):
@@ -82,7 +82,7 @@ class WorkflowRuns(BackendContext):
         with (directory / "task.log").open("a") as stream:
             stream.write(json.dumps({"time": now(), "state": state["state"], "message": message}, ensure_ascii=False) + "\n")
 
-    def submit(self, workflow, request, request_dir=None, *, task_id=None, readiness=None, before_prompt=None,
+    def submit(self, workflow, request, request_dir=None, *, task_id=None, readiness=None, before_prompt=None, check_dispatch=None,
                _edit_seed_exclusions=()):
         snapshot, manifest = self._snapshot(workflow)
         original_request = copy.deepcopy(request)
@@ -98,10 +98,10 @@ class WorkflowRuns(BackendContext):
                 h3.check_nodes(self.client, snapshot, len(request.get('images', [])))
             return self._submit_prepared(workflow, request, snapshot, manifest, original_request,
                                          task_id=task_id, service_instance_id=service_instance_id,
-                                         before_prompt=before_prompt)
+                                         before_prompt=before_prompt, check_dispatch=check_dispatch)
 
     def _submit_prepared(self, workflow, request, snapshot, manifest, original_request, task_id=None,
-                         service_instance_id=None, before_prompt=None):
+                         service_instance_id=None, before_prompt=None, check_dispatch=None):
         task_id = task_id or str(uuid.uuid4())
         directory = self._directory(task_id)
         directory.mkdir(parents=True, exist_ok=False)
@@ -136,9 +136,15 @@ class WorkflowRuns(BackendContext):
             write_json(directory / "prompt.json", graph)
             state['sampling_config'], state['model_config'] = image_models.execution_settings(workflow, graph, copied)
             write_json(directory / 'sampling.json', state['sampling_config'])
+            if check_dispatch is not None:
+                check_dispatch()
             # Current ComfyUI accepts a client-provided UUID. Persist before POST so a lost
             # response can be reconciled against history/queue without re-submitting.
-            state.update(state="submitting", prompt_id=str(uuid.uuid4()), submitted_at=now())
+            prompt_id = str(uuid.uuid4())
+            protect = getattr(self.runtime, 'protect_prompt', None)
+            if protect is not None:
+                protect('image', task_id, prompt_id, service_instance_id)
+            state.update(state="submitting", prompt_id=prompt_id, submitted_at=now())
             write_json(directory / "submission.json", {"prompt_id": state["prompt_id"], "acknowledged": False})
             self._save(directory, state, "Submitting once; UUID persisted before POST")
             self.runtime.ticket(task_id)
@@ -152,6 +158,10 @@ class WorkflowRuns(BackendContext):
             state.update(state="queued", prompt_id=result["prompt_id"])
             self._save(directory, state, "Submission acknowledged")
             return state
+        except BackendUnavailable as exc:
+            state.update(state='failed', error=str(exc), ended_at=now())
+            self._save(directory, state, 'Dispatch blocked by the runtime')
+            raise
         except Exception as exc:
             # A proxy 5xx may have been returned after the backend accepted the POST.
             definite_rejection = isinstance(exc, APIError) and 400 <= exc.status < 500
@@ -241,7 +251,11 @@ class WorkflowRuns(BackendContext):
                         except (ValueError, OverflowError, OSError):
                             pass
                     break
-            if interrupted:
+            if result_status.get('completed') and result_status.get('status_str') == 'success':
+                state.update(state='completed', completed_at=event_at)
+            elif interrupted and thermal_interruption(directory, prompt_id, state.get('service_instance_id')):
+                state.update(state='failed', ended_at=event_at, error_code=THERMAL_STOP, cancellation_confirmed=True)
+            elif interrupted:
                 state.update(state='cancelled', ended_at=event_at, cancellation_confirmed=True)
             elif result_status.get("status_str") == "error":
                 state.update(state="failed", ended_at=event_at, error="ComfyUI execution error; see history.json")

@@ -2,9 +2,10 @@
 from hashlib import sha256
 import json
 import secrets
+import time
 import uuid
 
-from ...backend import BackendBusy, BackendUnavailable, WorkflowRejected
+from ...backend import BackendUnavailable, ExternalGpuBusy, ThermalPaused, WorkflowRejected
 from .store import NativeJobStore
 
 
@@ -15,12 +16,15 @@ class JobError(ValueError):
 
 
 class Jobs:
-    def __init__(self, data, runners, max_pending):
+    def __init__(self, data, runners, max_pending, *, environment=None, environment_timeout=None, thermal_timeout=None):
         self.home = data / 'gateway'
         self.home.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.slot = self.home / 'gpu.lock'
         self.runners = {runner.workflow: runner for runner in runners}
         self.max_pending = max_pending
+        self.environment = environment
+        self.environment_timeout = environment_timeout
+        self.thermal_timeout = thermal_timeout
         self.store = NativeJobStore(self.home)
 
     @staticmethod
@@ -65,10 +69,18 @@ class Jobs:
             validate = getattr(runner, 'validate_inputs', None)
             if validate is not None:
                 validate(inputs)
+            if self.environment is not None:
+                self.environment.require_gpu_available()
         except WorkflowRejected as exc:
             raise JobError(400, exc.code, str(exc)) from exc
         except ValueError as exc:
             raise JobError(400, 'invalid_request', str(exc)) from exc
+        except ExternalGpuBusy as exc:
+            with self.store.transaction() as db:
+                row = self.store.by_key(db, owner, request_key)
+            if row:
+                return self._replay(row, fingerprint)
+            raise JobError(503, exc.code, str(exc)) from exc
         except BackendUnavailable as exc:
             raise JobError(503, 'backend_unavailable', str(exc)) from exc
 
@@ -91,7 +103,12 @@ class Jobs:
 
     def status(self, owner, task_id):
         with self.store.transaction() as db:
-            return self._public(self._owned(db, owner, task_id))
+            result = self._public(self._owned(db, owner, task_id))
+        if self.environment is not None and result['state'] in ('dispatching', 'submitted', 'running', 'unknown'):
+            error = self.environment.external_error(prompt_id=task_id)
+            if error is not None:
+                result['environment_error'] = error
+        return result
 
     def list(self, owner, limit, before, request_key):
         rows = self.store.list(owner, limit, before, request_key)
@@ -128,12 +145,19 @@ class Jobs:
         row = self.store.pending()
         return (row['task_id'], row['created']) if row is not None else None
 
+    def _wait_for_backend(self, row, code='backend_unavailable'):
+        timeout = self.thermal_timeout if code == ThermalPaused.code else self.environment_timeout
+        expired = timeout is not None and time.time() - row['created'] >= timeout
+        self._update(row['task_id'], 'failed' if expired else 'queued', 'backend_unavailable' if expired else code)
+
     def dispatch(self, task_id, slot):
         claimed = self.store.claim(task_id)
         if not claimed:
             return
         row, inputs = claimed
         try:
+            if self.environment is not None:
+                self.environment.require_dispatch()
             runner = self.runners[row['workflow']]
             if row['version'] not in getattr(runner, 'compatible_versions', (runner.version,)):
                 self._update(task_id, 'queued', 'workflow_version_unavailable', delay=30)
@@ -141,10 +165,10 @@ class Jobs:
             payload = json.loads(row['payload'])
             self._check_admission(runner, payload)
             runner.start(row, payload, inputs, slot)
-        except BackendBusy:
-            self._update(task_id, 'queued', 'gpu_busy')
-        except BackendUnavailable:
-            self._update(task_id, 'queued', 'backend_unavailable')
+        except ExternalGpuBusy as exc:
+            self._update(task_id, 'failed', exc.code)
+        except BackendUnavailable as exc:
+            self._wait_for_backend(row, getattr(exc, 'code', 'backend_unavailable'))
         except (OSError, ValueError, RuntimeError, KeyError, TypeError):
             self._update(task_id, 'failed', 'workflow_unavailable')
 
@@ -168,6 +192,8 @@ class Jobs:
                 self._update(task_id, 'completed', result=result)
         elif state == 'staged':
             self._update(task_id, 'dispatching', delay=1)
+        elif state == 'deferred':
+            self._wait_for_backend(row, receipt.get('error_code') or 'backend_unavailable')
         else:
             self._update(task_id, state, receipt.get('error_code'), delay=5 if state == 'unknown' else 1)
 

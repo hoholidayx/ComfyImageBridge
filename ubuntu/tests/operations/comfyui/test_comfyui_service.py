@@ -7,7 +7,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from comfy_workflow_api.operations.comfyui import admission, manager as service, readiness, render_probe
+from comfy_workflow_api.backend import BackendUnavailable
+from comfy_workflow_api.operations.comfyui import admission, manager as service, readiness, render_probe, thermal_monitor
 from comfy_workflow_api.storage import read_json, write_json
 
 
@@ -425,6 +426,51 @@ class ServiceTest(unittest.TestCase):
              patch.object(self.manager, '_ensure_ready', return_value=result), patch.object(self.manager, '_stop') as stop:
             recovered = self.manager._recover()
         self.assertTrue(recovered['blocked'])
+        stop.assert_not_called()
+
+    def test_smoke_is_registered_before_dispatch_and_thermal_stop_does_not_recover(self):
+        thermal = {}
+
+        def register(api, kind, task, prompt, instance):
+            thermal.update(task=task, prompt=prompt)
+            self.assertEqual((kind, instance), ('smoke', 'instance'))
+            self.assertEqual(api.data, self.manager.data_root)
+
+        def backend(path, method='GET', body=None, **kwargs):
+            if path == '/prompt':
+                self.assertEqual((body['client_id'], body['prompt_id']), (thermal['task'], thermal['prompt']))
+                return {'prompt_id': body['prompt_id']}
+            if path == '/history/' + thermal['prompt']:
+                write_json(self.data / 'health' / thermal['task'] / 'thermal-stop.json',
+                           {'state': 'attempted', 'service_instance_id': 'instance', 'prompt_id': thermal['prompt']})
+                return {thermal['prompt']: {'status': {'messages': [['execution_interrupted', {}]]}}}
+            self.fail('Unexpected request: ' + path)
+
+        with patch.object(self.manager, 'status', side_effect=self.current), \
+             patch.object(render_probe, 'compile_graph', return_value={}), \
+             patch.object(render_probe, 'read_snapshot', return_value=({}, {})), \
+             patch.object(self.manager.client, 'request', side_effect=backend), \
+             patch.object(thermal_monitor, 'register', side_effect=register) as protect:
+            result = self.manager._smoke()
+        protect.assert_called_once()
+        self.assertEqual(result['smoke']['error_code'], 'thermal_stop')
+        with patch.object(self.manager, 'status', return_value=self.current()), \
+             patch.object(self.manager, '_ensure_ready', return_value=result), patch.object(self.manager, '_stop') as stop:
+            self.assertTrue(self.manager._recover()['blocked'])
+        stop.assert_not_called()
+
+    def test_unavailable_thermal_observer_blocks_smoke_without_restarting(self):
+        with patch.object(self.manager, 'status', side_effect=self.current), \
+             patch.object(self.manager, '_start'), patch.object(self.manager, '_stop') as stop, \
+             patch.object(render_probe, 'compile_graph', return_value={}), \
+             patch.object(render_probe, 'read_snapshot', return_value=({}, {})), \
+             patch.object(self.manager.client, 'request') as request, \
+             patch.object(thermal_monitor, 'register', side_effect=BackendUnavailable('observer unavailable')):
+            result = self.manager._recover()
+        self.assertTrue(result['blocked'])
+        self.assertFalse(result['smoke']['submission_uncertain'])
+        self.assertEqual(result['smoke']['error_code'], 'backend_unavailable')
+        request.assert_not_called()
         stop.assert_not_called()
 
     def test_explicit_recover_always_rechecks_cached_idle_readiness(self):

@@ -9,7 +9,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from comfy_workflow_api.operations.hardware import probe
+from comfy_workflow_api.operations.hardware import gpu_activity, probe
 from comfy_workflow_api.operations.power import gate
 
 
@@ -204,6 +204,64 @@ class HardwareProbeTest(unittest.TestCase):
         self.assertEqual(result['gpus'][0]['pci'], '0000:03:00.0')
         self.assertEqual(result['gpus'][0]['temperatures'][0],
                          {'label': 'junction', 'celsius': 111, 'critical_celsius': 110})
+
+    def test_environment_probe_reads_occupancy_without_a_full_hardware_scan(self):
+        factory = self.gpu_fixture('111000')
+        pci = '0000:03:00.0'
+        with patch.object(probe, 'Path', side_effect=factory), \
+             patch.object(probe, '_text', wraps=probe._text) as read, \
+             patch.object(gpu_activity, 'drm_clients', return_value=[]) as clients, \
+             patch.object(probe.shutil, 'which', return_value=None) as binaries:
+            result = probe._environment_readings(pci, 1, self.root / 'unused', time.monotonic() + 5)
+        self.assertEqual(result['target'], {'pci': pci, 'driver': 'amdgpu', 'utilization_percent': 0,
+                                           'busy_confirmed': False, 'kfd_present': True})
+        self.assertEqual({call.args[0].name for call in read.call_args_list}, {'vendor', 'class', 'gpu_busy_percent'})
+        self.assertEqual(clients.call_args.args[0], pci)
+        binaries.assert_called_once_with('amd-smi')
+
+    def test_cold_idle_window_uses_three_valid_samples_not_vram_residency(self):
+        factory = self.gpu_fixture()
+        pci = '0000:03:00.0'
+        for samples, expected in ((['0', '0', '0'], 'idle'), (['0', '20', '30'], 'busy'),
+                                  (['0', '3', '0', '0', '0'], 'idle'),
+                                  (['0', '3', '0', '3', '0'], 'unknown'), (['0', None], 'unknown')):
+            with self.subTest(samples=samples), patch.object(probe, 'Path', side_effect=factory), \
+                 patch.object(probe, '_text', side_effect=samples) as use, patch.object(time, 'sleep') as wait:
+                result = probe._idle_window(pci, time.monotonic() + 5)
+                self.assertEqual(result['status'], expected)
+                self.assertEqual(use.call_count, len(samples))
+                self.assertEqual(wait.call_count, len(samples) - 1)
+
+    def test_drm_activity_is_device_scoped_and_ignores_reused_pid(self):
+        pci = '0000:03:00.0'
+        nodes = self.root / 'pci' / pci / 'drm'
+        nodes.mkdir(parents=True)
+        (nodes / 'renderD128').touch()
+        proc = self.root / 'proc/123'
+        (proc / 'fd').mkdir(parents=True)
+        (proc / 'fdinfo').mkdir()
+        (proc / 'fd/8').symlink_to('/dev/dri/renderD128')
+        status = proc / 'stat'
+        stat_prefix = '123 (synthetic) S ' + '0 ' * 18
+        status.write_text(stat_prefix + '72')
+        fdinfo = proc / 'fdinfo/8'
+
+        def read(engines):
+            fdinfo.write_text(f'drm-driver: amdgpu\ndrm-pdev: {pci}\ndrm-client-id: 7\n'
+                              f'drm-engine-gfx: {engines} ns\ndrm-resident-vram: 20480 KiB\n')
+            return gpu_activity.drm_clients(pci, time.monotonic() + 1, proc_root=proc.parent, sys_pci=nodes.parents[1])
+
+        active, baseline = gpu_activity.active_clients({}, read(25))
+        self.assertEqual(active, [])
+        active, baseline = gpu_activity.active_clients(baseline, read(25))
+        self.assertEqual(active, [])
+        active, baseline = gpu_activity.active_clients(baseline, read(80))
+        self.assertEqual([owner['pid'] for owner in active], [123])
+        status.write_text(stat_prefix + '91')
+        active, _ = gpu_activity.active_clients(baseline, read(150))
+        self.assertEqual(active, [])
+        self.assertEqual(gpu_activity.drm_clients('0000:04:00.0', time.monotonic() + 1,
+                                                  proc_root=proc.parent, sys_pci=nodes.parents[1]), [])
 
     def test_standard_rocm_keys_supply_core_readings_when_sysfs_is_unavailable(self):
         factory = self.gpu_fixture()

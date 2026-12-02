@@ -2,6 +2,8 @@
 
 本功能按用户明确要求增加系统托管。监控每 15 秒采样 CPU 与 AMD GPU；有任务时阻止睡眠，空闲时先停止 ComfyUI，唤醒后仅恢复睡前正在运行的实例。ComfyUI 仍使用原 `run_comfyui.sh`，不调整 HSA、MIOpen、uv 或 ROCm 依赖。
 
+睡眠恢复经 Bridge Monitor 检查温控状态并恢复 ComfyUI。图片、视频和烟测的双指标温控随 Bridge 部署启用。外部 GPU 占用由 Bridge 通过状态和任务接口返回 `external_gpu_busy`。[任务温控](../ubuntu/README.md#任务温控)
+
 ## 安装与管理
 
 先部署完整 Ubuntu 包并运行 `uv sync --locked`，保留已有 `config/settings.toml` 与 `data/`。将示例配置中的 `[monitor]`、`[monitor.smtp]` 合并到实际配置。安装使用当前登录的 ComfyUI 用户；从 root 登录环境执行时须传 `--user`。

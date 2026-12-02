@@ -8,13 +8,16 @@ import json
 from pathlib import Path
 import shutil
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from comfy_workflow_api import WorkflowAPI
-from comfy_workflow_api.backend import BackendUnavailable, GenerationRuntime
+from comfy_workflow_api.backend import BackendUnavailable, ExternalGpuBusy, GenerationRuntime
 from comfy_workflow_api.image_jobs import ImageJobs
+from comfy_workflow_api.operations.power.gate import admission_epoch, resume_offset
+from comfy_workflow_api.storage import now, write_json
 from support.fixtures import FakeComfyUI, ROBOT, ROOT
 
 
@@ -108,6 +111,56 @@ class OpenAIImagesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(output, png)
         self.assertEqual(output, ROBOT)
         return task_id
+
+    async def test_external_gpu_error_crosses_protocols_and_keeps_dispatched_results(self):
+        home = self.api.data / 'bridge-worker'
+        worker = {'pid': 12}
+        write_json(home / 'state.json', {'phase': 'running', 'process': worker})
+
+        def publish(activity, *prompts):
+            write_json(home / 'environment.json', {
+                'worker': worker, 'sampled_at': time.monotonic(), 'resume_offset': resume_offset(),
+                'epoch': admission_epoch(self.api), 'service_instance_id': None, 'service_phase': None,
+                'interval_seconds': 5, 'observed_at': now(), 'gpu': None,
+                'external_gpu': {'state': activity}, 'active_prompt_ids': list(prompts),
+            })
+
+        self.backend.finish_on_submit = False
+        with patch('comfy_workflow_api.operations.environment_monitor.matches', return_value=True):
+            async with self.serve() as (_, http), \
+                       Client(streamable_http_client(f'{BASE}/mcp', http_client=http)) as mcp, \
+                       asyncio.TaskGroup() as tasks:
+                publish('busy')
+                self.check_error(await http.post(GENERATE, json={'prompt': PROMPT}), 503, ExternalGpuBusy.code)
+                blocked = await mcp.call_tool('image_submit', {'request_id': str(uuid4()), 'prompt': PROMPT})
+                self.assertTrue(blocked.is_error)
+                self.assertEqual(blocked.structured_content['error_code'], ExternalGpuBusy.code)
+                self.assertEqual(self.backend.posts, [])
+
+                publish('idle')
+                key = {'Idempotency-Key': 'external-after-ack'}
+                accepted = tasks.create_task(http.post(GENERATE, json={'prompt': PROMPT}, headers=key))
+                await self.wait_for_posts(1)
+                publish('busy', self.backend.posts[0]['prompt_id'])
+                response = await accepted
+                self.check_error(response, 503, ExternalGpuBusy.code)
+                ident = response.headers['x-request-id']
+                status = (await mcp.call_tool('image_status', {'task_id': ident})).structured_content
+                self.assertIn(status['state'], ('submitting', 'queued', 'running'))
+                self.assertEqual(status['environment_error']['code'], ExternalGpuBusy.code)
+                self.backend.complete()
+                publish('idle')
+                self.assertEqual(self.check_image(await http.post(GENERATE, json={'prompt': PROMPT}, headers=key)), ident)
+
+                task_id = str(uuid4())
+                waiting = tasks.create_task(mcp.call_tool('image_generate', {'request_id': task_id, 'prompt': PROMPT}))
+                await self.wait_for_posts(2)
+                publish('busy', self.backend.posts[1]['prompt_id'])
+                result = await waiting
+                self.assertTrue(result.is_error)
+                self.assertEqual(result.structured_content['task_id'], task_id)
+                self.assertEqual(result.structured_content['error_code'], ExternalGpuBusy.code)
+        self.assertEqual(len(self.backend.posts), 2)
 
     async def test_models_are_opt_in_and_discoverable_without_a_worker(self):
         async with AsyncClient(transport=ASGITransport(self.app(enabled=False)), base_url=BASE) as http:

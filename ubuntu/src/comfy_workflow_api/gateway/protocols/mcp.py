@@ -11,6 +11,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared.exceptions import MCPError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from ...backend import ExternalGpuBusy
 from ...workflows import h3_image
 from ...workflows.image_models import QWEN
 from ...contract import DEFAULT_PRESET, MAX_PROMPT_LENGTH
@@ -129,13 +130,16 @@ def create_mcp_server(jobs, *, name, worker_ready):
                             return _error('client_disconnected', 'Continue with the same image task ID', job=job)
                         await asyncio.sleep(_POLL_SECONDS)
                         job = await asyncio.to_thread(jobs.status, task_id)
+                        if 'environment_error' in job:
+                            raise ImageJobError(job['environment_error']['code'], ExternalGpuBusy.message)
                         if job['state'] in ACTIVE and not worker_ready():
                             raise ImageJobError('worker_unavailable', 'Image job worker is unavailable')
                 if job['state'] == 'completed':
                     return await asyncio.to_thread(fetch_png, task_id)
                 if job['state'] == 'expired':
                     raise ImageJobError('result_expired', 'Image result has expired')
-                raise ImageJobError(job.get('error_code') or 'generation_failed', 'The image job failed')
+                code = job.get('error_code') or 'generation_failed'
+                raise ImageJobError(code, ExternalGpuBusy.message if code == ExternalGpuBusy.code else 'The image job failed')
             except TimeoutError:
                 return _error('image_wait_timeout', 'Timed out waiting for the PNG. Continue with image_status', job=job)
             except ImageJobError as exc:

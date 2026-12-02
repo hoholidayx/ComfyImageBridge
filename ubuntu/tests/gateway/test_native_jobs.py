@@ -9,7 +9,7 @@ from threading import Barrier, Event
 import unittest
 from unittest.mock import Mock, patch
 
-from comfy_workflow_api.backend import BackendBusy
+from comfy_workflow_api.backend import BackendUnavailable, ExternalGpuBusy
 from comfy_workflow_api.gateway.dispatch import dispatch_tick, gpu_slot
 from comfy_workflow_api.gateway.native.jobs import JobError, Jobs
 from comfy_workflow_api.gateway.worker import run_worker
@@ -23,14 +23,14 @@ class TaskRunner:
         self.root = root
         self.dispatched = []
         self.state = 'submitted'
-        self.busy = False
+        self.available = True
 
     def normalize(self, payload):
         return {'prompt': payload['prompt']}, {'frame': payload['frame'].encode()}
 
     def start(self, row, payload, inputs, slot):
-        if self.busy:
-            raise BackendBusy
+        if not self.available:
+            raise BackendUnavailable('Backend is not ready')
         self.dispatched.append((row['task_id'], payload, inputs, row['seed']))
 
     def status(self, task_id):
@@ -58,17 +58,36 @@ class NativeJobsTests(unittest.TestCase):
     def submit(self, key='one', owner='client', frame='png'):
         return self.jobs.submit(owner, key, 'example', {'prompt': 'Synthetic cube', 'frame': frame})
 
-    def test_restart_and_fifo_after_busy(self):
+    def test_restart_and_fifo_while_backend_is_unavailable(self):
         one, two = self.submit(), self.submit('two')
-        self.runner.busy = True
+        self.runner.available = False
         dispatch_tick(self.images, self.jobs)
-        self.assertEqual(self.jobs.status('client', one['task_id'])['error_code'], 'gpu_busy')
+        self.assertEqual(self.jobs.status('client', one['task_id'])['error_code'], 'backend_unavailable')
         self.assertEqual(self.runner.dispatched, [])
         self.jobs = Jobs(self.root, [self.runner], 2)
-        self.runner.busy = False
+        self.runner.available = True
         dispatch_tick(self.images, self.jobs)
         dispatch_tick(self.images, self.jobs)
         self.assertEqual([job[0] for job in self.runner.dispatched], [one['task_id'], two['task_id']])
+
+    def test_external_activity_rejects_new_and_waiting_jobs_with_the_same_code(self):
+        environment = Mock()
+        self.jobs = Jobs(self.root, [self.runner], 2, environment=environment)
+        posted, waiting = self.submit(), self.submit('two')
+        dispatch_tick(self.images, self.jobs)
+        environment.require_gpu_available.side_effect = ExternalGpuBusy()
+        environment.require_dispatch.side_effect = ExternalGpuBusy()
+        environment.external_error.return_value = {'code': ExternalGpuBusy.code, 'observed_at': 'observed'}
+        with self.assertRaises(JobError) as error:
+            self.submit('three')
+        self.assertEqual((error.exception.status, error.exception.code), (503, ExternalGpuBusy.code))
+        dispatch_tick(self.images, self.jobs)
+        self.assertEqual(self.submit()['task_id'], posted['task_id'])
+        status = self.jobs.status('client', posted['task_id'])
+        self.assertEqual(status['state'], 'submitted')
+        self.assertEqual(status['environment_error']['code'], ExternalGpuBusy.code)
+        self.assertEqual(self.jobs.status('client', waiting['task_id'])['error_code'], ExternalGpuBusy.code)
+        self.assertEqual(len(self.runner.dispatched), 1)
 
     def test_standalone_worker_dispatches_existing_native_queue_without_http(self):
         task = self.submit()
@@ -82,6 +101,7 @@ class NativeJobsTests(unittest.TestCase):
                       return_value=Mock(workflow='fixture-multiref')), \
                 patch('comfy_workflow_api.workflows.h3_omni.runner.OmniRunner', return_value=self.runner), \
                 patch('comfy_workflow_api.gateway.worker.WorkerControl.record'), \
+                patch('comfy_workflow_api.gateway.worker.EnvironmentMonitor'), \
                 patch.object(stop, 'wait', side_effect=lambda _: stop.set()):
             run_worker(self.root, stop)
         self.assertEqual([row[0] for row in self.runner.dispatched], [task['task_id']])

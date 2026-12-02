@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 import fcntl
 from pathlib import Path
+import time
 
 from ...backend import BackendUnavailable
 from ...storage import read_json
@@ -22,6 +23,12 @@ def boot_id():
         return Path('/proc/sys/kernel/random/boot_id').read_text().strip()
     except OSError:
         return None
+
+
+def resume_offset():
+    if hasattr(time, 'CLOCK_BOOTTIME'):
+        return round(time.clock_gettime(time.CLOCK_BOOTTIME) - time.monotonic(), 2)
+    return 0
 
 
 def home(api):

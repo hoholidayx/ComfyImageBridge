@@ -18,6 +18,8 @@
 | `retention.max_tasks` | 100；清理模块管理的旧任务及其专用产物 |
 | `retention.comfy_input_dir` / `comfy_output_dir` | 默认从 ComfyUI 根目录推导 `input/comfy-workflow-api`、`output/comfy-workflow-api` |
 | `sleep_guard` | 默认自动检测主机定时休眠，空闲宽限期 10 秒。设为 `false` 可跳过检测和自动持锁。[策略判定](../ubuntu/README.md#按主机策略防睡眠) |
+| `environment_monitor.auto_start` | 默认 `false`。启用后，受理的任务最长按 `wait_timeout` 等待环境就绪。确认停机、睡眠门禁开放、端口和目标 GPU 空闲、温控已放行后，沿用原启动脚本并执行就绪烟测。手动停机后，由新受理的任务触发按需启动。 |
+| `environment_monitor.gpu_pci` | 目标 AMD GPU 的完整 PCI 地址。H3 Omni 启用时沿用 `omni.gpu_pci`。独立生图部署可指定此项，缺省时使用配置中的 `omni.gpu_pci` 或唯一识别到的 AMD GPU。 |
 | `mcp.host` / `mcp.port` | 随包配置为 `lan:8787`，启动时选择已连接物理网卡上唯一的 RFC 1918 地址。也可显式指定私网或回环 IPv4。旧配置缺少 `host` 时沿用回环地址。[MCP 部署](mcp.md) |
 | `image_jobs.max_pending_tasks` | 8，MCP 与 OpenAI Images 共用队列允许的最大活跃任务数，取正整数。升级时可把原 `mcp.max_pending_tasks` 的值移到此处。加载时优先使用新键，其次读取原键。 |
 | `openai_images.enabled` | `false`。设为 `true` 后，同一 Bridge 监听提供可信内网免密的模型列表和生图接口。 |

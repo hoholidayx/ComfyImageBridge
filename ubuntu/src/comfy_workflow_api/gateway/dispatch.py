@@ -4,6 +4,9 @@ from ..storage import try_file_lock as gpu_slot
 
 def dispatch_tick(images, native):
     images.observe_next()
+    if native is None:
+        images.dispatch_next()
+        return
     native.observe_next()
     waiting_native = native.pending()
     waiting_image = images.pending_created()
