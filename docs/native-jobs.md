@@ -4,15 +4,17 @@
 
 | 工作流 | 输入 |
 | --- | --- |
-| `h3-omni-hybrid-v1` | 两张首尾帧图。首帧兼作 `<Picture 1>`。 |
-| `h3-omni-multiref-hybrid-v1` | 两张首尾帧图与 1–9 张有序参考图。启用音视频后可提交首尾帧、一张参考图以及可选的参考音频和参考视频。 |
+| `h3-omni-hybrid-v1` | 首帧、尾帧或两帧。提供的帧兼作 `<Picture 1>`，两帧齐全时由首帧承担。 |
+| `h3-omni-multiref-hybrid-v1` | 至少一个帧引导与 1–9 张有序参考图。附带音频或视频参考时，需要两端和一张参考图。 |
 | `h3-omni-retake-v1` | 一张主体或中间参考图、一段完整选区视频、可选 WAV。通过独立的已验收档位启用。 |
 
-前两个工作流默认输出 768×448、124 帧、24 fps 的 MP4。可以通过 `input.resolution` 指定宽高，例如 `832x480`。分隔符可用 `x`、`X` 或 `×`，宽高均为正整数。可用尺寸由目标机验收与 Bridge 配置决定。
+前两个工作流默认输出 768×448、124 帧、24 fps 的 MP4。通过 `input.resolution` 指定正整数宽高，例如 `1280x720`，分隔符可用 `x`、`X` 或 `×`。纯图任务的成片最长边为 1280 px。超限或超出已验收尺寸及其图片容量时，按同画幅选择可用尺寸，优先接近请求比例及面积。
 
-单张 PNG 最大 16 MiB，每边最多 8192 像素，面积最多 3200 万像素。首尾帧和全部参考文件在 Base64 解码后的字节合计最大 32 MiB，HTTP 请求体另有 48 MiB 上限，成片最大 128 MiB。首尾帧分别对应第 0 帧和最后一帧的引导。
+首尾帧引导在 32 像素网格上渲染。交付尺寸的短边未对齐时，执行图在编码前等比适配到交付画幅，例如在 1280×704 渲染并交付 1280×720。回执与取片校验均使用交付宽高。
 
-按请求槽位合计 PNG 的宽乘高，纯图片任务默认上限为 4800 万像素。带音频或视频参考时，上限取部署配置和 800 万像素中的较小值。相同图片占两个槽位时计两次。新任务超限在完整 PNG 解码前返回 `400 invalid_request`，错误消息包含实际像素和上限。旧任务按原幂等键重放，也可继续派发、查询和取片。
+HTTP 请求体最大 48 MiB。PNG 原素材每边最多 8192 px，面积最多 3200 万像素。纯图任务将工作图最长边等比限制为 2048 px，派发素材每张最多 16 MiB、合计最多 32 MiB。超限素材压缩工作副本。首帧对应第 0 帧，尾帧对应最后一帧。成片最大 128 MiB。
+
+按请求槽位合计工作图像素，纯图任务默认预算为 4800 万像素，超过部署预算时继续等比缩小。音视频参考任务仍按原输入字节上限和最多 800 万像素校验。相同图片占两个槽位时计两次。受理回执和状态查询返回 `requested_resolution`、`actual_resolution` 和 `warnings`，告警列出成片或各图片槽位调整前后的尺寸。旧任务和重复请求沿用原回执。
 
 ## 在目标 Comfy 主机部署
 
@@ -35,13 +37,13 @@ av_references_enabled = false
 max_total_image_pixels = 48_000_000
 ```
 
-混合参考默认关闭。目标机验收通过后，把 `omni.multiref_enabled` 设为 `true`。省略 `[omni.output_dimensions]` 时，只受理默认尺寸。该表包含 `min_width`、`max_width`、`width_step`、`min_height`、`max_height`、`height_step` 六个正整数，两个轴各从其最小值按步长递增。范围须包含默认尺寸。正式实例升级前核对配置覆盖已上线的 768×448 首尾帧和 832×480 六图路径。
+混合参考默认关闭。目标机验收通过后，把 `omni.multiref_enabled` 设为 `true`。`[omni.output_dimensions]` 保留已验收的宽高网格，包含 `min_width`、`max_width`、`width_step`、`min_height`、`max_height`、`height_step`，并覆盖默认尺寸。新增规格使用 `omni.image_profiles` 登记实测通过的尺寸组合，每项为 `{ resolution = "768x768", max_images = 3 }` 这样的配置。宽高须对齐 16 px，最长边至多 1280 px。图片数包括引导帧和参考图，对应尺寸显式配置的容量优先于旧网格。
 
 通过 `omni.max_total_image_pixels` 可收紧本机的 PNG 总像素预算。取值为 1 至 48,000,000 的整数，单位为像素。
 
 同时开启 `omni.multiref_enabled` 与 `omni.av_references_enabled` 可接收音视频参考，后者默认关闭。含参考视频的新任务在受理前调用现有 ComfyUI Python 环境的 PyAV 检查，检查器不可用时返回 `503 backend_unavailable`。部署后通过原生 API 分别跑音频、视频和混合用例，核对 ComfyUI 接线与 MP4。
 
-新提交使用被关闭的音视频参考或超出启用尺寸时，返回 `400 invalid_request`。关闭能力前已受理的等待任务，以及派发时发现所需节点或输入槽不可用的任务，记为 `failed/workflow_unavailable`。已有回执、在途任务状态和已完成的成片仍可查询。
+新提交使用被关闭的音视频参考、未启用的音视频尺寸或纯图请求无同画幅可用档位时，返回 `400 invalid_request`。关闭能力前已受理的等待任务，以及派发时发现所需节点或输入槽不可用的任务，记为 `failed/workflow_unavailable`。已有回执、在途任务状态和已完成的成片仍可查询。
 
 构建后的离线验收运行 `ubuntu/.venv/bin/python ubuntu/scripts/check.py`。人员确认原 ComfyUI 就绪后，用 `ubuntu/scripts/mcp-service.sh` 管理 HTTP，用 `ubuntu/scripts/bridge-worker.sh` 管理 Qwen/H3 共享 worker。两者均支持 `start`、`status`、`stop`、`restart`。切换版本前处理在途任务，CLI 指定所检出的 `ubuntu/` 为 `--root`。使用 `scripts/comfyui-service.sh status` 复核渲染就绪。[共享 worker 与切换](mcp.md#共享-worker-与切换)
 
@@ -51,7 +53,7 @@ H3 派发后由 ComfyUI 管理执行队列，由 Bridge Monitor 提供任务温�
 
 ## 请求与恢复
 
-所有原生请求使用 `Authorization: Bearer …`。提交还需 `Idempotency-Key`，为不超过 128 字符的字母、数字、点、下划线或短横线。以下 JSON 提交一个混合参考任务。仅使用首尾帧时，工作流填 `h3-omni-hybrid-v1`，输入传 `prompt`、`first_frame` 和 `last_frame`，也可指定 `resolution`。
+所有原生请求使用 `Authorization: Bearer …`。提交还需 `Idempotency-Key`，为不超过 128 字符的字母、数字、点、下划线或短横线。以下 JSON 提交一个混合参考任务。仅使用帧引导时，工作流填 `h3-omni-hybrid-v1`，输入包含 `prompt` 和至少一个帧字段 `first_frame` 或 `last_frame`，也可指定 `resolution`。
 
 ```json
 {

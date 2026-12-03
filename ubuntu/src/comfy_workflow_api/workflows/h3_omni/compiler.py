@@ -12,6 +12,7 @@ workflow_id = 'h3-omni-hybrid-v1'
 output_namespace = 'video/comfy-bridge-omni'
 default_dimensions = (768, 448)
 default_resolution = '{}x{}'.format(*default_dimensions)
+max_output_side = 1280
 input_loaders = {'LoadImage': 'image', 'LoadVideo': 'file', 'LoadAudio': 'audio'}
 
 
@@ -58,28 +59,46 @@ def validate_input_path(name, suffix):
 
 
 def compile_guided_graph(task_id, prompt, seed, first, last, references=(), *, resolution=default_resolution):
-    """Compile both frame guides and set the output dimensions on node 136 for the dispatch receipt."""
+    """Compile supplied frame guides and set the output dimensions for the dispatch receipt."""
     if not (is_job_id(task_id) and isinstance(prompt, str) and 0 < len(prompt.strip()) <= 8000
             and type(seed) is int and 0 <= seed < 2**53):
         raise ValueError('Invalid H3 Omni task ID, prompt or seed')
-    for name in (first, last, *references):
+    for name in references:
         validate_input_path(name, '.png')
     _, graph = snapshot()
     graph['92']['inputs']['filename_prefix'] = f'{output_namespace}/{task_id}/clip'
     graph['129']['inputs']['noise_seed'] = seed
     inputs = graph['136']['inputs']
     inputs['prompt'] = prompt.strip()
-    inputs['width'], inputs['height'] = parse_resolution(resolution)
-    graph['1090']['inputs']['image'] = first
-    graph['1091']['inputs']['image'] = last
+    width, height = parse_resolution(resolution)
+    # H3 guide latents are patchified on a 32-pixel grid. Fit decoded frames to the delivery size.
+    render_width, render_height = width // 32 * 32, height // 32 * 32
+    inputs['width'], inputs['height'] = render_width, render_height
+    if (render_width, render_height) != (width, height):
+        graph['1160'] = {'class_type': 'ImageScale', 'inputs': {
+            'image': ['122', 0], 'upscale_method': 'bicubic', 'width': width, 'height': height, 'crop': 'center',
+        }}
+        graph['130']['inputs']['images'] = ['1160', 0]
+    conditioning = ['136', 0]
+    for path, loader, guide in ((first, '1090', '1100'), (last, '1091', '1101')):
+        if path is None:
+            del graph[loader], graph[guide]
+            continue
+        validate_input_path(path, '.png')
+        graph[loader]['inputs']['image'] = path
+        graph[guide]['inputs']['positive'] = conditioning
+        conditioning = [guide, 0]
+    graph['126']['inputs']['conditioning'] = conditioning
     return graph
 
 
 def compile_graph(task_id, prompt, seed, first, last, *, resolution=default_resolution):
+    if first is None and last is None:
+        raise ValueError('H3 Omni requires a first frame or a last frame')
     graph = compile_guided_graph(task_id, prompt, seed, first, last, resolution=resolution)
     if any(value.lstrip('0') != '1' for value in re.findall(r'<Picture\s+(\d+)>', prompt, re.I)):
         raise ValueError('This H3 Omni workflow provides only <Picture 1>')
-    graph['1000']['inputs']['image'] = first
+    graph['1000']['inputs']['image'] = first if first is not None else last
     return graph
 
 

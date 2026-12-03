@@ -1,8 +1,8 @@
 # Toonflow H3 Omni 适配
 
-通过 Toonflow 的官方插件工具构建并安装「首尾帧＋参考图」独立节点 `frameReferenceVideoNode` 1.1.0，再从「设置 → 媒体模型 → 添加供应商 → 自定义供应商」导入 Toonflow 仓库的 `adapters/h3Omni.ts` 1.4.0。在「编辑模型」填写 Bridge 地址和对应调用方的密钥。
+在目标 Bridge 配置并验收纯图工作流的档位。然后从 Toonflow 的「设置 → 媒体模型 → 自定义供应商」导入 `adapters/h3Omni.ts` 1.6.0，填写 Bridge 地址和调用方密钥。通过 Toonflow 的官方插件工具构建并安装「首尾帧＋参考图」独立节点 `frameReferenceVideoNode` 1.3.0，最后从本地插件入口安装同仓库的 `adapters/h3OmniVideo.md`。
 
-在独立节点选择 H3 Omni，按角色接首帧、尾帧和参考图，合计最多 11 张。提示词中可用 `@` 选择参考图，重排后引用仍指向原图。输入宽×高设置分辨率，留空使用 768×448。素材按原文件字节传递，Bridge 校验尺寸与素材，节点展示返回的错误。独立节点的 `node:setConfig` 可用 `resolution` 保存同一字段，传空字符串恢复默认值。
+在独立节点选择 H3 Omni，至少连接首帧或尾帧，参考图最多 9 张，合计最多 11 张。提示词中可用 `@` 选择参考图，重排后引用仍指向原图。选择横屏、竖屏、方形预设，或输入宽×高，留空使用 768×448。素材按原文件传递，Bridge 对超限工作图按 2048 px 长边缩放，按 1280 px 成片长边和目标机档位确定实际输出。节点展示实际尺寸和告警，Agent 也可在 `node:getConfig` 查到。通过 `node:setConfig` 可设置 `resolution`，传空字符串恢复默认尺寸。
 
 ## 视频 API
 

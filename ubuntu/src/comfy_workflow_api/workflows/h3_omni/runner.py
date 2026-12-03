@@ -4,6 +4,7 @@ from contextlib import nullcontext
 import fcntl
 from hashlib import file_digest, sha256
 import json
+from math import log
 import os
 from pathlib import Path
 import re
@@ -26,9 +27,9 @@ from ...task_status.comfy import register
 from . import max_av_image_pixels, max_total_image_pixels
 from .compiler import (
     check_live, compile_graph, default_dimensions, default_resolution, dimensions_allowed,
-    output_namespace, parse_resolution, snapshot, workflow_id,
+    max_output_side, output_namespace, parse_resolution, snapshot, workflow_id,
 )
-from .inputs import normalize_guides, validate_omni_pngs
+from .inputs import normalize_guides, prepare_omni_pngs, validate_omni_pngs
 from .video import verify_mp4
 
 input_namespace = 'comfy-bridge-omni'
@@ -61,8 +62,8 @@ def write_video(scope, data):
 
 class OmniRunner:
     workflow = workflow_id
-    compiler_revision = 1
-    previous_compiler_revisions = ()
+    compiler_revision = 2
+    previous_compiler_revisions = (1,)
 
     def __init__(self, api):
         self.api = api
@@ -76,6 +77,8 @@ class OmniRunner:
         self.compatible_versions = (self.version, self._legacy_version(snapshot_hash), *previous)
         config = api.settings['omni']
         self.output_dimensions = config.get('output_dimensions')
+        self.image_profiles = {parse_resolution(item['resolution']): item['max_images']
+                               for item in config.get('image_profiles', [])}
         self.image_pixel_budget = config.get('max_total_image_pixels', max_total_image_pixels)
         self.pci = Path('/sys/bus/pci/devices') / config['gpu_pci']
         self.progress_feed = None
@@ -101,6 +104,49 @@ class OmniRunner:
 
     normalize = staticmethod(normalize_guides)
 
+    def prepare_submission(self, payload, inputs):
+        # Native AV and retake keep their own admission contracts and image budgets.
+        if reference_extensions.keys() & inputs.keys():
+            return payload, inputs
+        requested = payload.get('resolution', default_resolution)
+        actual = self.image_resolution(requested, len(inputs))
+        prepared, warnings = prepare_omni_pngs(inputs, self.image_pixel_budget)
+        if actual != requested:
+            warnings.insert(0, {'code': 'resolution_adjusted', 'from': requested, 'to': actual})
+        receipt = {'requested_resolution': requested, 'actual_resolution': actual, 'warnings': warnings}
+        payload = {**payload, 'preparation': receipt}
+        if actual == default_resolution:
+            payload.pop('resolution', None)
+        else:
+            payload['resolution'] = actual
+        return payload, prepared
+
+    def image_resolution(self, requested, image_count):
+        width, height = parse_resolution(requested)
+        candidates = {default_dimensions: 11}
+        if self.output_dimensions:
+            limits = self.output_dimensions
+            widths = range(limits['min_width'], min(limits['max_width'], max_output_side) + 1, limits['width_step'])
+            heights = range(limits['min_height'], min(limits['max_height'], max_output_side) + 1, limits['height_step'])
+            candidates.update(((w, h), 11) for w in widths if w >= 32 and w % 16 == 0
+                              for h in heights if h >= 32 and h % 16 == 0)
+        candidates.update(self.image_profiles)
+        orientation = (width > height) - (width < height)
+        matching = [(w, h) for (w, h), capacity in candidates.items()
+                    if image_count <= capacity and (w > h) - (w < h) == orientation]
+        if not matching:
+            raise WorkflowRejected('invalid_request', f'No verified H3 Omni resolution for {requested} with {image_count} images')
+        long_side = max(width, height)
+        capped_side = min(long_side, max_output_side)
+        narrower = [(w, h) for w, h in matching
+                    if w * long_side <= width * capped_side and h * long_side <= height * capped_side]
+        aspect = log(width / height)
+        pixels = width * height * (capped_side / long_side)**2
+        best = min(narrower or matching,
+                   key=lambda size: (abs(log(size[0] / size[1]) - aspect),
+                                     abs(size[0] * size[1] - pixels), size[0] * size[1], size))
+        return '{}x{}'.format(*best)
+
     def validate_inputs(self, inputs):
         budget = self.image_pixel_budget
         if reference_extensions.keys() & inputs.keys():
@@ -109,11 +155,12 @@ class OmniRunner:
 
     def check_admission(self, payload):
         resolution = payload.get('resolution', default_resolution)
-        if not dimensions_allowed(parse_resolution(resolution), self.output_dimensions):
+        size = parse_resolution(resolution)
+        if size not in self.image_profiles and not dimensions_allowed(size, self.output_dimensions):
             raise WorkflowRejected('invalid_request', f'H3 Omni resolution {resolution} is not enabled on this Bridge')
 
     def compile_task(self, job, payload, paths):
-        return compile_graph(job['task_id'], payload['prompt'], job['seed'], paths['first_png'], paths['last_png'],
+        return compile_graph(job['task_id'], payload['prompt'], job['seed'], paths.get('first_png'), paths.get('last_png'),
                              resolution=payload.get('resolution', default_resolution))
 
     def _require_ready(self):
@@ -158,13 +205,14 @@ class OmniRunner:
         scope.mkdir(mode=0o700)
         for filename, data in {name: inputs[role] for role, name in filenames.items()}.items():
             (scope / filename).write_bytes(data)
+        width, height = parse_resolution(payload.get('resolution', default_resolution))
         write_json(scope / 'graph.json', graph)
         write_json(scope / 'receipt.json', {
             'task_id': task_id, 'state': 'staged', 'template_version': self.version,
             'graph_sha256': sha256(json.dumps(graph, sort_keys=True, separators=(',', ':')).encode()).hexdigest(),
             'inputs': list(filenames.values()),
-            'width': graph['136']['inputs']['width'],
-            'height': graph['136']['inputs']['height'],
+            'width': width,
+            'height': height,
             'require_audio': bool(reference_extensions.keys() & inputs.keys()),
             **({'frames': payload['target_frames']} if 'target_frames' in payload else {}),
         })

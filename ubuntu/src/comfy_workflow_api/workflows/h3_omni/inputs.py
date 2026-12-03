@@ -1,6 +1,10 @@
 """Normalize H3 guides and references before dispatch."""
 import base64
+from io import BytesIO
+from math import sqrt
 import re
+
+from PIL import Image, ImageOps
 
 from ...client import png_size
 from ...media_input import decode_pngs, validate_png
@@ -10,13 +14,17 @@ from .reference_media import max_audio_bytes, max_video_bytes, verify_reference_
 
 max_png_bytes = 16 * 1024**2
 max_input_bytes = 32 * 1024**2
+# Base64 of this many bytes fills the native HTTP body's independent 48 MiB limit.
+max_source_bytes = 36 * 1024**2
 max_image_side = 8192
 max_image_pixels = 32_000_000
+max_working_image_side = 2048
 max_references = 9
+guide_fields = {'first_frame': 'first_png', 'last_frame': 'last_png'}
 
 
-def decode_omni_pngs(images, *, max_total_bytes=max_input_bytes):
-    return decode_pngs(images, max_image_bytes=max_png_bytes, max_total_bytes=max_total_bytes,
+def decode_omni_pngs(images, *, max_total_bytes=max_input_bytes, max_image_bytes=max_png_bytes):
+    return decode_pngs(images, max_image_bytes=max_image_bytes, max_total_bytes=max_total_bytes,
                        max_side=max_image_side, max_pixels=max_image_pixels, header_only=True)
 
 
@@ -29,6 +37,57 @@ def validate_omni_pngs(inputs, pixel_budget):
         raise ValueError(f'H3 Omni PNG inputs total {pixels} pixels, exceeding the {pixel_budget} pixel limit')
     for data in pictures:
         validate_png(data, max_side=max_image_side, max_pixels=max_image_pixels)
+
+
+def scaled_size(size, scale):
+    return tuple(max(1, int(side * scale)) for side in size)
+
+
+def fit_png(data, original, size, byte_limit):
+    if size == original and len(data) <= byte_limit:
+        return data, size
+    validate_png(data, max_side=max_image_side, max_pixels=max_image_pixels)
+    with Image.open(BytesIO(data), formats=['PNG']) as image:
+        ImageOps.exif_transpose(image, in_place=True)
+        if image.size != original:
+            size = size[::-1]
+        with image.convert('RGBA' if 'A' in image.getbands() or 'transparency' in image.info else 'RGB') as source:
+            while True:
+                with source.resize(size, Image.Resampling.LANCZOS) as scaled, BytesIO() as encoded:
+                    scaled.save(encoded, format='PNG')
+                    if encoded.tell() <= byte_limit:
+                        return encoded.getvalue(), size
+                if size == (1, 1):
+                    raise ValueError('H3 Omni PNG could not be compressed within the byte budget')
+                size = scaled_size(size, 0.75)
+
+
+def prepare_omni_pngs(inputs, pixel_budget):
+    original = {role: png_size(data) for role, data in inputs.items()}
+    sizes = {}
+    for role, (width, height) in original.items():
+        long_side = max(width, height)
+        capped_side = min(long_side, max_working_image_side)
+        sizes[role] = (max(1, width * capped_side // long_side), max(1, height * capped_side // long_side))
+    if pixel_budget < len(sizes):
+        raise ValueError('H3 Omni image pixel budget is smaller than the number of input slots')
+    pixels = sum(width * height for width, height in sizes.values())
+    if pixels > pixel_budget:
+        scale = sqrt(pixel_budget / pixels)
+        targets = {role: scaled_size(size, scale) for role, size in sizes.items()}
+        while sum(width * height for width, height in targets.values()) > pixel_budget:
+            scale *= 0.9
+            targets = {role: scaled_size(size, scale) for role, size in sizes.items()}
+        sizes = targets
+    prepared = {role: fit_png(data, original[role], sizes[role], max_png_bytes) for role, data in inputs.items()}
+    if sum(len(data) for data, _ in prepared.values()) > max_input_bytes:
+        share = max_input_bytes // len(prepared)
+        prepared = {role: fit_png(data, size, size, share) for role, (data, size) in prepared.items()}
+    warnings = [
+        {'code': 'image_resized', 'slot': role, 'from': '{}x{}'.format(*original[role]), 'to': '{}x{}'.format(*size)}
+        for role, (data, size) in prepared.items() if data != inputs[role]
+    ]
+    return {role: data for role, (data, _) in prepared.items()}, warnings
 
 
 def validate_references(prompt, count, *, has_video=False, has_audio=False):
@@ -64,26 +123,40 @@ def decode_media_reference(items, format_name, max_bytes):
 
 
 def normalize_guides(payload):
-    required = {'prompt', 'first_frame', 'last_frame'}
-    if not isinstance(payload, dict) or not required <= payload.keys() or payload.keys() - required - {'resolution'}:
-        raise ValueError('Expected prompt, first_frame and last_frame')
-    if not all(isinstance(payload[key], str) for key in required):
-        raise ValueError('Expected text and two base64 PNGs')
+    if not isinstance(payload, dict) or 'prompt' not in payload or payload.keys() - guide_fields.keys() - {'prompt', 'resolution'}:
+        raise ValueError('Expected prompt and one or both frame guides')
+    if not isinstance(payload['prompt'], str):
+        raise ValueError('Expected a text prompt')
     prompt = payload['prompt'].strip()
     if not 0 < len(prompt) <= 8000 or any(
         value.lstrip('0') != '1' for value in re.findall(r'<Picture\s+(\d+)>', prompt, re.I)
     ):
         raise ValueError('H3 Omni requires a prompt up to 8000 characters with at most <Picture 1>')
     normalized = {'prompt': prompt, **normalize_resolution(payload)}
-    first, last = decode_omni_pngs((payload['first_frame'], payload['last_frame']))
-    return normalized, {'first_png': first, 'last_png': last}
+    pictures = guide_images(payload)
+    return normalized, decode_pictures(pictures, max_source_bytes, max_source_bytes)
+
+
+def guide_images(payload, *, require_both=False):
+    images = {role: payload[key] for key, role in guide_fields.items() if key in payload}
+    if not images or (require_both and len(images) != 2):
+        raise ValueError('H3 Omni audio and video references require both frame guides' if require_both
+                         else 'H3 Omni requires a first frame or a last frame')
+    return images
+
+
+def decode_pictures(pictures, total_bytes, image_bytes):
+    if not all(isinstance(image, str) for image in pictures.values()):
+        raise ValueError('Expected base64 PNG guides and references')
+    decoded = decode_omni_pngs(pictures.values(), max_total_bytes=total_bytes, max_image_bytes=image_bytes)
+    return dict(zip(pictures, decoded, strict=True))
 
 
 def normalize_multiref(payload):
-    required = {'prompt', 'first_frame', 'last_frame', 'reference_images'}
-    optional = {'resolution', 'reference_videos', 'reference_audios'}
+    required = {'prompt', 'reference_images'}
+    optional = {'resolution', 'reference_videos', 'reference_audios', *guide_fields}
     if not isinstance(payload, dict) or not required <= payload.keys() or payload.keys() - required - optional:
-        raise ValueError('Expected prompt, first_frame, last_frame and reference_images')
+        raise ValueError('Expected prompt, frame guides and reference_images')
     prompt = payload['prompt']
     references = payload['reference_images']
     if not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= 8000:
@@ -94,9 +167,8 @@ def normalize_multiref(payload):
     video = decode_media_reference(payload.get('reference_videos', []), 'MP4', max_video_bytes)
     audio = decode_media_reference(payload.get('reference_audios', []), 'WAV', max_audio_bytes)
     validate_references(prompt, len(references), has_video=video is not None, has_audio=audio is not None)
-    images = (payload['first_frame'], payload['last_frame'], *references)
-    if not all(isinstance(image, str) for image in images):
-        raise ValueError('Expected base64 PNG guides and references')
+    pictures = guide_images(payload, require_both=video is not None or audio is not None)
+    pictures.update((f'reference_png_{index}', image) for index, image in enumerate(references))
     normalized = {'prompt': prompt, 'reference_count': len(references), **normalize_resolution(payload)}
     inputs = {}
     if video is not None:
@@ -106,8 +178,8 @@ def normalize_multiref(payload):
         verify_reference_wav(audio)
         normalized['has_audio_reference'] = True
         inputs['reference_wav'] = audio
-    remaining = max_input_bytes - sum(map(len, inputs.values()))
-    first, last, *decoded = decode_omni_pngs(images, max_total_bytes=remaining)
-    inputs.update(first_png=first, last_png=last)
-    inputs.update((f'reference_png_{index}', data) for index, data in enumerate(decoded))
+    if inputs:
+        inputs.update(decode_pictures(pictures, max_input_bytes - sum(map(len, inputs.values())), max_png_bytes))
+    else:
+        inputs = decode_pictures(pictures, max_source_bytes, max_source_bytes)
     return normalized, inputs

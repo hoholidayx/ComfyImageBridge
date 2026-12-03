@@ -94,7 +94,21 @@ def load_settings(root):
     for key in ('multiref_enabled', 'av_references_enabled'):
         if type(omni.setdefault(key, False)) is not bool:
             raise ValueError(f'omni.{key} must be a boolean')
-    from .workflows.h3_omni.compiler import parse_resolution
+    from .workflows.h3_omni.compiler import max_output_side, parse_resolution
+    image_profiles = omni.get('image_profiles', [])
+    if not isinstance(image_profiles, list):
+        raise ValueError('omni.image_profiles must be a list of verified resolutions and image counts')
+    seen_resolutions = set()
+    for profile in image_profiles:
+        if not isinstance(profile, dict) or profile.keys() != {'resolution', 'max_images'}:
+            raise ValueError('Each Omni image profile requires resolution and max_images')
+        width, height = parse_resolution(profile['resolution'])
+        if (min(width, height) < 32 or max(width, height) > max_output_side or width % 16 or height % 16
+                or type(profile['max_images']) is not int or not 1 <= profile['max_images'] <= 11
+                or (width, height) in seen_resolutions):
+            raise ValueError('Omni image profiles require unique 16-pixel dimensions up to 1280 and 1–11 image slots')
+        seen_resolutions.add((width, height))
+        profile['resolution'] = f'{width}x{height}'
     profiles = omni.get('retake_profiles', [])
     if not isinstance(profiles, list):
         raise ValueError('omni.retake_profiles must be a list of verified resolution and frame ranges')

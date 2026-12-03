@@ -39,6 +39,9 @@ class Jobs:
             item['error_code'] = row['error_code']
         if row['result'] is not None:
             item['result'] = json.loads(row['result'])
+        preparation = json.loads(row['payload']).get('preparation')
+        if preparation is not None:
+            item.update({key: preparation[key] for key in ('requested_resolution', 'actual_resolution', 'warnings')})
         return item
 
     @staticmethod
@@ -72,6 +75,8 @@ class Jobs:
         task_id = str(uuid.uuid4())
         try:
             with self.accepting(task_id):
+                if (prepare := getattr(runner, 'prepare_submission', None)) is not None:
+                    normalized, inputs = prepare(normalized, inputs)
                 self._check_admission(runner, normalized)
                 validate = getattr(runner, 'validate_submission', None)
                 if validate is not None:

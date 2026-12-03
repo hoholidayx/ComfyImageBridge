@@ -135,8 +135,12 @@ class OmniDimensionsTests(unittest.TestCase):
     def test_default_admission_and_idempotency_for_both_workflows(self):
         original = self.submit('base', self.base_runner, self.request)
         self.assertEqual(original, self.submit('base', self.base_runner, self.request | {'resolution': '0768 X 0448'}))
-        self.assert_job_error(400, 'invalid_request', 'wide', self.base_runner, self.request | {'resolution': '832x480'})
-        self.assert_job_error(400, 'unknown_workflow', 'mixed', self.mixed_runner, self.mixed)
+        fallback = self.submit('wide', self.base_runner, self.request | {'resolution': '832x480'})
+        self.assertEqual(fallback['actual_resolution'], '768x448')
+        self.assertEqual(fallback['warnings'], [{'code': 'resolution_adjusted', 'from': '832x480', 'to': '768x448'}])
+        with patch.object(self.mixed_runner, 'image_resolution') as prepare:
+            self.assert_job_error(400, 'unknown_workflow', 'mixed', self.mixed_runner, self.mixed)
+            prepare.assert_not_called()
         self.open(mixed=True, limits=dimensions)
         for name, runner, payload in (('base', self.base_runner, self.request), ('mixed', self.mixed_runner, self.mixed)):
             default = self.submit(name, runner, payload)
@@ -144,7 +148,7 @@ class OmniDimensionsTests(unittest.TestCase):
             wide = self.submit(name + '-wide', runner, payload | {'resolution': '800×448'})
             self.assertEqual(wide, self.submit(name + '-wide', runner, payload | {'resolution': '800x448'}))
             self.assert_job_error(409, 'request_conflict', name, runner, payload | {'resolution': '800x448'})
-            for resolution in (None, '', '0x480', '768.0x448', [768, 448], '790x448', '832x512'):
+            for resolution in (None, '', '0x480', '768.0x448', [768, 448]):
                 with self.subTest(workflow=name, resolution=resolution):
                     self.assert_job_error(400, 'invalid_request', 'bad-size', runner, payload | {'resolution': resolution})
         self.assert_job_error(409, 'request_conflict', 'mixed', self.mixed_runner,
@@ -162,7 +166,7 @@ class OmniDimensionsTests(unittest.TestCase):
             with self.subTest(change=change.keys()):
                 self.assert_job_error(400, 'invalid_request', 'bad-ref', self.mixed_runner, self.mixed | change)
 
-    def test_pure_image_budget_keeps_nine_1080p_refs_and_rejects_eleven_4k_before_decode(self):
+    def test_pure_image_budget_keeps_nine_1080p_refs_and_resizes_eleven_4k(self):
         self.open(mixed=True, limits=dimensions)
         uhd = solid_png(3840, 2160)
         hd = solid_png(1920, 1080)
@@ -170,20 +174,25 @@ class OmniDimensionsTests(unittest.TestCase):
                                 'resolution': '832x480', 'prompt': 'Follow <Picture 9>'}
         accepted = self.submit('nine-hd', self.mixed_runner, payload)
         self.assertEqual(accepted['state'], 'queued')
-        with patch('comfy_workflow_api.media_input._verify_png') as complete_decode:
-            with self.assertRaisesRegex(JobError, '91238400 pixels.*48000000') as rejected:
-                self.submit('eleven-uhd', self.mixed_runner, payload | {'reference_images': [uhd] * 9})
-            self.assertEqual((rejected.exception.status, rejected.exception.code), (400, 'invalid_request'))
-        complete_decode.assert_not_called()
-        self.assertEqual(self.jobs.list('client', 20, 2**63-1, None)['items'], [accepted])
+        self.assertEqual([warning['slot'] for warning in accepted['warnings']], ['first_png', 'last_png'])
+        resized = self.submit('eleven-uhd', self.mixed_runner, payload | {'reference_images': [uhd] * 9})
+        self.assertEqual(len(resized['warnings']), 11)
+        self.assertEqual({warning['to'] for warning in resized['warnings']}, {'2048x1152'})
+        self.assertEqual(self.jobs.status('client', resized['task_id'])['warnings'], resized['warnings'])
 
     def test_exact_image_budgets_and_the_lower_deployment_limit(self):
         self.open(mixed=True, av=True)
         pure = solid_png(4000, 4000)
         payload = self.mixed | {'first_frame': pure, 'last_frame': pure, 'reference_images': [pure]}
         self.assertEqual(self.submit('pure-exact', self.mixed_runner, payload)['state'], 'queued')
-        self.assert_job_error(400, 'invalid_request', 'pure-over', self.mixed_runner,
-                              payload | {'reference_images': [solid_png(4001, 4000)]})
+        for source, working in (((4001, 4000), '2048x2047'), ((2215, 2215), '2048x2048')):
+            with self.subTest(source=source):
+                original = '{}x{}'.format(*source)
+                bigger = self.submit('pure-' + original, self.mixed_runner,
+                                     payload | {'reference_images': [solid_png(*source)]})
+                self.assertEqual(bigger['warnings'][-1], {
+                    'code': 'image_resized', 'slot': 'reference_png_0', 'from': original, 'to': working,
+                })
 
         hd = solid_png(1920, 1080)
         av = self.media_request() | {'first_frame': hd, 'last_frame': hd, 'reference_images': [hd]}
@@ -207,10 +216,9 @@ class OmniDimensionsTests(unittest.TestCase):
         with patch('comfy_workflow_api.media_input._verify_png') as complete_decode:
             self.assertEqual(legacy, self.submit('legacy-pngs', self.base_runner, payload))
             self.assert_job_error(409, 'request_conflict', 'legacy-pngs', self.base_runner, self.request)
-            with self.assertRaisesRegex(JobError, '32 pixels.*31') as rejected:
-                self.submit('new-pngs', self.base_runner, payload)
-            self.assertEqual((rejected.exception.status, rejected.exception.code), (400, 'invalid_request'))
         complete_decode.assert_not_called()
+        smaller = self.submit('new-pngs', self.base_runner, payload)
+        self.assertEqual([warning['to'] for warning in smaller['warnings']], ['3x3', '3x3'])
         self.base_runner.start = Mock()
         dispatch_tick(self.image_jobs, self.jobs)
         row, _, inputs, _ = self.base_runner.start.call_args.args
@@ -226,6 +234,45 @@ class OmniDimensionsTests(unittest.TestCase):
         header_only = base64.b64encode(base64.b64decode(self.images[0])[:24]).decode('ascii')
         self.assert_job_error(400, 'invalid_request', 'truncated', self.base_runner,
                               self.request | {'first_frame': header_only})
+
+    def test_single_guides_keep_their_frame_index_and_picture_roles(self):
+        self.open(mixed=True)
+        for runner, request in ((self.base_runner, self.request), (self.mixed_runner, self.mixed)):
+            for missing, role, frame_index in (('last_frame', 'first_png', 0), ('first_frame', 'last_png', -1)):
+                with self.subTest(workflow=runner.workflow, missing=missing):
+                    payload, inputs = runner.normalize({key: value for key, value in request.items() if key != missing})
+                    graph = runner.compile_task({'task_id': str(uuid4()), 'seed': 1}, payload,
+                                                {slot: f'{slot}.png' for slot in inputs})
+                    guides = [node['inputs'] for node in graph.values() if node['class_type'] == 'MiniMaxH3AddGuide']
+                    self.assertEqual([(item['frame_idx'], item['positive']) for item in guides], [(frame_index, ['136', 0])])
+                    self.assertEqual(graph['1000']['inputs']['image'],
+                                     f"{'reference_png_0' if runner is self.mixed_runner else role}.png")
+            self.assert_job_error(400, 'invalid_request', 'missing-both', runner,
+                                  {key: value for key, value in request.items() if key not in ('first_frame', 'last_frame')})
+
+    def test_image_profiles_fit_bounds_and_preserve_orientation(self):
+        self.api.settings['omni']['image_profiles'] = [
+            {'resolution': '1280x720', 'max_images': 3},
+            {'resolution': '720x1280', 'max_images': 3},
+            {'resolution': '768x768', 'max_images': 3},
+        ]
+        self.open(mixed=True, limits=dimensions)
+        for requested, actual in (('1920x1080', '1280x720'), ('2144x1206', '1280x720'),
+                                  ('1206x2144', '720x1280'), ('1500x1500', '768x768')):
+            with self.subTest(requested=requested):
+                accepted = self.submit(requested, self.base_runner, self.request | {'resolution': requested})
+                self.assertEqual((accepted['requested_resolution'], accepted['actual_resolution']), (requested, actual))
+        bounded = self.submit('extra-images', self.mixed_runner, self.mixed | {'resolution': '1280x720'})
+        self.assertEqual(bounded['actual_resolution'], '800x448')
+        self.assertEqual(bounded['warnings'][0]['code'], 'resolution_adjusted')
+        for resolution, delivery, render in (
+            ('1280x720', (1280, 720), (1280, 704)), ('720x1280', (720, 1280), (704, 1280)),
+        ):
+            with self.subTest(resolution=resolution):
+                graph = compiler.compile_graph(str(uuid4()), '<Picture 1>', 3, 'first.png', None, resolution=resolution)
+                self.assertEqual(tuple(graph['136']['inputs'][axis] for axis in ('width', 'height')), render)
+                self.assertEqual(tuple(graph['1160']['inputs'][axis] for axis in ('width', 'height')), delivery)
+                self.assertEqual(graph['130']['inputs']['images'], ['1160', 0])
 
     def test_media_refs_are_opt_in_and_replay_does_not_reinspect(self):
         module = self.multiref_module
@@ -300,6 +347,11 @@ class OmniDimensionsTests(unittest.TestCase):
                 self.assertEqual(base, graph)
         with self.assertRaises(ValueError):
             compile_graph(*args, reference_video='../motion.mp4')
+        with self.assertRaisesRegex(ValueError, 'both frame guides'):
+            compile_graph(task_id, '<Picture 1>', 7, 'input/first.png', None, ['input/ref.png'],
+                          reference_audio='input/voice.wav')
+        with self.assertRaisesRegex(ValueError, 'require 768x448'):
+            compile_graph(*args, resolution='784x464', reference_video='input/motion.mp4')
 
     def test_graphs_keep_guides_order_and_sampling_at_every_size(self):
         task_id = str(uuid4())
@@ -549,7 +601,7 @@ class OmniDimensionsTests(unittest.TestCase):
         dispatch_tick(self.image_jobs, self.jobs)
         self.assertEqual(self.jobs.status('client', task_id)['state'], 'failed')
 
-    def test_http_uses_the_verified_grid_and_reports_the_pixel_budget(self):
+    def test_http_uses_the_verified_grid_and_reports_adjustments(self):
         from httpx2 import ASGITransport, AsyncClient
         from starlette.applications import Starlette
         from comfy_workflow_api.gateway.protocols.native_http import routes
@@ -562,11 +614,12 @@ class OmniDimensionsTests(unittest.TestCase):
             async with AsyncClient(transport=ASGITransport(app), base_url='http://test', trust_env=False) as client:
                 for executor, payload in ((self.base_runner, self.request), (self.mixed_runner, self.mixed)):
                     headers = {'Authorization': 'Bearer synthetic-token', 'Idempotency-Key': executor.workflow}
-                    rejected = await client.post('/api/v1/jobs', headers=headers, json={
+                    adjusted = await client.post('/api/v1/jobs', headers=headers | {'Idempotency-Key': executor.workflow + '-adjust'}, json={
                         'workflow': executor.workflow, 'input': payload | {'resolution': '800x512'},
                     })
-                    self.assertEqual(rejected.status_code, 400)
-                    self.assertEqual(rejected.json()['error']['code'], 'invalid_request')
+                    self.assertEqual(adjusted.status_code, 202)
+                    self.assertEqual(adjusted.json()['actual_resolution'], '768x480')
+                    self.assertEqual(adjusted.json()['warnings'][0]['code'], 'resolution_adjusted')
                     accepted = await client.post('/api/v1/jobs', headers=headers, json={
                         'workflow': executor.workflow, 'input': payload | {'resolution': '800×448'},
                     })
@@ -575,9 +628,8 @@ class OmniDimensionsTests(unittest.TestCase):
                 oversized = await client.post('/api/v1/jobs', headers=headers | {'Idempotency-Key': 'pixel-over'}, json={
                     'workflow': self.mixed_runner.workflow, 'input': self.mixed | {'reference_images': self.images},
                 })
-                self.assertEqual(oversized.status_code, 400)
-                self.assertEqual(oversized.json()['error']['code'], 'invalid_request')
-                self.assertRegex(oversized.json()['error']['message'], '80 pixels.*64')
+                self.assertEqual(oversized.status_code, 202)
+                self.assertEqual([warning['to'] for warning in oversized.json()['warnings']], ['3x3'] * 5)
 
         asyncio.run(check_http())
 

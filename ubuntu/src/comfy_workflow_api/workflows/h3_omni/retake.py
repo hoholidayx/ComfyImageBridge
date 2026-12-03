@@ -45,6 +45,7 @@ def normalize(payload):
 
 class RetakeRunner(OmniRunner):
     workflow = 'h3-omni-retake-v1'
+    compiler_revision = 1
     normalize = staticmethod(normalize)
 
     def __init__(self, api):
@@ -74,18 +75,12 @@ class RetakeRunner(OmniRunner):
         frames = payload['target_frames']
         padding = (5 - frames) % 17
         graph = compile_guided_graph(job['task_id'], payload['prompt'], job['seed'],
-                                     paths.get('first_png', subject), paths.get('last_png', subject),
+                                     paths.get('first_png'), paths.get('last_png'),
                                      [subject], resolution=payload.get('resolution', default_resolution))
         graph['1000']['inputs']['image'] = subject
         graph['136']['inputs']['length'] = frames + padding
-        conditioning = ['136', 0]
-        for role, loader, guide, index in (('first_png', '1090', '1100', 0), ('last_png', '1091', '1101', frames - 1)):
-            if role in paths:
-                graph[guide]['inputs'].update(positive=conditioning, frame_idx=index)
-                conditioning = [guide, 0]
-            else:
-                del graph[loader], graph[guide]
-        graph['126']['inputs']['conditioning'] = conditioning
+        if 'last_png' in paths:
+            graph['1101']['inputs']['frame_idx'] = frames - 1
         attach_media(graph, paths['reference_mp4'], paths.get('reference_wav'))
         if padding:
             # H3 rounds reference length down. Extend only the final pose, then keep the original delivery window.

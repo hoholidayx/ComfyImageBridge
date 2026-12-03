@@ -3,7 +3,7 @@ from hashlib import sha256
 
 from ...backend import BackendUnavailable, WorkflowRejected
 from ...settings import service_paths
-from .compiler import compile_guided_graph, default_dimensions, default_resolution, validate_input_path
+from .compiler import compile_guided_graph, default_dimensions, default_resolution, parse_resolution, validate_input_path
 from .inputs import normalize_multiref, validate_references
 from .reference_media import ReferenceInspectorUnavailable, verify_reference_mp4
 from .runner import OmniRunner, main
@@ -14,14 +14,17 @@ workflow_id = 'h3-omni-multiref-hybrid-v1'
 
 def compile_graph(task_id, prompt, seed, first, last, references, resolution=default_resolution, *,
                   reference_video=None, reference_audio=None):
+    if first is None and last is None:
+        raise ValueError('H3 Omni requires a first frame or a last frame')
+    has_video, has_audio = reference_video is not None, reference_audio is not None
+    if has_video or has_audio:
+        if first is None or last is None:
+            raise ValueError('H3 Omni audio and video references require both frame guides')
+        if parse_resolution(resolution) != default_dimensions:
+            raise ValueError(f'H3 Omni audio and video references require {default_resolution}')
     graph = compile_guided_graph(task_id, prompt, seed, first, last, references, resolution=resolution)
-    validate_references(prompt, len(references), has_video=reference_video is not None,
-                        has_audio=reference_audio is not None)
+    validate_references(prompt, len(references), has_video=has_video, has_audio=has_audio)
     inputs = graph['136']['inputs']
-    if (reference_video is not None or reference_audio is not None) and (
-        (inputs['width'], inputs['height']) != default_dimensions
-    ):
-        raise ValueError(f'H3 Omni audio and video references require {default_resolution}')
     for index, path in enumerate(references):
         loader = str(1000 + index)
         graph[loader] = {'class_type': 'LoadImage', 'inputs': {'image': path}}
@@ -45,8 +48,8 @@ def attach_media(graph, reference_video, reference_audio):
 
 class OmniMultirefRunner(OmniRunner):
     workflow = workflow_id
-    compiler_revision = 2
-    previous_compiler_revisions = (1,)
+    compiler_revision = 3
+    previous_compiler_revisions = (1, 2)
 
     def __init__(self, api):
         super().__init__(api)
@@ -56,9 +59,16 @@ class OmniMultirefRunner(OmniRunner):
     def _legacy_version(self, snapshot_hash):
         return sha256(f'{self.workflow}:{snapshot_hash}'.encode('ascii')).hexdigest()
 
-    def check_admission(self, payload):
+    def require_enabled(self):
         if not self.enabled:
             raise WorkflowRejected('unknown_workflow', 'H3 Omni mixed references are not enabled on this Bridge')
+
+    def prepare_submission(self, payload, inputs):
+        self.require_enabled()
+        return super().prepare_submission(payload, inputs)
+
+    def check_admission(self, payload):
+        self.require_enabled()
         super().check_admission(payload)
         if payload.get('has_video_reference') or payload.get('has_audio_reference'):
             if not self.av_references_enabled:
@@ -79,7 +89,7 @@ class OmniMultirefRunner(OmniRunner):
 
     def compile_task(self, job, payload, paths):
         references = [paths[f'reference_png_{index}'] for index in range(payload['reference_count'])]
-        return compile_graph(job['task_id'], payload['prompt'], job['seed'], paths['first_png'], paths['last_png'],
+        return compile_graph(job['task_id'], payload['prompt'], job['seed'], paths.get('first_png'), paths.get('last_png'),
                              references, payload.get('resolution', default_resolution),
                              reference_video=paths.get('reference_mp4'), reference_audio=paths.get('reference_wav'))
 
