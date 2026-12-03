@@ -1,5 +1,9 @@
 # 变更记录
 
+## 0.16.0 · H3 Omni 本地片段重拍
+
+- 新增原生任务 `h3-omni-retake-v1`，支持完整选区参考、主体迁移和可选音频。按目标机实测的分辨率与帧数配置 `omni.retake_profiles`，默认关闭。[原生任务](docs/native-jobs.md)
+
 ## 0.15.0 · Breeze 2 CPU 配音
 
 - 在原 HTTP MCP 和 SSH stdio 加入 `tts_submit`、`tts_status`、`tts_result`。Breeze 使用独立 CPU 队列和持久 WAV，不等待或启动 ComfyUI；音色 ID 只登记，功能默认关闭。

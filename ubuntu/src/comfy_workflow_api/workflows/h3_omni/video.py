@@ -31,6 +31,9 @@ def inspect_with_pyav(path, width=768, height=448, *, require_audio=False, frame
                 if isinstance(frame, av.AudioFrame):
                     if frame.sample_rate != 32000 or len(frame.layout.channels) != 2:
                         return 65
+                    if frames is not None and samples == 0 and (
+                            frame.pts is None or frame.time_base is None or abs(frame.pts * frame.time_base) > 1024 / 32000):
+                        return 65
                     samples += frame.samples
                     continue
                 count += 1
@@ -60,8 +63,8 @@ def verify_mp4(path, comfy_python, width=768, height=448, *, require_audio=False
             raise ValueError(invalid)
         if require_audio:
             audio = stream('a:0', 'sample_rate,channels,nb_read_frames,duration,start_time')
-            if frames is not None and (abs(float(audio['duration']) - frames / 24) > 1024 / 32000
-                                       or abs(float(audio['start_time'])) > 1024 / 32000):
+            if frames is not None and not (abs(float(audio['duration']) - frames / 24) <= 1024 / 32000
+                                           and abs(float(audio['start_time'])) <= 1024 / 32000):
                 raise ValueError(invalid)
             if audio['sample_rate'] != '32000' or audio['channels'] != 2 or int(audio['nb_read_frames']) < 1:
                 raise ValueError(invalid)
