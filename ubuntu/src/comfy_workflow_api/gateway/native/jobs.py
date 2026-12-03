@@ -1,6 +1,6 @@
 """Admission, dispatch and recovery for registered native workflow runners."""
 from contextlib import nullcontext
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import json
 import secrets
 import time
@@ -139,8 +139,14 @@ class Jobs:
                 raise JobError(409, 'result_not_ready', 'The task result is not ready')
             path = self.runners[row['workflow']].result_path(task_id)
             metadata = json.loads(row['result'])
-        if path.is_symlink() or not path.is_file() or path.stat().st_size != metadata['bytes']:
+        if path.is_symlink() or not path.is_file():
             raise JobError(409, 'result_unavailable', 'The verified result is unavailable')
+        try:
+            with path.open('rb') as stream:
+                if path.stat().st_size != metadata['bytes'] or file_digest(stream, 'sha256').hexdigest() != metadata['sha256']:
+                    raise JobError(409, 'result_unavailable', 'The stored video no longer matches its receipt')
+        except OSError as exc:
+            raise JobError(409, 'result_unavailable', 'The verified result is unavailable') from exc
         return path, metadata
 
     def _update(self, task_id, state, error=None, *, delay=0, result=None):
