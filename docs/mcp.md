@@ -85,6 +85,8 @@ ComfyUI 已完成但取图暂时失败时，服务在 `wait_timeout` 内重试�
 
 0.17.0 的两个状态工具在 `tools/list` 公布 `outputSchema`。例如 `phase=sampling`、`progress.current=12`、`progress.total=40` 表示采样已走到第 12 步。回答“何时能取图”时读 `eta.task`，只有 `eta.phase` 时可说明本阶段预计还要多久。[状态详情与完整回执示例](task-status.md)
 
+同一宿主跟踪多个任务时，按各自的 `poll_after_seconds` 错开查询。HTTP 部署的 Uvicorn 并发上限为 8，连接也计入限额。遇到暂时的 HTTP 503 或 MCP 传输错误，可退避后重查原任务 ID。正式验收中，图片和配音同时密集轮询曾触及该限额，减少并行请求后成功续查并取件。[正式机验收](mcp-rollout.md)
+
 ### 单次调用等待出图
 
 工具发现列出 `image_generate` 时，即可在当前实例单次调用等待出图。由宿主为每个新任务生成并保存 `request_id`。以下是文生图示例，编辑时附上有序的 `images`。

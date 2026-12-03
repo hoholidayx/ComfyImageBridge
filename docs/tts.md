@@ -28,7 +28,7 @@ Breeze 2 Q8 在 Ubuntu 的 CPU 上合成中英对白，不必等 GPU 空闲。�
 - 没有同步等待合成的工具、没有新增端口，也没有 OpenAI `/v1/audio/speech`。经授权的 agent 宿主安装**同一检出**的 [TTS Skill](../skills/comfy-tts-mcp/SKILL.md)；不必加载生图 Skill。两种传输及 Host/Origin 的既有边界见 [MCP 接入](mcp.md)。
 - `tools/list` 应列出三个 TTS 工具（宿主可能加前缀）。用新生成、没有提交过的小写 UUID 调一次 `tts_status`，预期为 `task_not_found`；这是只读查询，不生成、不占 GPU。`/healthz`、图片探测脚本和单纯发现工具，均不代表合成或消息附件已验收。
 
-例如 `phase=synthesizing`、`timing.running_seconds=23`、`eta.task=null`，可以转述“CPU 已合成 23 秒”。出现 `eta.task.source=history` 时可补充同组任务推算的剩余时间范围。WAV 校验期间为 `verifying`，达到 `completed` 后由宿主取件。[共享状态字段](task-status.md)
+例如 `phase=synthesizing`、`timing.running_seconds=23`、`eta.task=null`，可以转述“CPU 正在合成，这条任务已执行 23 秒”。出现 `eta.task.source=history` 时可补充同组任务推算的剩余时间范围。WAV 校验期间为 `verifying`，达到 `completed` 后由宿主取件。[共享状态字段](task-status.md) · [正式机九条配音的估时验收](mcp-rollout.md)
 
 ## 官方资料、标签与许可
 
