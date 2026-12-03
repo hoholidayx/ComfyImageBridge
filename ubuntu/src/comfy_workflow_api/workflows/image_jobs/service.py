@@ -1,5 +1,7 @@
 """Durable single-image jobs shared by service adapters."""
 from contextlib import contextmanager, nullcontext
+from datetime import datetime
+from functools import partial
 import fcntl
 import hashlib
 import json
@@ -13,6 +15,9 @@ import uuid
 
 from ...backend import BackendUnavailable, ExternalGpuBusy, OutputUnavailable, ThermalPaused
 from ...client import APIError, png_file_size, png_size
+from ...task_status import TERMINAL
+from ...task_status.comfy import register
+from ...task_status.view import status_detail
 from .. import h3_image
 from ..h3_image.backend import H3ImageUnavailable
 from ..image_models import QWEN, enabled_models
@@ -39,6 +44,7 @@ class ImageJobs:
         self.readiness = readiness
         self.environment = environment
         self.wait_for_environment = wait_for_environment
+        self.progress_feed = None
         self.home = api.data / 'image-jobs'
         self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.max_pending = api.settings['image_jobs']['max_pending_tasks']
@@ -98,22 +104,26 @@ class ImageJobs:
         try:
             if model not in self.models:
                 raise ImageJobError('model_not_found', f'Image model {model} is disabled')
+            canvas = payload['output_size']
+            references = [png_size(data) for data in images]
             if model == h3_image.MODEL:
                 try:
-                    size = h3_image.check_budget(self.api.settings['h3_image'], payload['output_size'],
-                                                 [png_size(data) for data in images])
+                    canvas = h3_image.check_budget(self.api.settings['h3_image'], canvas, references)
                 except ValueError as exc:
                     raise ImageJobError('invalid_request', str(exc)) from exc
                 def accepted_h3_request():
                     seed = payload['seed'] if payload['seed'] is not None else str(secrets.randbits(64))
-                    return json.dumps({**payload, 'seed': seed, 'output_size': size}, sort_keys=True)
+                    return json.dumps({**payload, 'seed': seed, 'output_size': canvas}, sort_keys=True)
 
                 request = accepted_h3_request
 
             accepting = getattr(self.api.runtime, 'accepting', self.api.runtime.fetching)
             with accepting(task_id):
                 self._check_ready()
-                row = self.store.accept(task_id, fingerprint, request, images, self.max_pending)
+                context = {'kind': 'image', 'model': model, 'preset': payload['preset'], 'reference_count': len(images),
+                           **{k: canvas[k] for k in ('width', 'height', 'aspect_ratio') if k in canvas}}
+                row = self.store.accept(task_id, fingerprint, request, images, self.max_pending,
+                                        context=context, cohort=[model, payload['preset'], canvas, references])
         except (ImageJobError, BackendUnavailable) as exc:
             row = self.store.find(task_id)
             if row is not None:
@@ -126,15 +136,23 @@ class ImageJobs:
         return {'task_id': task_id, 'state': 'pending'}
 
     def status(self, task_id):
-        row = self.store.find(canonical_task_id(task_id))
-        if row is None:
-            raise ImageJobError('task_not_found', 'Image task was not found')
-        result = self._public(row)
-        if (self.environment is not None and row['prompt_id']
-                and row['state'] in ('submitting', 'queued', 'running', 'submission_uncertain')):
-            error = self.environment.external_error(prompt_id=row['prompt_id'])
-            if error is not None:
-                result['environment_error'] = error
+        task_id = canonical_task_id(task_id)
+        with self.store.transaction() as db:
+            db.execute('BEGIN')
+            row = self.store._find(db, task_id)
+            if row is None:
+                raise ImageJobError('task_not_found', 'Image task was not found')
+            result = self._public(row)
+            snapshot = None
+            if self.environment is not None and row['state'] not in TERMINAL:
+                snapshot = getattr(self.environment, 'status_snapshot', lambda: None)()
+                if row['prompt_id'] and row['state'] in ('submitting', 'queued', 'running', 'submission_uncertain'):
+                    error = self.environment.external_error(prompt_id=row['prompt_id'])
+                    if error is not None:
+                        result['environment_error'] = error
+            result['status_detail'] = status_detail(db, row, 'image', self.api.data, environment=snapshot,
+                                                    environment_error=result.get('environment_error'),
+                                                    include_peer=self.api.settings.get('omni', {}).get('enabled', False))
         return result
 
     def result(self, task_id, *, include_created=False):
@@ -182,9 +200,11 @@ class ImageJobs:
         except ExternalGpuBusy as exc:
             self._finish(task_id, 'failed', exc.code)
             return
-        except BackendUnavailable:
+        except BackendUnavailable as exc:
             if time.time() - job['created'] >= self.reconcile_seconds:
                 self._finish(task_id, 'failed', 'backend_unavailable')
+            else:
+                self.store.phase(task_id, reason=getattr(exc, 'code', 'backend_unavailable'))
             return
         request = json.loads(job['request'])
         backend_id = str(uuid.uuid4())
@@ -193,6 +213,9 @@ class ImageJobs:
         workflow = request['workflow']
         effective = {key: request[key] for key in ('prompt', 'preset', 'output_size')}
         effective['seed'] = seed
+        options = {}
+        if self.progress_feed is not None:
+            options['progress_binding'] = partial(register, self.store.database, task_id, client_id=self.progress_feed.arm())
         try:
             with tempfile.TemporaryDirectory(dir=self.home, prefix='submit-') as scratch:
                 if request['image_hashes']:
@@ -206,7 +229,8 @@ class ImageJobs:
                 self.api.submit(workflow, effective, task_id=backend_id, readiness=self._admission_ready,
                                 _edit_seed_exclusions=excluded,
                                 check_dispatch=self.environment.require_dispatch if self.environment is not None else None,
-                                before_prompt=lambda prompt_id: self._before_prompt(task_id, backend_id, prompt_id))
+                                before_prompt=lambda prompt_id: self._before_prompt(task_id, backend_id, prompt_id),
+                                **options)
         except ExternalGpuBusy as exc:
             self._finish(task_id, 'failed', exc.code)
             return
@@ -219,7 +243,7 @@ class ImageJobs:
                     and time.time() - job['created'] < self.reconcile_seconds):
                 self.api.abandon_unsubmitted(backend_id)
                 self._release_pin(backend_id)
-                self.store.restore_pending(task_id)
+                self.store.restore_pending(task_id, getattr(exc, 'code', 'backend_unavailable'))
             else:
                 self._finish(task_id, 'failed', 'backend_unavailable')
             return
@@ -234,7 +258,7 @@ class ImageJobs:
             return
         self._record_state(task_id, 'queued')
 
-    def _record_state(self, task_id, state, code=None):
+    def _record_state(self, task_id, state, code=None, *, phase=None, started=None):
         now = time.time()
         with self.store.transaction() as db:
             job = self.store.progress(db, task_id)
@@ -244,7 +268,7 @@ class ImageJobs:
                 next_check = now + self.poll_interval if now - since < self.reconcile_seconds else None
             else:
                 since, next_check = None, now + self.poll_interval
-            self.store.mark_observed(db, task_id, state, code, since, next_check)
+            self.store.mark_observed(db, task_id, state, code, since, next_check, phase=phase, started=started)
         if next_check is None:
             self._release_pin(job['backend_id'])
 
@@ -282,7 +306,7 @@ class ImageJobs:
         if now - since >= self.reconcile_seconds:
             self._finish(task_id, 'failed', 'output_unavailable')
         else:
-            self._record_state(task_id, 'running')
+            self._record_state(task_id, 'running', phase='collecting')
 
     def _observe(self, job):
         task_id = job['task_id']
@@ -303,6 +327,7 @@ class ImageJobs:
             self._record_state(task_id, 'submission_uncertain', code)
             return
         if state == 'completed':
+            self.store.phase(task_id, 'verifying')
             try:
                 self._collect(job)
             except (ValueError, KeyError, TypeError):
@@ -319,7 +344,14 @@ class ImageJobs:
         elif state in ('failed', 'cancelled', 'interrupted_by_restart'):
             self._finish(task_id, 'failed', observed.get('error_code') or (state if state != 'failed' else 'generation_failed'))
         elif state in ('queued', 'running'):
-            self._record_state(task_id, state)
+            started = None
+            if state == 'running':
+                stamp = observed.get('running_since')
+                try:
+                    started = datetime.fromisoformat(stamp).timestamp()
+                except (TypeError, ValueError, OverflowError, OSError):
+                    started = time.time()  # This poll confirmed execution even without an older usable timestamp.
+            self._record_state(task_id, state, started=started)
         else:
             self._record_state(task_id, 'submission_uncertain', 'submission_uncertain')
 

@@ -424,6 +424,9 @@ class OmniDimensionsTests(unittest.TestCase):
         self.open(mixed=True, av=True)
         runner = self.mixed_runner
         runner._require_ready = Mock()
+        client_id = '00000000-0000-4000-8000-000000000008'
+        runner.progress_feed = Mock()
+        runner.progress_feed.arm.return_value = client_id
         app = Starlette(routes=routes(self.jobs, {'client': 'synthetic-token'}, lambda: True))
         headers = {'Authorization': 'Bearer synthetic-token', 'Idempotency-Key': 'media'}
 
@@ -434,6 +437,12 @@ class OmniDimensionsTests(unittest.TestCase):
                 again = await client.post('/api/v1/jobs', headers=headers, json=body)
                 self.assertEqual(first.status_code, 202)
                 self.assertEqual(again.json(), first.json())
+                status = await client.get('/api/v1/jobs/' + first.json()['task_id'], headers=headers)
+                self.assertEqual(status.status_code, 200)
+                detail = status.json()['status_detail']
+                self.assertEqual(detail['context']['frames'], 124)
+                self.assertEqual(detail['queue'], {'scope': 'bridge_gpu', 'ahead': 0})
+                self.assertEqual(detail['next_action'], 'poll')
                 return first.json()['task_id']
 
         module = self.runner_module
@@ -443,6 +452,8 @@ class OmniDimensionsTests(unittest.TestCase):
         with patch.object(module, 'check_live'), patch.object(module.subprocess, 'Popen') as launch:
             dispatch_tick(self.image_jobs, self.jobs)
         launch.assert_called_once()
+        child_args = launch.call_args.args[0]
+        self.assertEqual(child_args[child_args.index('--progress-client-id') + 1], client_id)
         scope = runner.scope(task)
         graph = read_json(scope/'graph.json')
         receipt = read_json(scope/'receipt.json')
@@ -471,6 +482,7 @@ class OmniDimensionsTests(unittest.TestCase):
                 return uploaded[name][1]
             if path == '/prompt':
                 self.assertEqual(body['prompt'], graph)
+                self.assertEqual(body['client_id'], client_id)
                 self.assertEqual(body['prompt_id'], task)
                 self.assertEqual(read_json(scope/'receipt.json')['state'], 'dispatching')
                 calls.append(task)
@@ -487,7 +499,8 @@ class OmniDimensionsTests(unittest.TestCase):
                   side_effect=PermissionError('synthetic write failure')),
             self.assertLogs('comfy_workflow_api.operations.hardware.task_resources', level='WARNING'),
         ):
-            runner.worker(task)
+            self.api.runtime.submitting.side_effect = lambda *args: nullcontext('fixture-instance')
+            runner.worker(task, progress_client_id=client_id)
         self.assertEqual(calls, [task])
         self.assertFalse((scope / 'resources.json').exists())
         self.api.runtime.ticket.assert_any_call(task, remove=True)

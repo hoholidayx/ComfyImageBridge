@@ -63,7 +63,7 @@ stdio 输入每行是一条 UTF-8 JSON-RPC 消息，最大 48 MiB。超限会关
 | --- | --- | --- |
 | `image_generate` | 与 `image_submit` 相同，可选 `wait_timeout_seconds` | 等待并返回一张 PNG，结果格式同 `image_result` |
 | `image_submit` | `request_id`、`prompt`，可选 `model`、`preset`、`size`、`seed`、`images` | `task_id` 和 `state` |
-| `image_status` | `task_id` | `task_id`、`state`，有错误时附 `error_code` |
+| `image_status` | `task_id` | `task_id`、`state`、`status_detail`，有错误时附 `error_code` |
 | `image_result` | `task_id` | 一张 PNG 的 MCP `ImageContent`，结构化字段包括 `task_id`、`width`、`height`、`sha256` 和 `seed_used` |
 
 - `request_id` 是框架在调用前生成并保存的标准小写 UUID，同时也是返回的 `task_id`。新 ID 省略 `preset` 时默认使用 `quality`。Qwen 和 H3 Image 用原 ID 重放时，省略 `preset` 会匹配原任务档位，也兼容旧版默认受理的 Qwen `fast`。其余参数与原请求一致时返回原任务。显式改档、修改提示词或改变参考图顺序会返回 `request_conflict`。
@@ -82,6 +82,8 @@ stdio 输入每行是一条 UTF-8 JSON-RPC 消息，最大 48 MiB。超限会关
 降温等待时，新图片任务保留在 `pending`。确认温控中断后，`image_status` 返回 `failed/thermal_stop`，同步工具返回同码和原任务 ID。[任务温控](../ubuntu/README.md#任务温控)
 
 ComfyUI 已完成但取图暂时失败时，服务在 `wait_timeout` 内重试取图。产物缺失或取图超时记录为 `output_unavailable`，PNG 分块或压缩像素流损坏、扫描行不完整、过滤器无效，或尺寸、SHA-256 与回执不符时，任务记录为 `output_invalid`。归档恢复和读取旧结果都会复核 PNG。已确认损坏的旧结果保留原任务 ID 和指纹，再次取图返回 `output_invalid`。
+
+0.17.0 的两个状态工具在 `tools/list` 公布 `outputSchema`。例如 `phase=sampling`、`progress.current=12`、`progress.total=40` 表示采样已走到第 12 步。回答“何时能取图”时读 `eta.task`，只有 `eta.phase` 时可说明本阶段预计还要多久。[状态详情与完整回执示例](task-status.md)
 
 ### 单次调用等待出图
 
@@ -122,7 +124,7 @@ uv run --locked --extra mcp python examples/mcp_client.py --state-dir "$(mktemp 
 
 1. **受理。** Novia 建立或复用本次请求的工作项，保存原会话、工作项 ID 和本次生成的 `request_id`，再调用 `image_submit`。把返回的 `task_id` 记入工作项。提交回执丢失时先按原 UUID 查状态。
 2. **预约。** 在原 bot 会话调用 `orca automations create`，用 `--bot` 选择 Novia、`--once --by` 指定含时区的未来时间、`--item` 关联工作项。提示中携带任务 ID 和本次检查的职责。核实预约成功后结束回合。若预约失败，保留已受理任务并补约。每个任务同时只保留一个待触发的检查。
-3. **续查。** 每次唤醒只调用一次 `image_status`。仍在排队或执行时，根据预计剩余耗时再约一次。短暂连接失败时延后重查。预设跟踪时限，超过时限或持续 `submission_uncertain` 时记录状态并保留 ID 供恢复。任务失败或结果过期时把原因记入工作项并停止。单张 5 分钟是日常配置的性能门槛，任务状态以 Bridge 回执为准。
+3. **续查。** 每次唤醒只调用一次 `image_status`。按 `status_detail.next_action` 决定取图、续查或保留 ID 供诊断。续查时参考 `poll_after_seconds` 和宿主的唤醒粒度，旧服务沿用宿主原间隔。短暂连接失败时延后重查。超过宿主跟踪时限时保留原 ID，失败或过期时把原因记入工作项。单张 5 分钟是日常配置的性能门槛，任务状态以 Bridge 回执为准。
 4. **交付。** `completed` 后由固定脚本调用 `image_result`，核对任务 ID 和 SHA-256，保存 PNG，仅向 bot 返回文件路径、尺寸和摘要。同一 `(原会话 ID, task_id)` 固定关联一个工作项。记下首次读取的工作项版本，查全相关 Activity（分页使用 `--after`），核对任务标记、摘要和同一条活动上的可用附件。分页期间版本有变动时从新版本重新核对。已交付则结束，仍待交付时执行 `orca bot item set <工作项 ID> --expected-version <读到的版本> --status done --comment "<任务 ID 与 SHA-256>" --file "<宿主 PNG 路径>"`。版本冲突或应答丢失均重新读取版本和相关活动，确认尚未交付且工作项仍允许完成后才按新版本重试。宿主缺少 `bots.item-set-version.v1` 时保留待交付状态，待兼容宿主恢复处理。[取图与校验示例](../ubuntu/examples/mcp_client.py)
 
 验收时让原回合在受理后退出，分别验证首次唤醒已完成、需要二次唤醒、两个唤醒按同一版本并发交付，以及写入成功后断连并从原任务恢复。每个成功任务应只提交一次，手机工作项可打开一份校验通过的图片。

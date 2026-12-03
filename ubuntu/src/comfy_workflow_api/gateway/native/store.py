@@ -4,6 +4,8 @@ import json
 import sqlite3
 import time
 
+from ...task_status import TERMINAL, store as observations
+
 
 class NativeJobStore:
     def __init__(self, home):
@@ -22,7 +24,7 @@ class NativeJobStore:
                 );
                 CREATE INDEX IF NOT EXISTS native_job_work ON jobs(state, next_check, created);
             """)
-
+            observations.install(db)
 
     @contextmanager
     def transaction(self, *, immediate=False):
@@ -41,11 +43,14 @@ class NativeJobStore:
         return db.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','dispatching','submitted','running','collecting')").fetchone()[0]
 
     @staticmethod
-    def insert(db, task_id, owner, request_key, fingerprint, workflow, version, payload, seed, inputs):
+    def insert(db, task_id, owner, request_key, fingerprint, workflow, version, payload, seed, inputs, context=None):
+        accepted = time.time()
         db.execute("""INSERT INTO jobs
                      (task_id, owner, request_key, fingerprint, workflow, version, state, payload, seed, created)
                      VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)""",
-                   (task_id, owner, request_key, fingerprint, workflow, version, json.dumps(payload), seed, time.time()))
+                   (task_id, owner, request_key, fingerprint, workflow, version, json.dumps(payload), seed, accepted))
+        observations.accept(db, task_id, context or {'kind': 'video', 'workflow': workflow},
+                            [version, context, sorted(inputs)] if context else None, accepted)
         db.executemany('INSERT INTO inputs VALUES (?, ?, ?)', ((task_id, name, data) for name, data in inputs.items()))
 
     @staticmethod
@@ -63,11 +68,24 @@ class NativeJobStore:
     def cancel(db, task_id):
         db.execute("UPDATE jobs SET state='cancelled', error_code=NULL WHERE task_id=?", (task_id,))
         db.execute('UPDATE inputs SET data=NULL WHERE task_id=?', (task_id,))
+        observations.finish(db, task_id, 'cancelled', time.time())
 
-    def update(self, task_id, state, error, delay, result):
-        with self.transaction() as db:
+    def update(self, task_id, state, error, delay, result, *, confirmed=None):
+        with self.transaction(immediate=True) as db:
+            now = time.time()
+            previous = db.execute('SELECT state FROM jobs WHERE task_id=?', (task_id,)).fetchone()[0]
+            if previous == 'running' and state in ('submitted', 'dispatching'):
+                state = 'running'  # The live execution event arrived before the runner's receipt.
             db.execute('UPDATE jobs SET state=?, error_code=?, next_check=?, result=? WHERE task_id=?',
-                       (state, error, time.time()+delay, json.dumps(result) if result else None, task_id))
+                       (state, error, now+delay, json.dumps(result) if result else None, task_id))
+            if state in TERMINAL:
+                observations.finish(db, task_id, state, now)
+            elif state == 'unknown':
+                observations.unconfirmed(db, task_id, error)
+            elif state != previous or confirmed is not None or error:
+                observations.observe(db, task_id, reason=error, observed=confirmed,
+                                     phase='verifying' if state == 'collecting' else None,
+                                     started=(confirmed or now) if state == 'running' else None)
             if state in ('running', 'submitted', 'completed', 'failed', 'unknown'):
                 db.execute('UPDATE inputs SET data=NULL WHERE task_id=?', (task_id,))
 
@@ -93,6 +111,8 @@ class NativeJobStore:
                                  (task_id,)).rowcount
             if not claimed:
                 return None
+            observations.observe(db, task_id)
+            db.execute('UPDATE task_observations SET dispatch_at=?,submitted_at=NULL WHERE task_id=?', (time.time(), task_id))
             inputs = {item['name']: item['data'] for item in
                       db.execute('SELECT name, data FROM inputs WHERE task_id=?', (task_id,))}
             return row, inputs

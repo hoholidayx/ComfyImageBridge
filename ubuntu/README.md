@@ -3,6 +3,8 @@
 这是运行在 ComfyUI 同一台 Ubuntu 主机上的独立包。提供 Qwen UNI 和 MiniMax H3 Image 的 MCP 生图与可选的 OpenAI Images 兼容接口、H3 Omni 的原生 HTTP 任务接口，以及 Python SDK、JSON CLI 和本机运维。[原生任务接口](../docs/native-jobs.md) · [OpenAI Images 接入](../docs/openai-images.md)
 
 工作流 SDK 使用独立的 Python 环境，ComfyUI、模型和 GPU 依赖由原部署提供。安装 `mcp` extra 后，Ubuntu 宿主可通过原生 stdio 启动连接，也可部署 HTTP 监听供内网客户端使用。两个入口共用独立后台 worker。[MCP 客户端配置与启停](../docs/mcp.md)
+0.17.0 的 `mcp` extra 包含锁定版本的 `websockets`。共享 worker 在已有 ComfyUI 地址采集阶段与步数，HTTP、stdio 和原生视频查询使用本地观测记录。历史任务可继续按原 ID 查询，缺失观测的字段为空。[任务状态契约](../docs/task-status.md)
+
 
 ## 安装与配置
 

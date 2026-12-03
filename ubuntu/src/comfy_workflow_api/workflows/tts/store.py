@@ -5,6 +5,9 @@ import os
 import sqlite3
 import time
 
+from ...task_status import store as observations
+from ...task_status.view import status_detail
+
 
 class TTSError(RuntimeError):
     """Public errors contain no request text, private paths or subprocess diagnostics."""
@@ -36,6 +39,7 @@ class Store:
                 CREATE INDEX IF NOT EXISTS tts_state_created ON jobs(state, created);
                 CREATE INDEX IF NOT EXISTS tts_state_ended ON jobs(state, ended);
             """)
+            observations.install(db)
 
     @contextmanager
     def db(self, *, write=False):
@@ -70,7 +74,20 @@ class Store:
         with self.db() as db:
             return db.execute(f'SELECT {_FIELDS} FROM jobs WHERE task_id=?', (task,)).fetchone()
 
-    def accept(self, task, fingerprint, seed, profile, voice, text, instruct, limit, ready):
+    def status(self, task, retention_seconds):
+        with self.db() as db:
+            db.execute('BEGIN')
+            row = db.execute(f'SELECT {_FIELDS} FROM jobs WHERE task_id=?', (task,)).fetchone()
+            if row is None:
+                raise TTSError('task_not_found', 'Speech task not found')
+            now = time.time()
+            row = dict(row)
+            if (row['state'] in ('completed', 'failed') and row['ended'] is not None
+                    and row['ended'] + retention_seconds <= now):
+                row.update(state='expired', error_code='result_expired')
+            return row, status_detail(db, row, 'speech', self.home.parent, now=now)
+
+    def accept(self, task, fingerprint, seed, profile, voice, text, instruct, limit, ready, *, model_group=()):
         with self.db(write=True) as db:
             row = db.execute(f'SELECT {_FIELDS} FROM jobs WHERE task_id=?', (task,)).fetchone()
             if row is not None:
@@ -82,23 +99,43 @@ class Store:
                 raise TTSError('worker_unavailable', 'The CPU speech worker is stopping or its configuration changed')
             if db.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0] >= limit:
                 raise TTSError('queue_full', 'The CPU speech queue is full; retry later with the same request ID')
+            accepted = time.time()
             db.execute("""INSERT INTO jobs(task_id,fingerprint,seed,profile,voice,text,instruct,created,state)
                           VALUES(?,?,?,?,?,?,?,?,'queued')""",
-                       (task, fingerprint, seed, profile, voice, text, instruct, time.time()))
+                       (task, fingerprint, seed, profile, voice, text, instruct, accepted))
+            observations.accept(db, task, {'kind': 'speech', 'lane': 'cpu', 'profile': profile},
+                                [profile, model_group, (len(text)-1)//32], accepted)
             self._mark()
             return db.execute(f'SELECT {_FIELDS} FROM jobs WHERE task_id=?', (task,)).fetchone()
 
-    def claim(self):
+    def claim(self, *, model_group=None):
         # Read-only fast path keeps an empty queue from writing periodically.
         with self.db() as db:
             if not db.execute("SELECT 1 FROM jobs WHERE state='queued' LIMIT 1").fetchone():
                 return None
         with self.db(write=True) as db:
-            row = db.execute("""SELECT task_id,text,instruct,seed FROM jobs WHERE state='queued'
+            row = db.execute("""SELECT task_id,text,instruct,seed,profile FROM jobs WHERE state='queued'
                                 ORDER BY created,task_id LIMIT 1""").fetchone()
             if row is not None:
-                db.execute("UPDATE jobs SET state='running',started=? WHERE task_id=?", (time.time(), row['task_id']))
+                at = time.time()
+                db.execute("UPDATE jobs SET state='running',started=? WHERE task_id=?", (at, row['task_id']))
+                observations.observe(db, row['task_id'], phase='preparing', started=at, observed=at)
+                if model_group is not None and isinstance(row['text'], str):
+                    cohort = [row['profile'], model_group, (len(row['text'])-1)//32]
+                    db.execute('UPDATE task_observations SET cohort=? WHERE task_id=?', (json.dumps(cohort), row['task_id']))
             return dict(row) if row is not None else None
+
+    def heartbeat(self, task, phase):
+        try:
+            with self.db(write=True) as db:
+                now = time.time()
+                db.execute("""UPDATE task_observations SET observed=?,phase=? WHERE task_id=?
+                              AND EXISTS(SELECT 1 FROM jobs WHERE task_id=? AND state='running')""",
+                           (now, phase, task, task))
+                db.execute("""UPDATE task_observations SET observed=? WHERE task_id IN
+                              (SELECT task_id FROM jobs WHERE state='queued')""", (now,))
+        except sqlite3.OperationalError:
+            pass  # A contended observation must not interrupt the supervised CLI.
 
     def recover(self, *, disabled=False):
         reason = 'tts_disabled' if disabled else 'tts_interrupted'
@@ -110,10 +147,13 @@ class Store:
 
     def finish(self, task, *, wav=None, metadata=None, code=None):
         with self.db(write=True) as db:
-            db.execute("""UPDATE jobs SET state=?,error_code=?,ended=?,text=NULL,instruct=NULL,metadata=?,wav=?
+            ended = time.time()
+            state = 'failed' if code else 'completed'
+            changed = db.execute("""UPDATE jobs SET state=?,error_code=?,ended=?,text=NULL,instruct=NULL,metadata=?,wav=?
                           WHERE task_id=? AND state='running'""",
-                       ('failed' if code else 'completed', code, time.time(),
-                        None if metadata is None else json.dumps(metadata), wav, task))
+                       (state, code, ended, None if metadata is None else json.dumps(metadata), wav, task)).rowcount
+            if changed:
+                observations.finish(db, task, state, ended)
         self.reconcile_marker()
 
     def result(self, task):
@@ -124,6 +164,7 @@ class Store:
         with self.db(write=True) as db:
             db.execute("""UPDATE jobs SET state='failed',error_code='output_invalid',metadata=NULL,wav=NULL
                           WHERE task_id=? AND state='completed'""", (task,))
+            db.execute('DELETE FROM duration_samples WHERE task_id=?', (task,))
 
     def prune(self, keep_seconds, max_results):
         # Expired IDs remain tiny tombstones: a replay is never a second synthesis.

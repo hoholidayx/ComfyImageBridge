@@ -144,6 +144,12 @@ class TTSJobs:
         self.scratch_home = (_volatile_scratch(self.store.home, create=True)
                              if config.scratch_on_tmpfs else self.store.home)
         self.executor = BreezeCPU(config)
+        # Partition samples when the deployed model changes. No path or text is retained.
+        try:
+            model = config.model_path.stat()
+            self.model_group = (config.threads, model.st_size, model.st_mtime_ns)
+        except OSError:
+            self.model_group = (config.threads,)
 
     def _reply(self, row, fingerprint):
         if fingerprint != row['fingerprint']:
@@ -192,7 +198,8 @@ class TTSJobs:
                 with gate.admission_lock(self.api):
                     gate.assert_allowed(self.api, epoch)
                     row = self.store.accept(task, fingerprint, seed if seed is not None else secrets.randbelow(MAX_SEED + 1),
-                                            profile, voice_id, text, instruct, self.config.max_pending, ready)
+                                            profile, voice_id, text, instruct, self.config.max_pending, ready,
+                                            model_group=self.model_group)
         except BackendUnavailable as exc:
             row = self.store.find(task)
             if row is None:
@@ -200,10 +207,8 @@ class TTSJobs:
         return self._reply(row, fingerprint)
 
     def status(self, task):
-        row = self.store.find(_valid_id(task))
-        if row is None:
-            raise TTSError('task_not_found', 'Speech task not found')
-        return _public(self._fresh(row))
+        row, detail = self.store.status(_valid_id(task), self.config.retention_seconds)
+        return {**_public(row), 'status_detail': detail}
 
     def result(self, task):
         row = self.store.result(_valid_id(task))
@@ -237,7 +242,7 @@ class TTSJobs:
             created = True
             # Recovery also needs the idle inhibitor. No readiness check or GPU lease.
             with guard.hold(self.api, task_id=task, purpose='tts_cpu_render'):
-                wav = self.executor.render(request, scratch, stop)
+                wav = self.executor.render(request, scratch, stop, observe=lambda phase: self.store.heartbeat(task, phase))
                 metrics = audio_metadata(wav, max_seconds=self.config.max_duration_seconds)
                 self.store.finish(task, wav=wav, metadata=metrics)
         except RenderError as exc:
@@ -266,7 +271,7 @@ class TTSJobs:
                     self.store.prune(self.config.retention_seconds, self.config.max_results)
                     self.store.reconcile_marker()
                     maintain_at = time.monotonic() + 60
-                request = self.store.claim()
+                request = self.store.claim(model_group=self.model_group)
                 if request is not None:
                     self._run_one(request, stop)
                     continue

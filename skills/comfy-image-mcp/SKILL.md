@@ -26,6 +26,8 @@ description: 用 ComfyImageBridge MCP 的 Qwen UNI 或 MiniMax H3 Image 文生�
 
 ## 续查与交付
 
+用户询问进度或宿主跟踪任务时，查看 `image_status` 回执的 `status_detail`。从 `phase`、`queue.scope/ahead`、`progress` 和 `timing` 选取相关事实转述。采样 12/40 步只描述采样。回答还要多久时优先读 `eta.task`，只有 `eta.phase` 时指明阶段。观测陈旧时用“上次确认”的措辞。根据 `next_action` 和 `poll_after_seconds` 安排续查，旧服务沿用原间隔。[字段与示例](https://github.com/hoholidayx/ComfyImageBridge/blob/main/docs/task-status.md)
+
 - 遇到 `image_wait_timeout` 或断线，使用保存的 UUID 调用 `image_status`。返回 `task_not_found` 且仍需提交时，用原 ID 和相同生图参数重放，包括原始 PNG 字节和顺序。`request_conflict` 时核对保存的请求。用户发起另一项生成时才分配新 ID。
 - `submission_uncertain` 表示后端受理情况待查，按原 ID 在服务查证窗口内轮询，超时后保留 ID 供后续查询。`result_not_ready` 时继续查状态。`queue_full` 或 `image_concurrency_limited` 可稍后按原 ID 重试。
 - `completed` 后调用 `image_result`。它与成功的 `image_generate` 都在 `content` 中返回 `type=image`、`mimeType=image/png` 的条目。宿主解码其 `data`，核对 `structuredContent.sha256` 后保存 PNG，以原会话 ID 和任务 ID 去重交付。只能在当前对话调用工具时，保留任务 ID 供下次取图。

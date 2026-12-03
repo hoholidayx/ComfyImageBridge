@@ -59,7 +59,13 @@ class FakeImageJobs:
         return {'task_id': request_id, 'state': 'queued'}
 
     def status(self, task_id):
-        return {'task_id': task_id, 'state': self.state}
+        completed = self.state == 'completed'
+        return {'task_id': task_id, 'state': self.state, 'status_detail': {
+            'phase': 'ready' if completed else self.state, 'reason_code': None,
+            'observed_at': None, 'freshness': 'final' if completed else 'unknown',
+            'timing': {'queued_seconds': None, 'running_seconds': None, 'elapsed_seconds': None},
+            'progress': None, 'queue': None, 'eta': {'phase': None, 'task': None}, 'context': {'kind': 'image'},
+            'next_action': 'fetch_result' if completed else 'poll', 'poll_after_seconds': None if completed else 2}}
 
     def result(self, task_id):
         return ({'task_id': task_id, 'width': 4, 'height': 4, 'sha256': hashlib.sha256(self.png).hexdigest(),
@@ -119,7 +125,9 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.jobs.received, [(request_id, 'Change the colors', 'quality', 'auto', None, references)])
         async with self.client() as client:
             status = await client.call_tool('image_status', {'task_id': request_id})
-            self.assertEqual(status.structured_content, {'task_id': request_id, 'state': 'completed'})
+            self.assertEqual(status.structured_content, self.jobs.status(request_id))
+            self.assertEqual(json.loads(status.content[0].text), status.structured_content)
+            self.assertIn('status_detail', tools['image_status'].output_schema['required'])
             result = await client.call_tool('image_result', {'task_id': request_id})
             self.assertFalse(result.is_error)
             self.assertEqual(result.structured_content['seed_used'], '18446744073709551615')

@@ -94,7 +94,7 @@ class BreezeCPU:
     def __init__(self, config):
         self.config = config
 
-    def render(self, request, scratch, stop):
+    def render(self, request, scratch, stop, *, observe=None):
         from .config import MAX_SEED
 
         cfg = self.config
@@ -137,8 +137,12 @@ class BreezeCPU:
                                       stderr=subprocess.DEVNULL, cwd=work, env=env,
                                       start_new_session=True, umask=0o077) as process:
                     try:
+                        next_heartbeat = 0
                         while process.poll() is None and not stop.wait(_POLL):
-                            pass
+                            now = time.monotonic()
+                            if observe is not None and now >= next_heartbeat:
+                                observe('synthesizing')
+                                next_heartbeat = now + 5
                     finally:
                         process.stdin.close()  # EOF: cancel and reap the group even on worker teardown.
                     code = process.wait()
@@ -148,6 +152,8 @@ class BreezeCPU:
                 raise RenderError('tts_interrupted' if stop.is_set() or code == _STOPPED else
                                   'tts_timeout' if code == _TIMEOUT else
                                   'output_invalid' if code == _INVALID else 'tts_cli_failed')
+            if observe is not None:
+                observe('verifying')
             return _read_output(out / (task + '.wav'), limit, cfg.max_duration_seconds)
 
 

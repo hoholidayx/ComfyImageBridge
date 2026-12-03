@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import json
 from pathlib import Path
 import shutil
 import tempfile
@@ -14,6 +15,7 @@ from comfy_workflow_api.backend import ExternalGpuBusy
 from comfy_workflow_api.image_jobs import ImageJobError, ImageJobs
 from comfy_workflow_api.operations.environment_monitor import EnvironmentView
 from comfy_workflow_api.storage import read_json, write_json
+from comfy_workflow_api.task_status import Observation, Progress, store as observations
 
 from support.fixtures import FakeComfyUI, PALETTE, ROBOT, ROOT, grayscale_png
 
@@ -60,6 +62,34 @@ class ImageJobsTest(unittest.TestCase):
         self.assertEqual(self.jobs.status(task_id)['state'], 'queued')
         self.assertEqual(len(self.client.posts), 1)
 
+    def test_sampler_event_before_post_response_uses_the_public_task_and_survives_ack(self):
+        instance, client_id = 'fixture-instance', str(uuid.uuid4())
+        write_json(self.api.data/'comfyui-service/state.json', {'service_instance_id': instance})
+        self.jobs.progress_feed = Mock()
+        self.jobs.progress_feed.arm.return_value = client_id
+        task = self.submit(preset='quality')
+        actual = self.client.request
+        def request(path, method='GET', body=None, **kwargs):
+            if path == '/prompt':
+                self.assertEqual(body['client_id'], client_id)
+                with self.jobs.store.transaction() as db:
+                    record = db.execute('SELECT * FROM task_observations WHERE task_id=?', (task,)).fetchone()
+                    self.assertEqual((record['prompt_id'], record['instance']), (body['prompt_id'], instance))
+                    self.assertEqual(json.loads(record['nodes'])['458'], 'sampling')
+                    observed = Observation('sampling', record['submitted_at'], Progress('step', 1, 40))
+                    self.assertTrue(observations.publish(db, task, observed, executing=True,
+                                                        binding=(body['prompt_id'], instance, client_id)))
+            return actual(path, method, body, **kwargs)
+        with patch.object(self.client, 'request', side_effect=request):
+            self.jobs.tick()
+        result = self.jobs.status(task)
+        self.assertEqual((result['state'], result['status_detail']['phase']), ('running', 'sampling'))
+        self.client.complete()
+        self.jobs.tick()
+        done = self.jobs.status(task)
+        self.assertEqual(done['status_detail']['next_action'], 'fetch_result')
+        self.assertIsNone(done['status_detail']['progress'])
+
     def test_idle_wait_timeout_ends_an_image_that_never_dispatched(self):
         self.ready = False
         self.jobs = ImageJobs(self.api, lambda: self.ready, wait_for_environment=True)
@@ -67,8 +97,10 @@ class ImageJobsTest(unittest.TestCase):
         with self.jobs.store.transaction() as db:
             db.execute('UPDATE jobs SET created=0 WHERE task_id=?', (task_id,))
         self.jobs.tick()
-        self.assertEqual(self.jobs.status(task_id),
-                         {'task_id': task_id, 'state': 'failed', 'error_code': 'backend_unavailable'})
+        status = self.jobs.status(task_id)
+        self.assertEqual(status['status_detail']['reason_code'], 'backend_unavailable')
+        self.assertEqual((status['task_id'], status['state'], status['error_code']),
+                         (task_id, 'failed', 'backend_unavailable'))
         self.assertEqual(self.client.posts, [])
 
     def test_external_activity_after_preparation_fails_without_a_prompt_attempt(self):
@@ -77,8 +109,8 @@ class ImageJobsTest(unittest.TestCase):
         self.jobs = ImageJobs(self.api, lambda: self.ready, environment=environment)
         task_id = self.submit()
         self.jobs.tick()
-        self.assertEqual(self.jobs.status(task_id),
-                         {'task_id': task_id, 'state': 'failed', 'error_code': ExternalGpuBusy.code})
+        status = self.jobs.status(task_id)
+        self.assertEqual((status['task_id'], status['state'], status['error_code']), (task_id, 'failed', ExternalGpuBusy.code))
         self.assertIsNone(self.jobs.store.prompt_id(task_id))
         self.assertEqual(self.client.posts, [])
 
@@ -184,8 +216,9 @@ class ImageJobsTest(unittest.TestCase):
         task_id = self.submit()
         self.ready = False
         self.jobs.tick()
-        self.assertEqual(self.jobs.status(task_id), {
-            'task_id': task_id, 'state': 'failed', 'error_code': 'backend_unavailable'})
+        status = self.jobs.status(task_id)
+        self.assertEqual((status['task_id'], status['state'], status['error_code']),
+                         (task_id, 'failed', 'backend_unavailable'))
         self.assertFalse(self.client.posts)
 
     def test_managed_worker_rechecks_the_instance_under_admission(self):
@@ -223,10 +256,10 @@ class ImageJobsTest(unittest.TestCase):
             self.assertEqual(self.jobs.status(task_id)['state'], 'queued')
             with patch.object(self.client, 'request', side_effect=TimeoutError):
                 self.jobs.tick()
-                self.assertEqual(self.jobs.status(task_id), {
-                    'task_id': task_id, 'state': 'submission_uncertain',
-                    'error_code': 'backend_status_unavailable',
-                })
+                status = self.jobs.status(task_id)
+                self.assertEqual((status['task_id'], status['state'], status['error_code']),
+                                 (task_id, 'submission_uncertain', 'backend_status_unavailable'))
+                self.assertEqual(status['status_detail']['next_action'], 'poll')
                 with self.assertRaises(ImageJobError) as full:
                     self.submit()
                 self.assertEqual(full.exception.code, 'queue_full')

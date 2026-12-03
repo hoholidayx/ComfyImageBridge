@@ -1,5 +1,9 @@
 # 变更记录
 
+## 0.17.0 · 任务进度查询
+
+- 图片与配音 MCP、原生视频单任务回执新增 `status_detail`，包括阶段、队列范围、实测进度、耗时和可用的剩余时间区间。共享 worker 接收 ComfyUI 事件，CPU 配音独立观测。更新宿主示例和两份 Skill。[字段与估时策略](docs/task-status.md)
+
 ## 0.16.0 · H3 Omni 本地片段重拍
 
 - 新增原生任务 `h3-omni-retake-v1`，支持完整选区参考、主体迁移和可选音频。按目标机实测的分辨率与帧数配置 `omni.retake_profiles`，默认关闭。[原生任务](docs/native-jobs.md)

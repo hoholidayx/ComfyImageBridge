@@ -122,11 +122,13 @@ Bridge 将参考视频末帧复制到下一个 H3 帧格，在交付片尾放置
 
 ### 任务接口
 
+单任务详情中的 `context.frames=124`、`context.fps=24` 描述交付的视频长度。运行中可能观察到采样、解码或封装阶段，`eta.task` 表示距 MP4 校验通过的预计剩余时间。`queue.scope` 说明位置来自 Bridge 派发队列还是 ComfyUI。取片依据顶层 `completed`。[任务状态契约](task-status.md)
+
 | 接口 | 响应 |
 | --- | --- |
 | `POST /api/v1/jobs` | 持久接单后返回 HTTP 202 和 `task_id`、`state`。同一调用方和幂等键的规范化输入相同时返回原任务。显式默认尺寸与省略尺寸等价。已占用的键遇到输入变化（如改变参考图顺序）返回 409。等待和运行任务达到配置上限时返回 429。 |
 | `GET /api/v1/jobs` | 返回 `items` 和 `next_cursor`。支持 `limit`、`cursor`，或按精确的 `request_key` 找回丢失受理响应的任务。 |
-| `GET /api/v1/jobs/{id}` | 返回已持久化状态，包括 `queued`、`dispatching`、`submitted`、`running`、`collecting`、`completed`、`failed`、`cancelled`、`unknown`。 |
+| `GET /api/v1/jobs/{id}` | 返回已持久化状态和 `status_detail`。状态包括 `queued`、`dispatching`、`submitted`、`running`、`collecting`、`completed`、`failed`、`cancelled`、`unknown`。 |
 | `POST /api/v1/jobs/{id}/cancel` | 取消等待派发的任务，保留任务记录。已进入派发返回 409。 |
 | `GET /api/v1/jobs/{id}/result` | 取回 MP4 文件流。响应带 `X-Content-SHA256`，任务回执的 `result` 带字节数和哈希。服务端在每次取件前复核文件大小与 SHA-256，文件缺失或内容损坏时返回 `409 result_unavailable`。 |
 

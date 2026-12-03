@@ -67,7 +67,7 @@ def tools_for(lane, ready):
     return {
         'tts_submit': (submit, 'Queue CPU speech without starting ComfyUI. Use the same request_id on retry.',
                        schema),
-        'tts_status': (status, 'Read a durable speech task state without generating again.',
+        'tts_status': (status, 'Read the CPU queue, synthesis phase, measured time, available ETA and next action.',
                        _TaskArguments.model_json_schema()),
         'tts_result': (result, 'Retrieve verified audio/wav AudioContent and a hash/seed receipt.',
                        _TaskArguments.model_json_schema()),

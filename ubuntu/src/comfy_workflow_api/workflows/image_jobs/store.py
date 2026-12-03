@@ -5,6 +5,7 @@ import sqlite3
 import time
 
 from ...storage import cleanup_lock
+from ...task_status import store as observations
 from . import ACTIVE
 from .request import ImageJobError
 
@@ -35,6 +36,7 @@ class ImageJobStore:
                 );
                 CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY);
             ''')
+            observations.install(db)
 
     @contextmanager
     def transaction(self, *, immediate=False):
@@ -57,14 +59,14 @@ class ImageJobStore:
 
     @staticmethod
     def _find(db, task_id):
-        return db.execute('SELECT task_id, fingerprint, state, error_code, prompt_id FROM jobs WHERE task_id=?',
+        return db.execute('SELECT task_id, fingerprint, state, error_code, prompt_id, created, ended, next_check FROM jobs WHERE task_id=?',
                           (task_id,)).fetchone()
 
     def find(self, task_id):
         with self.transaction() as db:
             return self._find(db, task_id)
 
-    def accept(self, task_id, fingerprint, request, images, max_pending):
+    def accept(self, task_id, fingerprint, request, images, max_pending, *, context=None, cohort=None):
         with self.transaction(immediate=True) as db:
             row = self._find(db, task_id)
             if row is not None:
@@ -75,8 +77,10 @@ class ImageJobStore:
                 raise ImageJobError('queue_full', 'The image queue is full')
             # A new H3 request can defer its random seed until this transaction owns the key.
             stored = request() if callable(request) else request
+            accepted = time.time()
             db.execute("INSERT INTO jobs (task_id, fingerprint, request, created, state) VALUES (?, ?, ?, ?, 'pending')",
-                       (task_id, fingerprint, stored, time.time()))
+                       (task_id, fingerprint, stored, accepted))
+            observations.accept(db, task_id, context or {'kind': 'image'}, cohort, accepted)
             db.executemany('INSERT INTO references_png VALUES (?, ?, ?)',
                            ((task_id, index, image) for index, image in enumerate(images)))
         return None
@@ -89,6 +93,7 @@ class ImageJobStore:
         with self.transaction() as db:
             db.execute("""UPDATE jobs SET state='failed', error_code='output_invalid'
                           WHERE task_id=? AND state='completed'""", (task_id,))
+            db.execute('DELETE FROM duration_samples WHERE task_id=?', (task_id,))
 
     def begin_submission(self, task_id, backend_id, seed, image_hashes):
         with self.transaction() as db:
@@ -96,6 +101,8 @@ class ImageJobStore:
                 'SELECT seed FROM image_seeds WHERE sha256=?', (digest,))}
             db.execute("UPDATE jobs SET state='submitting', backend_id=?, chosen_seed=? WHERE task_id=?",
                        (backend_id, None if image_hashes else str(seed), task_id))
+            observations.observe(db, task_id)
+            db.execute('UPDATE task_observations SET dispatch_at=?,submitted_at=NULL WHERE task_id=?', (time.time(), task_id))
             return forbidden
 
     def references(self, task_id):
@@ -106,6 +113,7 @@ class ImageJobStore:
     def record_prompt(self, task_id, prompt_id, seed):
         with self.transaction() as db:
             db.execute('UPDATE jobs SET prompt_id=?, chosen_seed=? WHERE task_id=?', (prompt_id, str(seed), task_id))
+            db.execute('UPDATE task_observations SET submitted_at=? WHERE task_id=?', (time.time(), task_id))
 
     def prompt_id(self, task_id):
         with self.transaction() as db:
@@ -116,18 +124,35 @@ class ImageJobStore:
         return db.execute('SELECT backend_id, uncertain_since FROM jobs WHERE task_id=?', (task_id,)).fetchone()
 
     @staticmethod
-    def mark_observed(db, task_id, state, code, since, next_check):
-        db.execute('UPDATE jobs SET state=?, error_code=?, uncertain_since=?, next_check=?, request=NULL WHERE task_id=?',
-                   (state, code, since, next_check, task_id))
+    def mark_observed(db, task_id, state, code, since, next_check, *, phase=None, started=None):
+        # A socket event can precede the POST response or race a queue poll.
+        db.execute("""UPDATE jobs SET state=CASE WHEN ?='queued' AND state='running' THEN state ELSE ? END,
+                      error_code=?, uncertain_since=?, next_check=?, request=NULL WHERE task_id=?""",
+                   (state, state, code, since, next_check, task_id))
         db.execute('DELETE FROM references_png WHERE task_id=?', (task_id,))
+        if state == 'submission_uncertain':
+            observations.unconfirmed(db, task_id, code)
+            if next_check is None:
+                db.execute('UPDATE task_observations SET client_id=NULL,nodes=NULL WHERE task_id=?', (task_id,))
+        else:
+            observations.observe(db, task_id, phase=phase, reason=code, started=started)
+
+    def phase(self, task_id, phase=None, reason=None):
+        with self.transaction() as db:
+            observations.observe(db, task_id, phase=phase, reason=reason)
 
     def finish(self, task_id, state, code, result, png, max_results):
         with self.transaction(immediate=True) as db:
             backend_id = db.execute('SELECT backend_id FROM jobs WHERE task_id=?', (task_id,)).fetchone()[0]
             if result is not None:
                 db.execute('INSERT OR IGNORE INTO image_seeds VALUES (?, ?)', (result['sha256'], result['seed_used']))
+            ended = time.time()
             db.execute('UPDATE jobs SET state=?, error_code=?, ended=?, request=NULL, result=?, png=? WHERE task_id=?',
-                       (state, code, time.time(), json.dumps(result) if result is not None else None, png, task_id))
+                       (state, code, ended, json.dumps(result) if result is not None else None, png, task_id))
+            if result is not None:
+                db.execute("""UPDATE task_observations SET context=json_set(context,'$.width',?,'$.height',?)
+                              WHERE task_id=?""", (result['width'], result['height'], task_id))
+            observations.finish(db, task_id, state, ended)
             db.execute('DELETE FROM references_png WHERE task_id=?', (task_id,))
             db.execute("""UPDATE jobs SET state='expired', error_code='result_expired', result=NULL, png=NULL
                           WHERE task_id IN (
@@ -146,15 +171,16 @@ class ImageJobStore:
             db.execute('UPDATE jobs SET output_wait_since=? WHERE task_id=?', (since, task_id))
             return since
 
-    def restore_pending(self, task_id):
+    def restore_pending(self, task_id, reason=None):
         with self.transaction() as db:
             db.execute("UPDATE jobs SET state='pending', backend_id=NULL WHERE task_id=?", (task_id,))
+            observations.observe(db, task_id, reason=reason)
 
     def next_job(self, *, pending=None):
         restriction = '' if pending is None else " AND state='pending'" if pending else " AND state!='pending'"
         with self.transaction() as db:
             return db.execute('SELECT task_id, state, request, backend_id, prompt_id, chosen_seed, error_code, created FROM jobs '
-                              'WHERE state IN (?, ?, ?, ?, ?) AND next_check<=?' + restriction + ' ORDER BY next_check, created LIMIT 1',
+                              'WHERE state IN (?, ?, ?, ?, ?) AND next_check<=?' + restriction + ' ORDER BY next_check, created, rowid LIMIT 1',
                               (*ACTIVE, time.time())).fetchone()
 
     def latest_pending_created(self):

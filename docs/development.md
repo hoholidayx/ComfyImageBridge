@@ -47,6 +47,10 @@ uv run --project ubuntu --locked --extra mcp python ubuntu/scripts/check.py
 
 `ubuntu/tests/qwen_uni/test_edit_seed_policy.py` 从 SDK、CLI 和 MCP 任务入口捕获替身 `/prompt`，核对固定输入 seed 的两次编辑使用不同实际节点值、回执一致、重放不重抽，以及文生图固定 seed 不变。编辑预览在 `compile` 时独立抽取，提交时再次由执行层准备 seed。
 
+## 后端状态适配
+
+扩展状态采集时，在后端把执行证据映射成 `task_status.Observation`。工作线程在所属任务的 SQLite 事务中调用 `task_status.store.publish`。ComfyUI 另外核对 prompt、实例和客户端绑定。异步云适配器实现 `AsyncProvider.status(remote_id) -> RemoteStatus`，回调查找原任务后将同一类型交给 `CloudPoller.receive`。限流可返回空观测和 `retry_after_seconds`，沿用之前的观测时间。调度使用单调时钟，公开观测时间使用 UTC。供应商完成渲染后由工作流取回并校验产物，再提交原任务终态。[状态契约](task-status.md)
+
 ## 发布步骤
 
 1. 从目标 Comfy 主机检出固定提交并按[部署步骤](native-jobs.md)构建。保持 Python 3.12 和独立 uv 环境。SDK 基础安装使用标准库，MCP 依赖放在 `mcp` 可选组。

@@ -23,6 +23,7 @@ from ...media_input import decode_pngs
 from ...workflows.tts.store import TTSError
 from ...version import VERSION
 from .mcp_slots import CallSlots
+from .mcp_status import ImageStatus, SpeechStatus
 
 
 MCP_PATH = '/mcp'
@@ -33,6 +34,8 @@ SERVER_INSTRUCTIONS = (
     'Use image_generate to submit and wait for one image (default Qwen UNI) or edit in a single call. '
     'Use image_submit, image_status and image_result for background work or to resume after a wait timeout. '
     'Keep the host-generated request_id for submission retries. It is also the task_id. '
+    'Status tools include status_detail with measured phase progress, separate phase and result-ready ETA ranges, '
+    'observation freshness and a recommended next action. Use relevant facts when a user asks for progress. '
     'On deployments with H3 Omni enabled, submit video tasks '
     'through the Bearer-authenticated native HTTP endpoint /api/v1/jobs.'
 )
@@ -167,7 +170,8 @@ def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None):
 
     tools = {
         'image_submit': (submit, submit_description, model_schema(_SubmitArguments)),
-        'image_status': (status, 'Read the status of a submitted image task.', _TaskArguments.model_json_schema()),
+        'image_status': (status, 'Read image phase, scoped queue/step counts, elapsed time, ETA ranges and next action.',
+                         _TaskArguments.model_json_schema()),
         'image_result': (result, 'Retrieve the verified PNG for a completed image task.',
                          _TaskArguments.model_json_schema()),
         'image_generate': (generate, submit_description + ' Wait for the verified PNG or resume with the same task ID.',
@@ -180,8 +184,10 @@ def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None):
         instructions += ' For CPU speech, submit verbatim dialogue and separate acting instructions using tts_submit.'
 
     async def list_tools(_, params):
+        outputs = {'image_status': ImageStatus, 'tts_status': SpeechStatus}
         return types.ListToolsResult(tools=[
-            types.Tool(name=name, description=description, input_schema=schema)
+            types.Tool(name=name, description=description, input_schema=schema,
+                       output_schema=outputs[name].model_json_schema() if name in outputs else None)
             for name, (_, description, schema) in tools.items()
         ])
 

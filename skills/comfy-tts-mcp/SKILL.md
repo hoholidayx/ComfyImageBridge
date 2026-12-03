@@ -5,6 +5,8 @@ description: 用 ComfyImageBridge 的 Breeze 2 CPU 合成中英对白和旁白�
 
 # 用 Breeze 给对白配音
 
+用户关心进度时，按原 ID 查 `tts_status`。从 `status_detail` 选取 CPU 队列前方数量、是否正在合成、已用时间等事实。只有 `eta.task` 有值时才转述预计剩余时间区间，`freshness=stale` 时说明上次确认时间。`next_action` 和 `poll_after_seconds` 用于安排取件或续查。旧服务可从已有时间戳计算已用时间。[查询字段](https://github.com/hoholidayx/ComfyImageBridge/blob/main/docs/task-status.md)
+
 在已配置的 Bridge MCP 上发现 `tts_submit`、`tts_status`、`tts_result`。HTTP 和 SSH stdio 指向同一部署时，任务可以跨连接续查。找不到工具时先报告该实例未提供 TTS，不要启动 ComfyUI 或转用其他模型。
 
 1. **对白与表演分开。** `text` 保留原字原标点；用与对白同语言的 `instruct` 说清两三处表演决定，例如「先是惊喜，转折时犹豫，末句放轻」。要默认读法可省略指导。只有用户明确要标签或已给带标签稿，才把 `[笑]` 等放进作为 `text` 的副本，不动原稿，也不塞进指导。需要准确标签、写法或经典试读例子时，读[表演指导与标签](references/breeze-performance.md)。

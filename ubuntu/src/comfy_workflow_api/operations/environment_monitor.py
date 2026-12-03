@@ -11,6 +11,7 @@ from ..backend import ExternalGpuBusy, ThermalPaused
 from ..client import Client
 from ..settings import environment_gpu_pci
 from ..storage import now, read_json, write_json
+from ..task_status.queues import comfy_order
 from .comfyui import admission, auto_start, readiness, task_observer, thermal_monitor
 from .hardware.gpu_activity import active_clients
 from .hardware.probe import gpu_probe, memory
@@ -65,6 +66,9 @@ def _cold_busy(state, attempt):
 class EnvironmentView:
     def __init__(self, data):
         self.data = data
+
+    def status_snapshot(self):
+        return fresh_environment(self.data)
 
     def external_error(self, *, prompt_id=None):
         state = fresh_environment(self.data)
@@ -278,6 +282,7 @@ class EnvironmentMonitor:
             'base_url': self.client.base_url, 'epoch': epoch, 'service_phase': after.get('phase'),
             'interval_seconds': interval, 'comfy_state': comfy_state, 'service_instance_id': current['service_instance_id'],
             'startup_blocker': blocker, 'gpu': gpu, 'mem_available_bytes': memory()['available_bytes'],
+            'queue_order': comfy_order(queue), 'confirmed_at': time.time(),
             'external_gpu': activity, 'active_prompt_ids': ids,
             'queue': {'running': len(running), 'pending': len(queued)} if queue else None,
         })

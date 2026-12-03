@@ -190,10 +190,21 @@ class TTSWireTests(unittest.IsolatedAsyncioTestCase):
         with startup_demand(self.data) as created:
             self.assertIsNone(created)
         async with self.http() as client:
-            self.assertEqual({t.name for t in (await client.list_tools()).tools}, IMAGES | TTS)
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            self.assertEqual(set(tools), IMAGES | TTS)
+            self.assertIn('status_detail', tools['tts_status'].output_schema['required'])
             replay = (await self.call(client, 'tts_submit', args)).structured_content
             self.assertEqual(replay['state'], 'running')
             self.assertEqual(replay['task_id'], task)
+            async with self.stdio() as reader:
+                http, stdio = await asyncio.gather(self.call(client, 'tts_status', key),
+                                                   self.call(reader, 'tts_status', key))
+                for result in (http, stdio):
+                    detail = result.structured_content['status_detail']
+                    self.assertIn(detail['phase'], ('preparing', 'synthesizing'))
+                    self.assertIsNone(detail['progress'])
+                    self.assertEqual(detail['context']['lane'], 'cpu')
+                    self.assertEqual(json.loads(result.content[0].text), result.structured_content)
             await self.call(client, 'tts_submit', {**args, 'voice_id': 'other'}, error='request_conflict')
             await self.call(client, 'tts_submit', {**args, 'request_id': str(uuid4()), 'profile': 'gpu-comfy'},
                             error='profile_disabled')

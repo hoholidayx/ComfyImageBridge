@@ -80,7 +80,7 @@ class WorkflowRuns(BackendContext):
             stream.write(json.dumps({"time": now(), "state": state["state"], "message": message}, ensure_ascii=False) + "\n")
 
     def submit(self, workflow, request, request_dir=None, *, task_id=None, readiness=None, before_prompt=None, check_dispatch=None,
-               _edit_seed_exclusions=()):
+               _edit_seed_exclusions=(), progress_binding=None):
         snapshot, manifest = self._snapshot(workflow)
         original_request = copy.deepcopy(request)
         request = self._prepare_image_request(workflow, request, request_dir, _edit_seed_exclusions)
@@ -92,10 +92,10 @@ class WorkflowRuns(BackendContext):
                 h3.check_nodes(self.client, snapshot, len(request.get('images', [])))
             return self._submit_prepared(workflow, request, snapshot, manifest, original_request,
                                          task_id=task_id, service_instance_id=service_instance_id,
-                                         before_prompt=before_prompt, check_dispatch=check_dispatch)
+                                         before_prompt=before_prompt, check_dispatch=check_dispatch, progress_binding=progress_binding)
 
     def _submit_prepared(self, workflow, request, snapshot, manifest, original_request, task_id=None,
-                         service_instance_id=None, before_prompt=None, check_dispatch=None):
+                         service_instance_id=None, before_prompt=None, check_dispatch=None, progress_binding=None):
         task_id = task_id or str(uuid.uuid4())
         directory = self._directory(task_id)
         directory.mkdir(parents=True, exist_ok=False)
@@ -144,8 +144,9 @@ class WorkflowRuns(BackendContext):
             self.runtime.ticket(task_id)
             if before_prompt is not None:
                 before_prompt(state['prompt_id'])
+            client_id = progress_binding(prompt_id, service_instance_id, graph) if progress_binding else None
             result = self.client.request("/prompt", "POST", {"prompt": graph,
-                        "client_id": task_id, "prompt_id": state["prompt_id"]})
+                        "client_id": client_id or task_id, "prompt_id": state["prompt_id"]})
             write_json(directory / "submission.json", {**result, "acknowledged": True})
             if result.get("node_errors") or not result.get("prompt_id"):
                 raise ValueError(f"Submission validation failed: {result}")

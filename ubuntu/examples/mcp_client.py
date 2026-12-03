@@ -107,7 +107,11 @@ async def run(args):
                 break
             if status["state"] in {"failed", "expired"}:
                 raise RuntimeError(status.get("error_code") or status["state"])
-            await asyncio.sleep(2)
+            detail = status.get("status_detail") or {}
+            if detail.get("next_action") == "inspect":
+                raise RuntimeError(f"Keep task {task_id} for diagnosis: {status['state']}")
+            interval = detail.get("poll_after_seconds")
+            await asyncio.sleep(interval if type(interval) is int and 0 < interval <= 30 else 2)
         result = await call(client, "image_result", {"task_id": task_id})
         projection = record_completion(args.state_dir, args.conversation, task_id, result)
     print(json.dumps(projection))

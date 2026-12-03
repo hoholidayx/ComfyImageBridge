@@ -1,0 +1,79 @@
+"""Advertise the same structured status contract over HTTP MCP and stdio."""
+from typing import Literal
+
+from pydantic import BaseModel
+
+from ...task_status import Estimate, QueuePosition
+
+
+class Timing(BaseModel):
+    elapsed_seconds: float | None
+    queued_seconds: float | None
+    running_seconds: float | None
+
+
+class Progress(BaseModel):
+    scope: Literal['phase', 'task']
+    unit: str
+    current: float
+    total: float | None
+    observed_at: str
+
+
+class Estimates(BaseModel):
+    phase: Estimate | None
+    task: Estimate | None
+
+
+class Context(BaseModel):
+    kind: Literal['image', 'video', 'speech']
+    model: str | None = None
+    preset: str | None = None
+    width: int | None = None
+    height: int | None = None
+    aspect_ratio: str | None = None
+    reference_count: int | None = None
+    workflow: str | None = None
+    frames: int | None = None
+    fps: int | None = None
+    profile: str | None = None
+    lane: str | None = None
+
+
+class StatusDetail(BaseModel):
+    phase: str
+    reason_code: str | None
+    observed_at: str | None
+    freshness: Literal['fresh', 'stale', 'unknown', 'final']
+    timing: Timing
+    queue: QueuePosition | None
+    progress: Progress | None
+    eta: Estimates
+    context: Context
+    next_action: Literal['poll', 'inspect', 'fetch_result', 'stop']
+    poll_after_seconds: int | None
+
+
+class ImageStatus(BaseModel):
+    task_id: str
+    state: str
+    status_detail: StatusDetail
+    error_code: str | None = None
+    environment_error: dict | None = None
+
+
+class SpeechStatus(BaseModel):
+    task_id: str
+    state: str
+    status_detail: StatusDetail
+    seed: int
+    profile: str
+    lane: str
+    voice_id_requested: str | None
+    voice_id_applied: str | None
+    voice_selection_supported: bool
+    voice_notice: str | None = None
+    created_at: str
+    started_at: str | None
+    finished_at: str | None
+    error_code: str | None = None

@@ -8,6 +8,8 @@ import uuid
 
 from ...backend import BackendUnavailable, ExternalGpuBusy, ThermalPaused, WorkflowRejected
 from .store import NativeJobStore
+from ...task_status import TERMINAL
+from ...task_status.view import status_detail
 
 
 class JobError(ValueError):
@@ -84,8 +86,12 @@ class Jobs:
                         return self._replay(row, fingerprint)
                     if self.store.pending_count(db) >= self.max_pending:
                         raise JobError(429, 'queue_full', 'The Bridge native task queue is full')
+                    context = {'kind': 'video', 'workflow': workflow}
+                    describe = getattr(runner, 'status_context', None)
+                    if describe is not None:
+                        context.update(describe(normalized))
                     self.store.insert(db, task_id, owner, request_key, fingerprint, workflow, runner.version,
-                                      normalized, secrets.randbelow(2**31), inputs)
+                                      normalized, secrets.randbelow(2**31), inputs, context)
                     return self._public(self._owned(db, owner, task_id))
         except WorkflowRejected as exc:
             raise JobError(400, exc.code, str(exc)) from exc
@@ -108,11 +114,18 @@ class Jobs:
 
     def status(self, owner, task_id):
         with self.store.transaction() as db:
-            result = self._public(self._owned(db, owner, task_id))
-        if self.environment is not None and result['state'] in ('dispatching', 'submitted', 'running', 'unknown'):
-            error = self.environment.external_error(prompt_id=task_id)
-            if error is not None:
-                result['environment_error'] = error
+            db.execute('BEGIN')
+            row = self._owned(db, owner, task_id)
+            result = self._public(row)
+            snapshot = None
+            if self.environment is not None and row['state'] not in TERMINAL:
+                snapshot = getattr(self.environment, 'status_snapshot', lambda: None)()
+                if row['state'] in ('dispatching', 'submitted', 'running', 'unknown'):
+                    error = self.environment.external_error(prompt_id=task_id)
+                    if error is not None:
+                        result['environment_error'] = error
+            result['status_detail'] = status_detail(db, row, 'video', self.home.parent, environment=snapshot,
+                                                    environment_error=result.get('environment_error'))
         return result
 
     def list(self, owner, limit, before, request_key):
@@ -149,8 +162,8 @@ class Jobs:
             raise JobError(409, 'result_unavailable', 'The verified result is unavailable') from exc
         return path, metadata
 
-    def _update(self, task_id, state, error=None, *, delay=0, result=None):
-        self.store.update(task_id, state, error, delay, result)
+    def _update(self, task_id, state, error=None, *, delay=0, result=None, confirmed=None):
+        self.store.update(task_id, state, error, delay, result, confirmed=confirmed)
 
     def pending(self):
         row = self.store.pending()
@@ -193,6 +206,7 @@ class Jobs:
             self._update(task_id, 'unknown', 'backend_status_unavailable', delay=5)
             return
         if state == 'collecting':
+            self._update(task_id, 'collecting', confirmed=receipt.get('observed_at'))
             try:
                 result = runner.result(task_id, receipt)
             except ValueError:
@@ -206,7 +220,8 @@ class Jobs:
         elif state == 'deferred':
             self._wait_for_backend(row, receipt.get('error_code') or 'backend_unavailable')
         else:
-            self._update(task_id, state, receipt.get('error_code'), delay=5 if state == 'unknown' else 1)
+            self._update(task_id, state, receipt.get('error_code'), delay=5 if state == 'unknown' else 1,
+                         confirmed=receipt.get('observed_at'))
 
     def observe_next(self):
         row = self.store.observing()

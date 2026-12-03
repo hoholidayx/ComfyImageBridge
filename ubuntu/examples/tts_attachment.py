@@ -218,7 +218,8 @@ async def fetch_attachment(client, state_dir, conversation_id, task_id, *, wait_
                 raise RuntimeError('tts_status: ' + _error_code(status, state))
             if state not in ('queued', 'running'):
                 raise RuntimeError('Unexpected TTS state')
-            await asyncio.sleep(poll_seconds)
+            delay = (status.get('status_detail') or {}).get('poll_after_seconds')
+            await asyncio.sleep(delay if type(delay) is int and 0 < delay <= 30 else poll_seconds)
         result = await client.call_tool('tts_result', args)
         return await asyncio.to_thread(record_completion, state_dir, conversation_id, task_id, result)
 

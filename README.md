@@ -16,6 +16,8 @@ Ubuntu 使用自己的 Python 3.12 环境和 `uv.lock`。MCP 是可选依赖，�
 - Breeze 2 Q8 中文配音按实例启用，默认关闭。见 [独立 CPU 队列、WAV 交付与验收](docs/tts.md)和[独立配音 Skill](skills/comfy-tts-mcp/SKILL.md)。
 - H3 视频调用同一 Bridge 的 `/api/v1/jobs`，使用 Bearer 凭据。参考素材和输出尺寸以该实例的版本和配置为准。[H3 原生任务 API](docs/native-jobs.md) · [Toonflow 适配](docs/toonflow.md)
 
+图片与配音的 MCP 状态查询、视频的原生单任务查询均可返回阶段、队列位置、耗时、可用的剩余时间区间及下一步操作。[任务状态与示例](docs/task-status.md)
+
 ## 开发
 
 - [二级目录与离线验证](docs/development.md)

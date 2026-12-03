@@ -22,6 +22,7 @@ from ...operations.hardware.task_resources import TaskResources
 from ...settings import service_paths
 from ...storage import is_job_id, read_json, write_json
 from ...task_diagnostics import THERMAL_STOP, thermal_interruption
+from ...task_status.comfy import register
 from . import max_av_image_pixels, max_total_image_pixels
 from .compiler import (
     check_live, compile_graph, default_dimensions, default_resolution, dimensions_allowed,
@@ -77,6 +78,12 @@ class OmniRunner:
         self.output_dimensions = config.get('output_dimensions')
         self.image_pixel_budget = config.get('max_total_image_pixels', max_total_image_pixels)
         self.pci = Path('/sys/bus/pci/devices') / config['gpu_pci']
+        self.progress_feed = None
+
+    @staticmethod
+    def status_context(payload):
+        width, height = parse_resolution(payload.get('resolution', default_resolution))
+        return {'width': width, 'height': height, 'frames': payload.get('target_frames', 124), 'fps': 24}
 
     def _compiler_version(self, revision, snapshot_hash):
         return sha256(f'{self.workflow}:{revision}:{snapshot_hash}'.encode('ascii')).hexdigest()
@@ -131,7 +138,8 @@ class OmniRunner:
                     raise ValueError('Omni already has a dispatch record')
                 self._set_state(scope, 'staged')
             try:
-                subprocess.Popen([sys.executable, '-m', type(self).__module__, '--root', str(self.api.root),
+                progress = ['--progress-client-id', self.progress_feed.arm()] if self.progress_feed else []
+                subprocess.Popen([sys.executable, '-m', type(self).__module__, '--root', str(self.api.root), *progress,
                                   '--base-url', self.client.base_url, '--submission-fd', str(slot.fileno()), task_id],
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                  start_new_session=True, pass_fds=(slot.fileno(), owner.fileno()))
@@ -163,7 +171,7 @@ class OmniRunner:
 
     def _set_state(self, scope, state, error=None, **fields):
         receipt = read_json(scope / 'receipt.json')
-        receipt.update(state=state, error_code=error, **fields)
+        receipt.update(state=state, error_code=error, observed_at=time.time(), **fields)
         write_json(scope / 'receipt.json', receipt)
         return receipt
 
@@ -213,13 +221,14 @@ class OmniRunner:
             if state.get('status_str') == 'error' or interrupted:
                 return self._set_state(scope, 'failed', 'execution_failed')
         queue = self.client.request('/queue', timeout=3)
-        if prompt_id in queue_ids(queue, 'queue_running'):
-            return receipt if receipt['state'] == 'running' else self._set_state(scope, 'running')
-        if prompt_id in queue_ids(queue, 'queue_pending'):
-            return receipt if receipt['state'] == 'submitted' else self._set_state(scope, 'submitted')
+        for key, phase in (('queue_running', 'running'), ('queue_pending', 'submitted')):
+            if prompt_id in queue_ids(queue, key):
+                if phase != receipt['state'] or time.time() - receipt.get('observed_at', 0) >= 5:
+                    return self._set_state(scope, phase)
+                return receipt
         return receipt | {'state': 'unknown', 'error_code': 'submission_uncertain'}
 
-    def worker(self, task_id, submission_slot=None):
+    def worker(self, task_id, submission_slot=None, *, progress_client_id=None):
         scope = self.scope(task_id)
         receipt = read_json(scope / 'receipt.json')
         finished = Event()
@@ -252,9 +261,11 @@ class OmniRunner:
                         protect('omni', task_id, task_id, instance)
                     self._set_state(scope, 'dispatching', prompt_id=task_id, service_instance_id=instance)
                     self.api.runtime.ticket(task_id)
+                    client_id = register(self.api.data / 'gateway/jobs.sqlite3', task_id, task_id,
+                                         instance, graph, client_id=progress_client_id)
                     dispatched = True
                     try:
-                        ack = self.client.request('/prompt', 'POST', {'prompt': graph, 'client_id': task_id, 'prompt_id': task_id}, timeout=12)
+                        ack = self.client.request('/prompt', 'POST', {'prompt': graph, 'client_id': client_id or task_id, 'prompt_id': task_id}, timeout=12)
                         if ack.get('prompt_id') != task_id or ack.get('node_errors'):
                             raise ValueError('ComfyUI acknowledgment does not identify the original task')
                         self._set_state(scope, 'submitted')
@@ -341,11 +352,13 @@ def main(runner_type=OmniRunner):
     parser.add_argument('--root', required=True)
     parser.add_argument('--base-url', required=True)
     parser.add_argument('--submission-fd', type=int)
+    parser.add_argument('--progress-client-id')
     parser.add_argument('task_id')
     args = parser.parse_args()
     slot = os.fdopen(args.submission_fd, 'ab') if args.submission_fd is not None else nullcontext()
     with slot:
-        runner_type(WorkflowAPI(args.root, base_url=args.base_url)).worker(args.task_id, slot)
+        runner_type(WorkflowAPI(args.root, base_url=args.base_url)).worker(args.task_id, slot,
+                                                                          progress_client_id=args.progress_client_id)
 
 
 if __name__ == '__main__':
