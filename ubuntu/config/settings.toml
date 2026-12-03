@@ -34,6 +34,23 @@ av_references_enabled = false
 max_total_image_pixels = 48_000_000
 # gpu_pci = "0000:03:00.0"
 
+[tts]
+# Optional Breeze 2 Q8 CPU lane on the same MCP endpoint; no GPU or ComfyUI.
+enabled = false
+# Only configure at deployment, after verifying audio.cpp --request-sequence.
+# cli_path = "/opt/breeze/bin/audiocpp_cli"
+# model_path = "/opt/breeze/models/breeze-tts-2-q8_0.gguf"
+# library_dirs = []     # Trusted loader paths for this subprocess only.
+# scratch_on_tmpfs = false  # Enable only when /dev/shm is a verified tmpfs.
+# threads = 4           # One synthesis process at a time.
+# max_pending = 8
+# max_text_chars = 2000
+# max_instruct_chars = 600
+# max_duration_seconds = 120
+# timeout_seconds = 600
+# retention_seconds = 86400
+# max_results = 32
+
 [service]
 comfy_dir = "~/workspace/ComfyUI"
 run_script = "run_comfyui.sh"

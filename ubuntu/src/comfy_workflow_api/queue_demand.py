@@ -1,4 +1,4 @@
-"""Read durable Bridge demand from the two queues without initializing either store."""
+"""Separate host sleep protection (all lanes) from GPU startup demand (GPU queues only)."""
 from contextlib import closing, contextmanager, ExitStack
 import sqlite3
 
@@ -39,10 +39,20 @@ def protects_work(data):
             ).fetchone():
                 return True
             native = stores.get('gateway')
-            return native is not None and native.execute(
+            if native is not None and native.execute(
                 """SELECT 1 FROM jobs WHERE state IN
                    ('queued','dispatching','submitted','running','collecting') LIMIT 1"""
-            ).fetchone() is not None
+            ).fetchone():
+                return True
+        # Written before CPU acceptance commits; removed after the last terminal
+        # commit. Do not query an optional speech database from the GPU monitor.
+        try:
+            (data / 'tts-jobs/work.pending').stat()
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        except PermissionError:
+            return True  # Cannot disprove active work; don't fail the GPU monitor.
+        return True
     except (OSError, sqlite3.Error) as exc:
         raise BackendUnavailable('Bridge task queues could not be inspected') from exc
 

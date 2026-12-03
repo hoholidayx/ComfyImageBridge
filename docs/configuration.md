@@ -22,6 +22,7 @@
 | `environment_monitor.gpu_pci` | 目标 AMD GPU 的完整 PCI 地址。H3 Omni 启用时沿用 `omni.gpu_pci`。独立生图部署可指定此项，缺省时使用配置中的 `omni.gpu_pci` 或唯一识别到的 AMD GPU。 |
 | `mcp.host` / `mcp.port` | 随包配置为 `lan:8787`，启动时选择已连接物理网卡上唯一的 RFC 1918 地址。也可显式指定私网或回环 IPv4。旧配置缺少 `host` 时沿用回环地址。[MCP 部署](mcp.md) |
 | `image_jobs.max_pending_tasks` | 8，MCP 与 OpenAI Images 共用队列允许的最大活跃任务数，取正整数。升级时可把原 `mcp.max_pending_tasks` 的值移到此处。加载时优先使用新键，其次读取原键。 |
+| `tts.enabled` | `false`。开启后同一 MCP 提供 Breeze 2 Q8 CPU 语音工具，不新增监听，不让语音触发 GPU 后端启动。[CPU TTS 配置与验收](tts.md) |
 | `openai_images.enabled` | `false`。设为 `true` 后，同一 Bridge 监听提供可信内网免密的模型列表和生图接口。 |
 | `openai_images.wait_timeout_seconds` | 120 秒，取 1–1200 的整数。控制 OpenAI Images 在受理任务后同步等待的时长。[OpenAI Images 接入](openai-images.md) |
 | `h3_image.enabled` | `false`。启用后，两个 MCP 传输及已启用的 OpenAI Images 公开 `minimax-h3-image`。原有配置可直接升级，默认模型是 Qwen。 |

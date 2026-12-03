@@ -1,6 +1,6 @@
-"""Dispatch durable Qwen and H3 jobs independently of client connections."""
+"""Run the GPU dispatcher and independent CPU audio lane beyond client lifetimes."""
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from functools import partial
 import os
 import signal
@@ -12,6 +12,7 @@ from ..operations.environment_monitor import EnvironmentMonitor, EnvironmentView
 from ..operations.maintenance.cleanup import automatic_cleanup
 from ..operations.process_identity import identity
 from ..queue_demand import startup_demand
+from ..workflows.tts.service import TTSJobs, create_lane, quiesce_unavailable
 from ..settings import bridge_base_url, load_settings, module_root
 from ..workflows.image_jobs.service import ImageJobs, worker_lock
 
@@ -44,6 +45,12 @@ def run_worker(root, stop):
         api = WorkflowAPI(root=root, base_url=base_url)
         images = image_queue(api)
         native = native_queue(api)
+        tts = create_lane(api)
+        control.tts_available = isinstance(tts, TTSJobs)
+        if tts is None:
+            # An explicit opt-out is a rollback. A *faulty* enabled configuration
+            # must not discard previously accepted jobs; restore it to resume.
+            quiesce_unavailable(api.data)
         from .dispatch import dispatch_tick
         tick = partial(dispatch_tick, images, native)
 
@@ -56,7 +63,7 @@ def run_worker(root, stop):
             with automatic_cleanup(api):
                 monitor = EnvironmentMonitor(api, identity(os.getpid()), pending)
                 control.record('stopping' if stop.is_set() else 'running')
-                with monitor.running():
+                with monitor.running(), (tts.running(stop) if control.tts_available else nullcontext()):
                     try:
                         yield
                     finally:

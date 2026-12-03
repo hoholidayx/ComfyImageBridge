@@ -49,7 +49,11 @@ class WorkerControl:
         self.command = [str(self.root/'.venv/bin/python'), '-m', 'comfy_workflow_api.gateway.worker',
                         '--root', str(self.root), '--config', str(self.config)]
         # The listener and synchronous HTTP route settings belong to the frontend.
-        worker_settings = {key: value for key, value in settings.items() if key not in ('mcp', 'openai_images')}
+        worker_settings = {key: value for key, value in settings.items() if key not in ('mcp', 'openai_images', 'tts')}
+        # A broken/changed optional speech config must not take healthy GPU protocols offline.
+        raw_tts = json.dumps(settings.get('tts'), sort_keys=True, default=str).encode()
+        self.tts_hash = hashlib.sha256(raw_tts).hexdigest()
+        self.tts_available = False
         self.config_hash = hashlib.sha256(json.dumps(worker_settings, sort_keys=True, default=str).encode()).hexdigest()
 
     def record(self, phase):
@@ -59,6 +63,7 @@ class WorkerControl:
             raise RuntimeError('Queue worker must be launched by its deployment manager')
         write_json(self.state_file, {'phase': phase, 'process': process, 'version': VERSION,
                                      'config_hash': self.config_hash, 'updated_at': now(),
+                                     'tts_hash': self.tts_hash if self.tts_available else None,
                                      'launch_command': [NOHUP, *self.command], 'log': str(self.log)})
 
     def status(self):
@@ -99,6 +104,12 @@ class WorkerControl:
     def ready(self):
         try:
             return self.status()['healthy']
+        except (OSError, ValueError):
+            return False
+
+    def tts_ready(self):
+        try:
+            return self.ready() and read_json(self.state_file).get('tts_hash') == self.tts_hash
         except (OSError, ValueError):
             return False
 

@@ -1,5 +1,10 @@
 # 变更记录
 
+## 0.15.0 · Breeze 2 CPU 配音
+
+- 在原 HTTP MCP 和 SSH stdio 加入 `tts_submit`、`tts_status`、`tts_result`。Breeze 使用独立 CPU 队列和持久 WAV，不等待或启动 ComfyUI；音色 ID 只登记，功能默认关闭。
+- 宿主从原始 MCP 取件，校验 WAV、摘要及会话回执，不把 Base64 投入模型上下文。新增按需加载的配音 Skill。[配音与接入](docs/tts.md)
+
 ## 0.14.2 · H3 Image 档位重放
 
 - MCP 重放原 H3 Image 任务时可省略 `preset`。Bridge 匹配原档位并沿用原任务和 seed。新任务省略档位仍默认 `quality`，显式改档或修改其他输入继续返回 `request_conflict`。

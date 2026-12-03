@@ -35,7 +35,7 @@ class _CheckHTTPHeaders:
 
 
 def create_app(jobs, *, host, port, run_worker=None, shared_worker=None, native_jobs=None, clients=None,
-               openai_images_wait=None):
+               openai_images_wait=None, tts=None):
     """Managed deployments attach to the same worker as the stdio frontends."""
     hosts = [f'{host}:{port}']
     if port == 80:
@@ -54,7 +54,10 @@ def create_app(jobs, *, host, port, run_worker=None, shared_worker=None, native_
         return JSONResponse({'status': 'ok' if healthy else 'unavailable', 'pid': os.getpid(), 'service': SERVICE},
                             status_code=200 if healthy else 503)
 
-    mcp_app = create_mcp_app(jobs, name=SERVICE, worker_ready=worker_ready, hosts=hosts, origins=origins)
+    # Standalone embedded image runners do not own the detached CPU lane.
+    # Never acknowledge a fresh speech task on the strength of an image thread alone.
+    mcp_app = create_mcp_app(jobs, name=SERVICE, worker_ready=worker_ready, hosts=hosts, origins=origins,
+                             tts=tts, tts_ready=getattr(shared_worker, 'tts_ready', lambda: False))
 
     @asynccontextmanager
     async def lifespan(_application):

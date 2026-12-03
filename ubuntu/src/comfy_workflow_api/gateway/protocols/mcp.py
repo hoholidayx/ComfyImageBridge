@@ -20,6 +20,7 @@ from ...workflows.image_jobs.request import (
     ImageJobError, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, MAX_IMAGE_TOTAL_BYTES,
 )
 from ...media_input import decode_pngs
+from ...workflows.tts.store import TTSError
 from ...version import VERSION
 from .mcp_slots import CallSlots
 
@@ -76,7 +77,7 @@ def _error(code, message, *, job=None):
     return _structured(data, error=True)
 
 
-def create_mcp_server(jobs, *, name, worker_ready):
+def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None):
     home = getattr(jobs, 'home', None)
     upload_slots = CallSlots(home, 'upload')
     generate_slots = CallSlots(home, 'generate')
@@ -173,6 +174,11 @@ def create_mcp_server(jobs, *, name, worker_ready):
                            model_schema(_GenerateArguments)),
     }
 
+    if tts is not None:
+        from .mcp_tts import tools_for
+        tools.update(tools_for(tts, tts_ready or worker_ready))
+        instructions += ' For CPU speech, submit verbatim dialogue and separate acting instructions using tts_submit.'
+
     async def list_tools(_, params):
         return types.ListToolsResult(tools=[
             types.Tool(name=name, description=description, input_schema=schema)
@@ -184,21 +190,23 @@ def create_mcp_server(jobs, *, name, worker_ready):
 
     async def call_tool(ctx, params):
         if params.name not in tools:
-            raise MCPError(code=types.INVALID_PARAMS, message='Unknown image tool')
+            if params.name in ('tts_submit', 'tts_status', 'tts_result'):
+                return _error('tts_disabled', 'Speech tools are disabled in this deployment')
+            raise MCPError(code=types.INVALID_PARAMS, message='Unknown tool')
         handler = tools[params.name][0]
         try:
             return await handler(ctx, params.arguments or {})
-        except ImageJobError as exc:
+        except (ImageJobError, TTSError) as exc:
             return _error(exc.code, str(exc))
         except ValidationError:
-            return _error('invalid_request', 'Arguments do not match the image tool schema')
+            return _error('invalid_request', 'Arguments do not match the tool schema')
 
     return Server(name, version=VERSION, instructions=instructions,
                   on_list_tools=list_tools, on_call_tool=call_tool, get_tool_input_schema=input_schema)
 
 
-def create_mcp_app(jobs, *, name, worker_ready, hosts, origins):
-    server = create_mcp_server(jobs, name=name, worker_ready=worker_ready)
+def create_mcp_app(jobs, *, name, worker_ready, hosts, origins, tts=None, tts_ready=None):
+    server = create_mcp_server(jobs, name=name, worker_ready=worker_ready, tts=tts, tts_ready=tts_ready)
     return server.streamable_http_app(
         streamable_http_path=MCP_PATH, json_response=True, stateless_http=True, max_request_body_size=MAX_HTTP_BODY,
         transport_security=TransportSecuritySettings(allowed_hosts=hosts, allowed_origins=origins),

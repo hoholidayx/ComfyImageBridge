@@ -10,6 +10,7 @@ from ..operations.bridge.worker_control import WorkerControl
 from ..settings import bridge_base_url, gateway_clients, load_settings, mcp_listen, module_root
 from .app import SERVICE, create_app
 from .worker import image_queue, native_queue
+from ..workflows.tts.service import create_lane
 
 
 def create_managed_app(root, base_url, *, host, port):
@@ -20,7 +21,7 @@ def create_managed_app(root, base_url, *, host, port):
     clients = gateway_clients(root, api.settings) if native is not None else None
     images = api.settings['openai_images']
     return create_app(image_queue(api), host=host, port=port, shared_worker=WorkerControl(root, api.settings),
-                      native_jobs=native, clients=clients,
+                      native_jobs=native, clients=clients, tts=create_lane(api),
                       openai_images_wait=images['wait_timeout_seconds'] if images['enabled'] else None)
 
 
@@ -31,7 +32,8 @@ async def serve_stdio(root, base_url):
     api = WorkflowAPI(root=root, base_url=base_url)
     control = WorkerControl(root, api.settings)
     await asyncio.to_thread(control.connect)
-    server = create_mcp_server(image_queue(api), name=SERVICE, worker_ready=control.ready)
+    server = create_mcp_server(image_queue(api), name=SERVICE, worker_ready=control.ready,
+                               tts=create_lane(api), tts_ready=control.tts_ready)
     await run_stdio(server)
 
 

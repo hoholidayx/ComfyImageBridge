@@ -4,6 +4,8 @@ Streamable HTTP 的 `/mcp` 与 Ubuntu 原生 stdio 提供同一组生图工具�
 
 H3 Omni 视频使用同一 Bridge 的 `/api/v1/jobs`。调用方需要独立的 Bearer 凭据，提交时保存 `Idempotency-Key`，断线后按原任务 ID 或 `request_key` 续查。图片、音频、视频参考的可用范围取决于该实例的版本与配置。[H3 原生任务接口](native-jobs.md)
 
+同一 MCP 入口可按实例启用 [Breeze CPU 语音工具](tts.md)。它们使用独立 CPU 队列，不要求 GPU 或 ComfyUI 就绪；旧配置默认仍只提供生图工具。
+
 ## Ubuntu 部署
 
 在 Ubuntu 上以管理现有 ComfyUI 的同一用户运行。保留完整 `ubuntu/` 部署目录、现有 `config/settings.toml` 和数据目录。新配置使用 `mcp.host = "lan"`。从回环部署升级时，先确认没有正在执行的任务，将现有配置中 `[mcp]` 的 `host` 改为 `"lan"` 或实际的可信内网 IPv4。MCP 管理脚本通过 Linux pidfd 确认被停止的进程。
