@@ -258,15 +258,21 @@ class OmniDimensionsTests(unittest.TestCase):
         ]
         self.open(mixed=True, limits=dimensions)
         for requested, actual in (('1920x1080', '1280x720'), ('2144x1206', '1280x720'),
-                                  ('1206x2144', '720x1280'), ('1500x1500', '768x768')):
+                                  ('1206x2144', '720x1280'), ('1500x1500', '768x768'),
+                                  ('576x1024', '576x1024'), ('1000x562', '1000x562'),
+                                  ('700x700', '700x700'), ('1001x563', '1000x562'), ('40x2', '40x32')):
             with self.subTest(requested=requested):
                 accepted = self.submit(requested, self.base_runner, self.request | {'resolution': requested})
                 self.assertEqual((accepted['requested_resolution'], accepted['actual_resolution']), (requested, actual))
+                self.assertEqual(accepted['warnings'], [] if requested == actual else [
+                    {'code': 'resolution_adjusted', 'from': requested, 'to': actual},
+                ])
         bounded = self.submit('extra-images', self.mixed_runner, self.mixed | {'resolution': '1280x720'})
-        self.assertEqual(bounded['actual_resolution'], '800x448')
+        self.assertEqual(bounded['actual_resolution'], '832x468')
         self.assertEqual(bounded['warnings'][0]['code'], 'resolution_adjusted')
         for resolution, delivery, render in (
             ('1280x720', (1280, 720), (1280, 704)), ('720x1280', (720, 1280), (704, 1280)),
+            ('1000x562', (1000, 562), (992, 544)),
         ):
             with self.subTest(resolution=resolution):
                 graph = compiler.compile_graph(str(uuid4()), '<Picture 1>', 3, 'first.png', None, resolution=resolution)
