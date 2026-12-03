@@ -110,6 +110,16 @@ Bridge 将参考视频末帧复制到下一个 H3 帧格，在交付片尾放置
 
 `[omni]` 下的 `retake_profiles = []` 为默认配置。每项含 `resolution`、`min_frames`、`max_frames`，表示在此尺寸已经实机验收的连续帧数范围；单点验收使用相同的上下限。该工作流通过共享 worker 的原生队列派发，沿用下方的幂等、GPU 占用与温控语义。旧首尾帧和混合参考工作流继续使用各自已发布的输入契约。
 
+2026-12-03，0.16.0 在 RX 7900 XTX 上为三个尺寸启用了 96–360 帧。下表列出实际生成并完整解码的样片，耗时包含调度和取片。显卡报告容量为 23.98 GiB，七条样片中观测到的最高显存占用为 23.78 GiB。
+
+| 输出尺寸 | 4 秒动作迁移或复刻 | 15 秒复刻 |
+| --- | --- | --- |
+| 768×448 | 124.6 秒 | 431.1 秒 |
+| 448×768 | 96.5 秒 | 433.1 秒 |
+| 576×576 | 86.4 秒 | 375.1 秒 |
+
+横屏另实测 129 帧，耗时 142.5 秒。Toonflow 正式画布生成了 120 帧的横屏片段，刷新后按原任务恢复。切换声音和回贴均由 NAS 的 FFmpeg 完成。
+
 ### 任务接口
 
 | 接口 | 响应 |
@@ -118,7 +128,7 @@ Bridge 将参考视频末帧复制到下一个 H3 帧格，在交付片尾放置
 | `GET /api/v1/jobs` | 返回 `items` 和 `next_cursor`。支持 `limit`、`cursor`，或按精确的 `request_key` 找回丢失受理响应的任务。 |
 | `GET /api/v1/jobs/{id}` | 返回已持久化状态，包括 `queued`、`dispatching`、`submitted`、`running`、`collecting`、`completed`、`failed`、`cancelled`、`unknown`。 |
 | `POST /api/v1/jobs/{id}/cancel` | 取消等待派发的任务，保留任务记录。已进入派发返回 409。 |
-| `GET /api/v1/jobs/{id}/result` | 取回 MP4 文件流。响应带 `X-Content-SHA256`，任务回执的 `result` 带字节数和哈希。 |
+| `GET /api/v1/jobs/{id}/result` | 取回 MP4 文件流。响应带 `X-Content-SHA256`，任务回执的 `result` 带字节数和哈希。服务端在每次取件前复核文件大小与 SHA-256，文件缺失或内容损坏时返回 `409 result_unavailable`。 |
 
 Bridge 按同一任务 ID 恢复。调用方断连后查询原 ID 或原幂等键。ComfyUI 明确拒绝校验时任务为 `failed/prompt_rejected`。提交状态不确定时观察原 prompt 的队列或历史，客户端可按原任务继续查。媒体转存和分镜归属由调用方处理。
 
