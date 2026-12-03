@@ -91,14 +91,16 @@ def prepare_omni_pngs(inputs, pixel_budget):
 
 
 def validate_references(prompt, count, *, has_video=False, has_audio=False):
-    if not 1 <= count <= max_references:
-        raise ValueError('H3 Omni Hybrid requires 1–9 ordered reference images')
+    if count > max_references:
+        raise ValueError(f'H3 Omni Hybrid supports at most {max_references} reference images')
+    if not count and not has_video:
+        raise ValueError('H3 Omni Hybrid requires a reference image or a reference video')
     pictures = {str(index) for index in range(1, count + 1)}
     if any(value.lstrip('0') not in pictures for value in re.findall(r'<Picture\s+(\d+)>', prompt, re.I)):
-        raise ValueError(f'H3 Omni Hybrid provides <Picture 1> through <Picture {count}>')
+        raise ValueError(f'H3 Omni Hybrid has {count} reference images for <Picture N>')
     if has_video or has_audio:
-        if count != 1:
-            raise ValueError('H3 Omni audio and video references require exactly one reference image')
+        if count > 1:
+            raise ValueError('H3 Omni audio and video references support at most one reference image')
         available = {'video': has_video, 'audio': has_audio}
         for kind, number in re.findall(r'<(Video|Audio)\s+(\d+)>', prompt, re.I):
             if not available[kind.lower()] or number.lstrip('0') != '1':
@@ -134,15 +136,13 @@ def normalize_guides(payload):
         raise ValueError('H3 Omni requires a prompt up to 8000 characters with at most <Picture 1>')
     normalized = {'prompt': prompt, **normalize_resolution(payload)}
     pictures = guide_images(payload)
+    if not pictures:
+        raise ValueError('H3 Omni requires a first frame or a last frame')
     return normalized, decode_pictures(pictures, max_source_bytes, max_source_bytes)
 
 
-def guide_images(payload, *, require_both=False):
-    images = {role: payload[key] for key, role in guide_fields.items() if key in payload}
-    if not images or (require_both and len(images) != 2):
-        raise ValueError('H3 Omni audio and video references require both frame guides' if require_both
-                         else 'H3 Omni requires a first frame or a last frame')
-    return images
+def guide_images(payload):
+    return {role: payload[key] for key, role in guide_fields.items() if key in payload}
 
 
 def decode_pictures(pictures, total_bytes, image_bytes):
@@ -153,12 +153,11 @@ def decode_pictures(pictures, total_bytes, image_bytes):
 
 
 def normalize_multiref(payload):
-    required = {'prompt', 'reference_images'}
-    optional = {'resolution', 'reference_videos', 'reference_audios', *guide_fields}
-    if not isinstance(payload, dict) or not required <= payload.keys() or payload.keys() - required - optional:
-        raise ValueError('Expected prompt, frame guides and reference_images')
+    fields = {'prompt', 'resolution', 'reference_images', 'reference_videos', 'reference_audios', *guide_fields}
+    if not isinstance(payload, dict) or 'prompt' not in payload or payload.keys() - fields:
+        raise ValueError('Expected prompt and H3 Omni reference inputs')
     prompt = payload['prompt']
-    references = payload['reference_images']
+    references = payload.get('reference_images', [])
     if not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= 8000:
         raise ValueError('H3 Omni Hybrid requires a prompt up to 8000 characters')
     if not isinstance(references, list):
@@ -167,7 +166,7 @@ def normalize_multiref(payload):
     video = decode_media_reference(payload.get('reference_videos', []), 'MP4', max_video_bytes)
     audio = decode_media_reference(payload.get('reference_audios', []), 'WAV', max_audio_bytes)
     validate_references(prompt, len(references), has_video=video is not None, has_audio=audio is not None)
-    pictures = guide_images(payload, require_both=video is not None or audio is not None)
+    pictures = guide_images(payload)
     pictures.update((f'reference_png_{index}', image) for index, image in enumerate(references))
     normalized = {'prompt': prompt, 'reference_count': len(references), **normalize_resolution(payload)}
     inputs = {}

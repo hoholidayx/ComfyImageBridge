@@ -14,17 +14,14 @@ workflow_id = 'h3-omni-multiref-hybrid-v1'
 
 def compile_graph(task_id, prompt, seed, first, last, references, resolution=default_resolution, *,
                   reference_video=None, reference_audio=None):
-    if first is None and last is None:
-        raise ValueError('H3 Omni requires a first frame or a last frame')
     has_video, has_audio = reference_video is not None, reference_audio is not None
-    if has_video or has_audio:
-        if first is None or last is None:
-            raise ValueError('H3 Omni audio and video references require both frame guides')
-        if parse_resolution(resolution) != default_dimensions:
-            raise ValueError(f'H3 Omni audio and video references require {default_resolution}')
+    if (has_video or has_audio) and parse_resolution(resolution) != default_dimensions:
+        raise ValueError(f'H3 Omni audio and video references require {default_resolution}')
     graph = compile_guided_graph(task_id, prompt, seed, first, last, references, resolution=resolution)
     validate_references(prompt, len(references), has_video=has_video, has_audio=has_audio)
     inputs = graph['136']['inputs']
+    if not references:
+        del graph['1000'], inputs['ref_images.ref_image_0']
     for index, path in enumerate(references):
         loader = str(1000 + index)
         graph[loader] = {'class_type': 'LoadImage', 'inputs': {'image': path}}
@@ -48,8 +45,8 @@ def attach_media(graph, reference_video, reference_audio):
 
 class OmniMultirefRunner(OmniRunner):
     workflow = workflow_id
-    compiler_revision = 3
-    previous_compiler_revisions = (1, 2)
+    compiler_revision = 4
+    previous_compiler_revisions = (1, 2, 3)
 
     def __init__(self, api):
         super().__init__(api)

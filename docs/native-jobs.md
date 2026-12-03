@@ -5,7 +5,7 @@
 | 工作流 | 输入 |
 | --- | --- |
 | `h3-omni-hybrid-v1` | 首帧、尾帧或两帧。提供的帧兼作 `<Picture 1>`，两帧齐全时由首帧承担。 |
-| `h3-omni-multiref-hybrid-v1` | 至少一个帧引导与 1–9 张有序参考图。附带音频或视频参考时，需要两端和一张参考图。 |
+| `h3-omni-multiref-hybrid-v1` | 1–9 张有序参考图，首帧和尾帧可选。启用音视频时，参考图或参考视频至少有一种。 |
 | `h3-omni-retake-v1` | 一张主体或中间参考图、一段完整选区视频、可选 WAV。通过独立的已验收档位启用。 |
 
 前两个工作流默认输出 768×448、124 帧、24 fps 的 MP4。通过 `input.resolution` 指定正整数宽高，例如 `576x1024`，分隔符可用 `x`、`X` 或 `×`。配置 `omni.image_profiles` 后，纯图任务可在同画幅的宽高与图片容量内保留自定义尺寸。成片最长边至多 1280 px。超出当前图片数对应的范围时等比缩小，奇数边向下对齐为偶数，短边最低为 32 px。调整后返回实际宽高及告警。
@@ -53,7 +53,7 @@ H3 派发后由 ComfyUI 管理执行队列，由 Bridge Monitor 提供任务温�
 
 ## 请求与恢复
 
-所有原生请求使用 `Authorization: Bearer …`。提交还需 `Idempotency-Key`，为不超过 128 字符的字母、数字、点、下划线或短横线。以下 JSON 提交一个混合参考任务。仅使用帧引导时，工作流填 `h3-omni-hybrid-v1`，输入包含 `prompt` 和至少一个帧字段 `first_frame` 或 `last_frame`，也可指定 `resolution`。
+所有原生请求使用 `Authorization: Bearer …`。提交还需 `Idempotency-Key`，为不超过 128 字符的字母、数字、点、下划线或短横线。以下 JSON 使用一张参考图生成视频。仅使用帧引导时，工作流填 `h3-omni-hybrid-v1`，输入包含 `prompt` 和至少一个帧字段 `first_frame` 或 `last_frame`，也可指定 `resolution`。
 
 ```json
 {
@@ -61,8 +61,6 @@ H3 派发后由 ComfyUI 管理执行队列，由 Bridge Monitor 提供任务温�
   "input": {
     "prompt": "The cube in <Picture 1> moves across a white surface.",
     "resolution": "832x480",
-    "first_frame": "<PNG Base64>",
-    "last_frame": "<PNG Base64>",
     "reference_images": ["<PNG Base64>"]
   }
 }
@@ -72,11 +70,11 @@ H3 派发后由 ComfyUI 管理执行队列，由 Bridge Monitor 提供任务温�
 
 ### 音视频参考
 
-沿用混合参考工作流。在 `input` 中加入 `reference_videos`、`reference_audios` 中的一项或两项。两者均为 Base64 文件字符串数组，空数组等同省略。带音频或视频时，提交首尾帧和一张参考图，输出使用默认 768×448。
+沿用混合参考工作流。在 `input` 中加入 `reference_videos`、`reference_audios` 中的一项或两项。两者均为 Base64 文件字符串数组，空数组等同省略。参考图和参考视频至少提供一种，首尾帧可选，输出使用默认 768×448。
 
 | 字段 | 文件限制 | 提示词标签 |
 | --- | --- | --- |
-| `reference_images` | 一张 PNG | `<Picture 1>` |
+| `reference_images` | 最多一张 PNG，已有参考视频时可省略 | `<Picture 1>` |
 | `reference_videos` | 最多一段无声 H.264 MP4，yuv420p，单一视频流。恒定 24 fps，48–90 帧，最大 384×224、4 MiB | `<Video 1>` |
 | `reference_audios` | 最多一段 32 kHz、16 位 PCM WAV，单声道或双声道。2–4.2 秒，最大 1 MiB | `<Audio 1>` |
 

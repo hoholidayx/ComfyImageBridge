@@ -247,8 +247,26 @@ class OmniDimensionsTests(unittest.TestCase):
                     self.assertEqual([(item['frame_idx'], item['positive']) for item in guides], [(frame_index, ['136', 0])])
                     self.assertEqual(graph['1000']['inputs']['image'],
                                      f"{'reference_png_0' if runner is self.mixed_runner else role}.png")
-            self.assert_job_error(400, 'invalid_request', 'missing-both', runner,
-                                  {key: value for key, value in request.items() if key not in ('first_frame', 'last_frame')})
+        self.assert_job_error(400, 'invalid_request', 'missing-both', self.base_runner, {'prompt': '<Picture 1>'})
+
+    def test_reference_images_without_frame_guides(self):
+        self.open(mixed=True)
+        for count in (1, 3, 9):
+            with self.subTest(count=count):
+                request = {'prompt': f'Use <Picture {count}>', 'reference_images': (self.images * 3)[:count]}
+                accepted = self.submit(f'reference-only-{count}', self.mixed_runner, request)
+                self.assertEqual(accepted['state'], 'queued')
+                payload, inputs = self.mixed_runner.normalize(request)
+                names = {role: f'input/{role}.png' for role in inputs}
+                graph = self.mixed_runner.compile_task({'task_id': accepted['task_id'], 'seed': 1}, payload, names)
+                self.assertFalse({'1090', '1091', '1100', '1101'} & graph.keys())
+                self.assertEqual(graph['126']['inputs']['conditioning'], ['136', 0])
+                self.assertEqual(list(inputs), [f'reference_png_{index}' for index in range(count)])
+                for index, role in enumerate(inputs):
+                    self.assertEqual(inputs[role], base64.b64decode(request['reference_images'][index]))
+                    self.assertEqual(graph['136']['inputs'][f'ref_images.ref_image_{index}'], [str(1000 + index), 0])
+                    self.assertEqual(graph[str(1000 + index)]['inputs']['image'], names[role])
+        self.assert_job_error(400, 'invalid_request', 'no-reference', self.mixed_runner, {'prompt': 'No references'})
 
     def test_image_profiles_fit_bounds_and_preserve_orientation(self):
         self.api.settings['omni']['image_profiles'] = [
@@ -328,6 +346,16 @@ class OmniDimensionsTests(unittest.TestCase):
                 inputs.normalize_multiref(payload)
         self.assertEqual(inputs.normalize_multiref(self.mixed), inputs.normalize_multiref(
             self.mixed | {'reference_audios': [], 'reference_videos': []}))
+        with self.assertRaisesRegex(ValueError, 'reference image or a reference video'):
+            inputs.normalize_multiref({'prompt': '<Audio 1>', 'reference_audios': payload['reference_audios']})
+        for refs, expected in (
+            ({'reference_images': self.images[:1], 'reference_audios': payload['reference_audios']},
+             {'reference_png_0', 'reference_wav'}),
+            ({'reference_videos': payload['reference_videos'], 'reference_audios': payload['reference_audios']},
+             {'reference_mp4', 'reference_wav'}),
+        ):
+            _, files = inputs.normalize_multiref({'prompt': 'Follow the references', **refs})
+            self.assertEqual(set(files), expected)
 
     def test_audio_video_and_mixed_graphs_share_the_same_hybrid_path(self):
         task_id = str(uuid4())
@@ -353,9 +381,13 @@ class OmniDimensionsTests(unittest.TestCase):
                 self.assertEqual(base, graph)
         with self.assertRaises(ValueError):
             compile_graph(*args, reference_video='../motion.mp4')
-        with self.assertRaisesRegex(ValueError, 'both frame guides'):
-            compile_graph(task_id, '<Picture 1>', 7, 'input/first.png', None, ['input/ref.png'],
-                          reference_audio='input/voice.wav')
+        graph = compile_graph(task_id, '<Video 1> <Audio 1>', 7, None, None, [], reference_video='input/motion.mp4',
+                              reference_audio='input/voice.wav')
+        self.assertFalse({'1000', '1090', '1091', '1100', '1101'} & graph.keys())
+        self.assertNotIn('ref_images.ref_image_0', graph['136']['inputs'])
+        self.assertEqual(graph['136']['inputs']['ref_videos.ref_video_0'], ['1121', 0])
+        self.assertEqual(graph['136']['inputs']['ref_audios.ref_audio_0'], ['1130', 0])
+        self.assertEqual(graph['126']['inputs']['conditioning'], ['136', 0])
         with self.assertRaisesRegex(ValueError, 'require 768x448'):
             compile_graph(*args, resolution='784x464', reference_video='input/motion.mp4')
 
