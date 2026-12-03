@@ -27,10 +27,11 @@ def native_queue(api):
         return None
     from .native.jobs import Jobs
     from ..workflows.h3_omni.multiref import OmniMultirefRunner
+    from ..workflows.h3_omni.retake import RetakeRunner
     from ..workflows.h3_omni.runner import OmniRunner
 
     wait = api.settings['wait_timeout'] if api.settings['environment_monitor']['auto_start'] else None
-    return Jobs(api.data, [OmniRunner(api), OmniMultirefRunner(api)], api.settings['gateway']['max_pending_tasks'],
+    return Jobs(api.data, [OmniRunner(api), OmniMultirefRunner(api), RetakeRunner(api)], api.settings['gateway']['max_pending_tasks'],
                 environment=EnvironmentView(api.data), environment_timeout=wait,
                 thermal_timeout=api.settings['wait_timeout'],
                 accepting=getattr(api.runtime, 'accepting', api.runtime.fetching))

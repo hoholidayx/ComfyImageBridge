@@ -94,6 +94,19 @@ def load_settings(root):
     for key in ('multiref_enabled', 'av_references_enabled'):
         if type(omni.setdefault(key, False)) is not bool:
             raise ValueError(f'omni.{key} must be a boolean')
+    from .workflows.h3_omni.compiler import parse_resolution
+    profiles = omni.get('retake_profiles', [])
+    if not isinstance(profiles, list):
+        raise ValueError('omni.retake_profiles must be a list of verified resolution and frame ranges')
+    for profile in profiles:
+        if not isinstance(profile, dict) or profile.keys() != {'resolution', 'min_frames', 'max_frames'}:
+            raise ValueError('Each retake profile requires resolution, min_frames and max_frames')
+        width, height = parse_resolution(profile['resolution'])
+        if (min(width, height) < 32 or max(width, height) > 8192 or width % 32 or height % 32
+                or type(profile['min_frames']) is not int or type(profile['max_frames']) is not int
+                or not 96 <= profile['min_frames'] <= profile['max_frames'] <= 360):
+            raise ValueError('Retake profiles require 32-pixel dimensions and a verified range within 96–360 frames')
+        profile['resolution'] = f'{width}x{height}'
     image_budget = omni.setdefault('max_total_image_pixels', max_total_image_pixels)
     if type(image_budget) is not int or not 1 <= image_budget <= max_total_image_pixels:
         raise ValueError(f'omni.max_total_image_pixels must be an integer from 1 to {max_total_image_pixels}')

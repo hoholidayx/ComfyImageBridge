@@ -124,7 +124,7 @@ def check_live(client, graph):
             if spec is None:
                 raise ValueError(f'{node_type}.{key} is unavailable')
             kind = spec[0]
-            if node_type == 'MiniMaxH3ReferenceToVideo' and key in ('width', 'height'):
+            if node_type == 'MiniMaxH3ReferenceToVideo' and key in ('width', 'height', 'length'):
                 bounds = spec[1] if len(spec) > 1 else {}
                 if (kind != 'INT' or type(value) is not int or not isinstance(bounds, dict)
                         or value < bounds.get('min', value) or value > bounds.get('max', value)):

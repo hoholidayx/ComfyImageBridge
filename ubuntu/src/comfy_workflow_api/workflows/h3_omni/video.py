@@ -6,8 +6,9 @@ import subprocess
 import sys
 
 
-def inspect_with_pyav(path, width=768, height=448, *, require_audio=False):
+def inspect_with_pyav(path, width=768, height=448, *, require_audio=False, frames=None):
     """Private subprocess entry point, using the existing ComfyUI Python environment."""
+    expected = 124 if frames is None else frames
     try:
         import av
     except (ImportError, OSError):
@@ -25,23 +26,26 @@ def inspect_with_pyav(path, width=768, height=448, *, require_audio=False):
                     return 65
                 streams.append(video.streams.audio[0])
             count = 0
-            has_audio = False
+            samples = 0
             for frame in video.decode(*streams):
                 if isinstance(frame, av.AudioFrame):
                     if frame.sample_rate != 32000 or len(frame.layout.channels) != 2:
                         return 65
-                    has_audio = has_audio or frame.samples > 0
+                    samples += frame.samples
                     continue
                 count += 1
-                if count > 124 or (frame.width, frame.height) != (width, height):
+                if count > expected or (frame.width, frame.height) != (width, height):
                     return 65
-            return 0 if count == 124 and (has_audio or not require_audio) else 65
+            if require_audio and (not samples or (frames is not None and abs(samples - frames * 32000 / 24) > 1024)):
+                return 65
+            return 0 if count == expected else 65
     except Exception:
         return 65
 
 
-def verify_mp4(path, comfy_python, width=768, height=448, *, require_audio=False):
-    invalid = f'H3 Omni output must be a decodable {width}×{height}, 124-frame MP4 at 24 fps'
+def verify_mp4(path, comfy_python, width=768, height=448, *, require_audio=False, frames=None):
+    expected = 124 if frames is None else frames
+    invalid = f'H3 Omni output must be a decodable {width}×{height}, {expected}-frame MP4 at 24 fps'
     if require_audio:
         invalid += ' with decodable 32 kHz stereo audio'
     probe = ['ffprobe', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-count_frames']
@@ -52,10 +56,13 @@ def verify_mp4(path, comfy_python, width=768, height=448, *, require_audio=False
 
     try:
         s = stream('V:0', 'width,height,avg_frame_rate,nb_read_frames')
-        if (s['width'], s['height'], s['avg_frame_rate'], s['nb_read_frames']) != (width, height, '24/1', '124'):
+        if (s['width'], s['height'], s['avg_frame_rate'], s['nb_read_frames']) != (width, height, '24/1', str(expected)):
             raise ValueError(invalid)
         if require_audio:
-            audio = stream('a:0', 'sample_rate,channels,nb_read_frames')
+            audio = stream('a:0', 'sample_rate,channels,nb_read_frames,duration,start_time')
+            if frames is not None and (abs(float(audio['duration']) - frames / 24) > 1024 / 32000
+                                       or abs(float(audio['start_time'])) > 1024 / 32000):
+                raise ValueError(invalid)
             if audio['sample_rate'] != '32000' or audio['channels'] != 2 or int(audio['nb_read_frames']) < 1:
                 raise ValueError(invalid)
         return
@@ -66,6 +73,8 @@ def verify_mp4(path, comfy_python, width=768, height=448, *, require_audio=False
     command = [comfy_python, '-I', '-B', Path(__file__).resolve(), '--inspect-mp4', path, str(width), str(height)]
     if require_audio:
         command.append('--require-audio')
+    if frames is not None:
+        command.extend(['--frames', str(frames)])
     try:
         probe = subprocess.run(command, timeout=90, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL)
@@ -83,11 +92,12 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--inspect-mp4', type=Path, required=True)
     parser.add_argument('--require-audio', action='store_true')
+    parser.add_argument('--frames', type=int)
     parser.add_argument('dimensions', type=int, nargs='*', metavar='PIXELS')
     args = parser.parse_args()
     if len(args.dimensions) not in (0, 2) or any(value < 1 for value in args.dimensions):
         parser.error('Provide both positive dimensions or omit them for the legacy defaults')
-    return inspect_with_pyav(args.inspect_mp4, *args.dimensions, require_audio=args.require_audio)
+    return inspect_with_pyav(args.inspect_mp4, *args.dimensions, require_audio=args.require_audio, frames=args.frames)
 
 
 if __name__ == "__main__":

@@ -26,6 +26,12 @@ def compile_graph(task_id, prompt, seed, first, last, references, resolution=def
         loader = str(1000 + index)
         graph[loader] = {'class_type': 'LoadImage', 'inputs': {'image': path}}
         inputs[f'ref_images.ref_image_{index}'] = [loader, 0]
+    attach_media(graph, reference_video, reference_audio)
+    return graph
+
+
+def attach_media(graph, reference_video, reference_audio):
+    inputs = graph['136']['inputs']
     if reference_video is not None:
         validate_input_path(reference_video, '.mp4')
         graph['1120'] = {'class_type': 'LoadVideo', 'inputs': {'file': reference_video}}
@@ -35,7 +41,6 @@ def compile_graph(task_id, prompt, seed, first, last, references, resolution=def
         validate_input_path(reference_audio, '.wav')
         graph['1130'] = {'class_type': 'LoadAudio', 'inputs': {'audio': reference_audio}}
         inputs['ref_audios.ref_audio_0'] = ['1130', 0]
-    return graph
 
 
 class OmniMultirefRunner(OmniRunner):

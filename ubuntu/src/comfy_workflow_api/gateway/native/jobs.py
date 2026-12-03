@@ -71,8 +71,10 @@ class Jobs:
         try:
             with self.accepting(task_id):
                 self._check_admission(runner, normalized)
-                validate = getattr(runner, 'validate_inputs', None)
+                validate = getattr(runner, 'validate_submission', None)
                 if validate is not None:
+                    validate(normalized, inputs)
+                elif (validate := getattr(runner, 'validate_inputs', None)) is not None:
                     validate(inputs)
                 if self.environment is not None:
                     self.environment.require_gpu_available()

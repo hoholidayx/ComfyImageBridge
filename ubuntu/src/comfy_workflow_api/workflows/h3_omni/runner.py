@@ -158,6 +158,7 @@ class OmniRunner:
             'width': graph['136']['inputs']['width'],
             'height': graph['136']['inputs']['height'],
             'require_audio': bool(reference_extensions.keys() & inputs.keys()),
+            **({'frames': payload['target_frames']} if 'target_frames' in payload else {}),
         })
 
     def _set_state(self, scope, state, error=None, **fields):
@@ -327,7 +328,7 @@ class OmniRunner:
                 width = receipt.get('width', default_dimensions[0])
                 height = receipt.get('height', default_dimensions[1])
                 verify_mp4(temporary, comfy_dir / '.venv/bin/python', width, height,
-                           require_audio=receipt.get('require_audio', False))
+                           require_audio=receipt.get('require_audio', False), frames=receipt.get('frames'))
                 os.replace(temporary, result)
             finally:
                 temporary.unlink(missing_ok=True)
