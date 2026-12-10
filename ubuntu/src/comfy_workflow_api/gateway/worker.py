@@ -22,23 +22,13 @@ from ..workflows.image_jobs.service import ImageJobs, worker_lock
 
 
 def image_queue(api):
-    return ImageJobs(api, environment=EnvironmentView(api.data),
-                     wait_for_environment=api.settings['environment_monitor']['auto_start'])
+    from ..shared.queues import image_queue as build
+    return build(api, EnvironmentView(api.data))
 
 
 def native_queue(api):
-    if not api.settings['omni']['enabled']:
-        return None
-    from .native.jobs import Jobs
-    from ..workflows.h3_omni.multiref import OmniMultirefRunner
-    from ..workflows.h3_omni.retake import RetakeRunner
-    from ..workflows.h3_omni.runner import OmniRunner
-
-    wait = api.settings['wait_timeout'] if api.settings['environment_monitor']['auto_start'] else None
-    return Jobs(api.data, [OmniRunner(api), OmniMultirefRunner(api), RetakeRunner(api)], api.settings['gateway']['max_pending_tasks'],
-                environment=EnvironmentView(api.data), environment_timeout=wait,
-                thermal_timeout=api.settings['wait_timeout'],
-                accepting=getattr(api.runtime, 'accepting', api.runtime.fetching))
+    from ..shared.queues import native_queue as build
+    return build(api, EnvironmentView(api.data))
 
 
 def run_worker(root, stop):

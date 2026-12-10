@@ -1,7 +1,6 @@
 """Local guarded executor shared by the versioned H3 Omni workflows."""
 import argparse
 from contextlib import nullcontext
-import fcntl
 from hashlib import file_digest, sha256
 import json
 from math import log
@@ -18,8 +17,7 @@ from urllib.parse import urlencode
 from ...api import WorkflowAPI
 from ...backend import BackendUnavailable, ExternalGpuBusy, ThermalPaused, WorkflowRejected
 from ...client import APIError
-from ...operations.environment_monitor import EnvironmentView
-from ...operations.hardware.task_resources import TaskResources
+from ...platforms.locks import flock, LOCK_EX, LOCK_NB
 from ...settings import service_paths
 from ...storage import is_job_id, read_json, write_json
 from ...task_diagnostics import THERMAL_STOP, thermal_interruption
@@ -48,15 +46,16 @@ def queue_ids(queue, key):
 
 
 def write_video(scope, data):
-    with tempfile.NamedTemporaryFile(dir=scope, suffix='.mp4', delete=False) as stream:
-        temporary = Path(stream.name)
-        try:
+    stream = tempfile.NamedTemporaryFile(dir=scope, suffix='.mp4', delete=False)
+    temporary = Path(stream.name)
+    try:
+        with stream:
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        except BaseException:
-            temporary.unlink(missing_ok=True)
-            raise
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
     return temporary
 
 
@@ -68,7 +67,11 @@ class OmniRunner:
     def __init__(self, api):
         self.api = api
         self.client = api.client
-        self.environment = EnvironmentView(api.data)
+        self.windows = os.name == 'nt'
+        self.environment = None
+        if not self.windows:
+            from ...operations.environment_monitor import EnvironmentView
+            self.environment = EnvironmentView(api.data)
         self.home = api.data / 'omni-runs'
         self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
         snapshot_hash = snapshot()[0]['snapshot_sha256']
@@ -88,7 +91,7 @@ class OmniRunner:
                                          for h in heights if h >= 32 and h % 16 == 0)
         self.image_capacities.update(self.image_profiles)
         self.image_pixel_budget = config.get('max_total_image_pixels', max_total_image_pixels)
-        self.pci = Path('/sys/bus/pci/devices') / config['gpu_pci']
+        self.pci = None if self.windows else Path('/sys/bus/pci/devices') / config['gpu_pci']
         self.progress_feed = None
 
     @staticmethod
@@ -184,8 +187,12 @@ class OmniRunner:
         return compile_graph(job['task_id'], payload['prompt'], job['seed'], paths.get('first_png'), paths.get('last_png'),
                              resolution=payload.get('resolution', default_resolution))
 
+    def _require_dispatch(self):
+        if self.environment is not None:
+            self.environment.require_dispatch()
+
     def _require_ready(self):
-        self.environment.require_dispatch()
+        self._require_dispatch()
         self.api.runtime.require_ready(None)
 
     def start(self, job, payload, inputs, slot):
@@ -195,9 +202,11 @@ class OmniRunner:
         self._require_ready()
         if not staged:
             self._stage(scope, job, payload, inputs)
-        with (scope / 'worker.lock').open('ab') as owner:
+        owner = (scope / 'worker.lock').open('ab')
+        handed_off = False
+        try:
             try:
-                fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                flock(owner, LOCK_EX | LOCK_NB)
             except BlockingIOError as exc:
                 raise BackendUnavailable('The previous Omni dispatch is still exiting') from exc
             if staged:
@@ -206,14 +215,23 @@ class OmniRunner:
                     raise ValueError('Omni already has a dispatch record')
                 self._set_state(scope, 'staged')
             try:
-                progress = ['--progress-client-id', self.progress_feed.arm()] if self.progress_feed else []
-                subprocess.Popen([sys.executable, '-m', type(self).__module__, '--root', str(self.api.root), *progress,
-                                  '--base-url', self.client.base_url, '--submission-fd', str(slot.fileno()), task_id],
-                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                 start_new_session=True, pass_fds=(slot.fileno(), owner.fileno()))
-            except OSError:
+                progress_client_id = self.progress_feed.arm() if self.progress_feed else None
+                if self.windows:
+                    from ...platforms.windows_omni import start_guarded_worker
+                    start_guarded_worker(self.worker, task_id, owner, progress_client_id)
+                    handed_off = True
+                else:
+                    progress = ['--progress-client-id', progress_client_id] if self.progress_feed else []
+                    subprocess.Popen([sys.executable, '-m', type(self).__module__, '--root', str(self.api.root), *progress,
+                                      '--base-url', self.client.base_url, '--submission-fd', str(slot.fileno()), task_id],
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                     start_new_session=True, pass_fds=(slot.fileno(), owner.fileno()))
+            except (OSError, RuntimeError):
                 self._set_state(scope, 'failed', 'worker_unavailable')
                 raise
+        finally:
+            if not handed_off:
+                owner.close()
 
     def _stage(self, scope, job, payload, inputs):
         task_id = job['task_id']
@@ -244,6 +262,10 @@ class OmniRunner:
         write_json(scope / 'receipt.json', receipt)
         return receipt
 
+    def _comfy_path(self, path):
+        # ComfyUI uses native separators when reporting some saved paths.
+        return path.replace('\\', '/') if self.windows and isinstance(path, str) else path
+
     def _upload_inputs(self, scope, task_id, filenames):
         folder = f'{input_namespace}/{task_id}'
         for name in dict.fromkeys(filenames):
@@ -259,7 +281,7 @@ class OmniRunner:
                 path = self.client.upload(source, task_id, digest, namespace=input_namespace)
             else:
                 path = self.client.upload_media(data, task_id, name, namespace=input_namespace)
-            if path != f'{folder}/{name}':
+            if self._comfy_path(path) != f'{folder}/{name}':
                 raise ValueError('Unexpected ComfyUI upload receipt')
             query = urlencode(dict(filename=name, subfolder=folder, type='input'))
             uploaded = self.client.request('/view?' + query, binary=True, max_bytes=len(data))
@@ -279,7 +301,7 @@ class OmniRunner:
                 output = item.get('outputs', {}).get('92', {})
                 folder = f'{output_namespace}/{task_id}'
                 files = {entry['filename'] for key in ('images', 'videos', 'gifs') for entry in output.get(key, [])
-                         if isinstance(entry, dict) and entry.get('subfolder') == folder and entry.get('type') == 'output'
+                         if isinstance(entry, dict) and self._comfy_path(entry.get('subfolder')) == folder and entry.get('type') == 'output'
                          and re.fullmatch(r'clip_[\w-]+\.mp4', str(entry.get('filename')), re.ASCII)}
                 if len(files) != 1:
                     return self._set_state(scope, 'failed', 'result_invalid')
@@ -301,7 +323,12 @@ class OmniRunner:
         scope = self.scope(task_id)
         receipt = read_json(scope / 'receipt.json')
         finished = Event()
-        resources = TaskResources(self.pci)
+        if self.windows:
+            from ...platforms.windows_omni import NoTaskResources
+            resources = NoTaskResources()
+        else:
+            from ...operations.hardware.task_resources import TaskResources
+            resources = TaskResources(self.pci)
 
         def observe_resources():
             while not finished.is_set():
@@ -324,7 +351,7 @@ class OmniRunner:
                     self._upload_inputs(scope, task_id, receipt['inputs'])
                     self._require_ready()
                     resources.sample(before_submit=True)
-                    self.environment.require_dispatch()
+                    self._require_dispatch()
                     protect = getattr(self.api.runtime, 'protect_prompt', None)
                     if protect is not None:
                         protect('omni', task_id, task_id, instance)
@@ -349,7 +376,7 @@ class OmniRunner:
                     state = self._poll(scope, task_id)
                     if state['state'] in ('failed', 'collecting'):
                         break
-                    if state['state'] == 'running' and sampler.ident is None:
+                    if state['state'] == 'running' and not self.windows and sampler.ident is None:
                         sampler.start()
                     if state['state'] in ('running', 'submitted'):
                         absent_since = time.monotonic()
@@ -383,7 +410,7 @@ class OmniRunner:
             return receipt
         with (scope / 'worker.lock').open('ab') as owner:
             try:
-                fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                flock(owner, LOCK_EX | LOCK_NB)
             except BlockingIOError:
                 return receipt
             return self._recover(scope, task_id)
@@ -404,11 +431,16 @@ class OmniRunner:
                 raise ValueError('ComfyUI did not return an MP4')
             temporary = write_video(scope, data)
             try:
-                comfy_dir, _, _ = service_paths(self.api.root, self.api.settings)
                 width = receipt.get('width', default_dimensions[0])
                 height = receipt.get('height', default_dimensions[1])
-                verify_mp4(temporary, comfy_dir / '.venv/bin/python', width, height,
-                           require_audio=receipt.get('require_audio', False), frames=receipt.get('frames'))
+                options = {'require_audio': receipt.get('require_audio', False), 'frames': receipt.get('frames')}
+                if self.windows:
+                    options['ffprobe'] = self.api.settings['omni'].get('ffprobe_path', 'ffprobe.exe')
+                    comfy_python = None
+                else:
+                    comfy_dir, _, _ = service_paths(self.api.root, self.api.settings)
+                    comfy_python = comfy_dir / '.venv/bin/python'
+                verify_mp4(temporary, comfy_python, width, height, **options)
                 os.replace(temporary, result)
             finally:
                 temporary.unlink(missing_ok=True)

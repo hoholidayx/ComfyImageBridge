@@ -76,7 +76,7 @@ class WorkflowRuns(BackendContext):
     def _save(self, directory, state, message):
         state["updated_at"] = now()
         write_json(directory / "task.json", state)
-        with (directory / "task.log").open("a") as stream:
+        with (directory / "task.log").open("a", encoding="utf-8") as stream:
             stream.write(json.dumps({"time": now(), "state": state["state"], "message": message}, ensure_ascii=False) + "\n")
 
     def submit(self, workflow, request, request_dir=None, *, task_id=None, readiness=None, before_prompt=None, check_dispatch=None,

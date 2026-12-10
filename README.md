@@ -6,6 +6,8 @@ Ubuntu 部署包包含网关、工作流 SDK / CLI、Qwen UNI、H3 Image 和 H3 
 
 Ubuntu 使用自己的 Python 3.12 环境和 `uv.lock`。MCP 是可选依赖，工作流 SDK / CLI 仍可单独运行。ComfyUI、模型和受保护的 GPU 依赖由原有环境和 `run_comfyui.sh` 管理。
 
+Windows 原生最小部署放在 E 盘，复用同一套工作流并连接现有 ComfyUI；不安装第二套 GPU 环境。见 [Windows 安装、接口及实测](windows/README.md)。
+
 ## 接入
 
 内网客户端连接 `http://<Ubuntu 内网地址>:<端口>/mcp`。Ubuntu 上的宿主也可用 `comfy-image-mcp --transport stdio --root <部署目录>` 启动原生 stdio。两种传输共用后台 worker 和任务 ID。用 `image_generate` 在一次调用中取回 PNG，或用 `image_submit` 提交，再用 `image_status` 和 `image_result` 续查。两种方式均支持文生图和有序参考图编辑。省略 `model` 使用 `qwen-image-2.1`，最多 10 张参考图。启用 `minimax-h3-image` 后可显式选择，参考图数量和编码像素受实例配置限制。OpenAI SDK 可通过 `GET /v1/models` 发现模型，MCP 可查看提交工具的 `model` 枚举。

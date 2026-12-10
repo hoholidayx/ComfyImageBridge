@@ -51,7 +51,7 @@ class RetakeRunner(OmniRunner):
     def __init__(self, api):
         super().__init__(api)
         self.compatible_versions = (self.version,)
-        self.profiles = api.settings['omni'].get('retake_profiles', [])
+        self.profiles = [] if self.windows else api.settings['omni'].get('retake_profiles', [])
 
     def check_admission(self, payload):
         if not self.profiles:

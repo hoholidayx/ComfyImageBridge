@@ -1,0 +1,51 @@
+# Windows 原生最小接入
+
+Bridge 用自己的 CPython 3.12 环境连接**已经运行**的本机 ComfyUI。不需要 WSL、管理员、Torch 或第二套模型。默认只监听 `127.0.0.1:8787`，后端为 `127.0.0.1:8188`。不修改 ComfyUI、GPU 驱动、防火墙、开机自启或 Pi/Orca 客户端。
+
+## 目录与分工
+
+- 把项目检出/发布到 `E:\ComfyBridge\app`（须含 `ubuntu/src`、`ubuntu/workflows`、`ubuntu/pyproject.toml`、`ubuntu/uv.lock` 和 `windows/`）。
+- `config\windows.toml` 是本机配置；`data\` 保存队列、回执和用于取件的结果；`secrets\local.token` 是原生视频 API 的凭据，不入 Git。服务日志在 `logs\bridge.log`。图片、视频烟测的导出目录可单独指定为 `F:\tmp\comfybridge-smoke`。
+- Linux 与 Windows 都调用同一个 Python 包的 `shared.queues`、工作流编译器、版本化快照、SQLite 任务队列、HTTP/MCP 协议和结果验证。Python 包留在历史目录 `ubuntu/src`，以兼容可独立部署的旧 Ubuntu checkout；Windows **不执行** Ubuntu 部署脚本或服务管理器。
+- Ubuntu 部署不变，继续使用原有 GPU、温控、睡眠与队列管理。Windows 只复用已有后端；不提供 Comfy 自动启停、热保护、硬件统计、休眠恢复、Breeze CPU TTS、原生 stdio、Omni 音视频参考或 retake。Windows 仍受系统和驱动本身的硬件保护。结果不会因请求中途失联而自动重新提交。
+
+## 安装、验证与启停
+
+独立 Python 3.12 与 uv 的绝对路径按本机填写。安装脚本只写专用 Bridge 目录，使用同一份 `uv.lock`；不替换现有配置、令牌或 Comfy 的解释器。不要把共享目录/磁盘根传给安装脚本。脚本会限制该专用目录权限为本用户、SYSTEM 与本机 Administrators。
+
+```powershell
+cd E:\ComfyBridge\app\windows
+.\install.ps1 -Python 'C:\Path\to\Python312\python.exe' -Uv 'E:\ComfyBridge\tools\uv.exe'
+# 核对 config\windows.toml 中 ComfyUI 实际路径、ffprobe.exe 和后端回环地址
+.\bridge.ps1 start
+.\bridge.ps1 status
+Invoke-RestMethod 'http://127.0.0.1:8787/healthz'
+E:\ComfyBridge\.venv\Scripts\python.exe .\test_platform.py -v
+```
+
+`restart` 和 `stop` 只针对这份 Bridge，启动命令退出或 SSH 断线后服务继续运行；没有注册系统服务，机器重启后需重新 `start`。`stop` 不会向任意 PID 或 GPU 生成任务发终止信号。建议无活动任务时重启；数据库及已完成结果保留。
+
+| 调用方 | 接口 |
+| --- | --- |
+| 图片工具 | MCP `/mcp`：`image_generate` 或 `image_submit` → `image_status` → `image_result`；通过 `images` 提交参考图。 |
+| OpenAI Images 兼容接入 | 配置 `openai_images.enabled = true` 后使用 `/v1/`。本次真实烟测通过 MCP，不代表已验证每一种客户端。 |
+| H3 Omni 视频 | [原生任务 API](../docs/native-jobs.md)：Bearer + Idempotency-Key 提交 `POST /api/v1/jobs`，在 `GET /api/v1/jobs/<id>` 查状态，完成后从 `.../result` 取 MP4。**不通过图片 MCP 工具**。 |
+| Mac / LAN | 默认不可裸连 Windows 的局域网 IP。可使用 SSH 本地转发，如 `ssh -N -L 127.0.0.1:8787:127.0.0.1:8787 <Windows-SSH主机>`。本地端口如已占用，换空闲本地端口并在客户端显式指定 HTTP `Host: 127.0.0.1:8787`，不要关闭 Host/Origin 校验。 |
+
+原生视频凭据仅放在获准客户端，**不要**抄到文档或聊天。图像/视频 MCP 返回任务应从对应接口取回；`data` 下原始回执不是客户端 API。开启多图或其它模型前另做验证。
+
+## 实机烟测
+
+```powershell
+$py='E:\ComfyBridge\.venv\Scripts\python.exe'
+$app='E:\ComfyBridge\app'
+& $py "$app\windows\smoke.py" --output-dir F:\tmp\comfybridge-smoke
+& $py "$app\windows\smoke.py" --edit "$app\ubuntu\examples\robot.png" --output-dir F:\tmp\comfybridge-smoke
+& $py "$app\windows\smoke.py" --video "$app\ubuntu\examples\robot.png" --token E:\ComfyBridge\secrets\local.token --output-dir F:\tmp\comfybridge-smoke
+```
+
+2026-12-10，实际 Windows / RX 7900 XTX，ComfyUI 0.48.0、保留 1 GiB 显存。以下是三次**单次端到端耗时**（提交、轮询、取件与校验），非吞吐基准：
+
+- Qwen fast 512×512：MCP 文生图 6.8 秒，单图编辑 30.7 秒。都用第二个 MCP 连接取件，Pillow 实际解码 PNG，SHA-256 与服务器匹配。
+- Omni 标准首帧：100.7 秒，从认证的 HTTP 入口取回 354276 字节 MP4。ffprobe 数到 H.264 768×448、124 帧、24 fps、5.167 秒，另含 32 kHz 双声道 AAC。无令牌为 401。
+- 单独重启 Bridge 后，同一成片回执、长度和哈希保持不变，ComfyUI 原 PID 未变。Mac 经临时 SSH 隧道完成 MCP 握手、枚举四个图片工具，并读回重启前的已完成图片状态；未改客户端。

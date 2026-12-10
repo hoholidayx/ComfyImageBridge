@@ -70,7 +70,7 @@ def bridge_base_url(settings):
 
 
 def load_settings(root):
-    settings = tomllib.loads(config_path(root).read_text())
+    settings = tomllib.loads(config_path(root).read_text(encoding="utf-8-sig"))
     h3_image.configure(settings)
     comfy, _, _ = service_paths(root, settings)
     settings['data_dir'] = str(resolve_path(settings.get('data_dir', 'data'), root))
@@ -134,7 +134,7 @@ def load_settings(root):
             raise ValueError('omni.output_dimensions requires positive integer min, max and step for width and height')
         if not dimensions_allowed(default_dimensions, limits):
             raise ValueError(f'omni.output_dimensions must include the default {default_resolution} on its grid')
-    if omni['enabled'] and not _PCI_ADDRESS.fullmatch(str(omni.get('gpu_pci', ''))):
+    if os.name != 'nt' and omni['enabled'] and not _PCI_ADDRESS.fullmatch(str(omni.get('gpu_pci', ''))):
         raise ValueError('omni.gpu_pci must be a PCI address such as 0000:03:00.0')
     environment = settings.setdefault('environment_monitor', {})
     if not isinstance(environment, dict) or type(environment.setdefault('auto_start', False)) is not bool:
@@ -180,7 +180,12 @@ def gateway_clients(root, settings):
         path = resolve_path(filename, root)
         with path.open('r', encoding='ascii') as stream:
             info = os.fstat(stream.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.geteuid():
+            if os.name == 'nt':
+                from .platforms.windows import private_token
+                private = stat.S_ISREG(info.st_mode) and private_token(stream)
+            else:
+                private = stat.S_ISREG(info.st_mode) and not (info.st_mode & 0o077) and info.st_uid == os.geteuid()
+            if not private:
                 raise ValueError('Bridge token files must be private to the service user')
             secret = stream.read(257).strip()
         if not re.fullmatch(r'[A-Za-z0-9._~-]{32,256}', secret) or secret in secrets.values():

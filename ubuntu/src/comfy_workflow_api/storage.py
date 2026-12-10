@@ -1,5 +1,5 @@
 from contextlib import contextmanager
-import fcntl
+from .platforms import locks as fcntl
 import json
 import os
 import tempfile
@@ -20,7 +20,7 @@ def now():
 
 
 def read_json(path):
-    return json.loads(Path(path).read_text())
+    return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
 def write_json(path, value, *, create_parent=True):
@@ -29,7 +29,7 @@ def write_json(path, value, *, create_parent=True):
         path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=".write-", dir=path.parent)
     try:
-        with os.fdopen(fd, "w") as stream:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
             json.dump(value, stream, ensure_ascii=False, indent=2)
             stream.write("\n")
             stream.flush()

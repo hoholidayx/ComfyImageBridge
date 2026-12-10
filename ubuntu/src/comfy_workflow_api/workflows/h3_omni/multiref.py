@@ -51,7 +51,7 @@ class OmniMultirefRunner(OmniRunner):
     def __init__(self, api):
         super().__init__(api)
         self.enabled = api.settings['omni'].get('multiref_enabled', False)
-        self.av_references_enabled = api.settings['omni'].get('av_references_enabled', False)
+        self.av_references_enabled = not self.windows and api.settings['omni'].get('av_references_enabled', False)
 
     def _legacy_version(self, snapshot_hash):
         return sha256(f'{self.workflow}:{snapshot_hash}'.encode('ascii')).hexdigest()

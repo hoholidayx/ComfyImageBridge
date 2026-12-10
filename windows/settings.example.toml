@@ -1,0 +1,34 @@
+base_url = "http://127.0.0.1:8188"
+data_dir = "E:/ComfyBridge/data"
+request_timeout = 60
+poll_interval = 1
+wait_timeout = 1200
+
+[mcp]
+host = "127.0.0.1"
+port = 8787
+
+[service]
+# Point at the existing ComfyUI; the Bridge will NOT launch or stop this process.
+comfy_dir = "F:/Comfy-Qwen/runtime/ComfyUI_windows_portable/ComfyUI"
+
+[omni]
+enabled = true
+multiref_enabled = false
+av_references_enabled = false
+ffprobe_path = "E:/Apps/FFmepg/bin/ffprobe.exe"
+
+[gateway.client_tokens]
+local = "E:/ComfyBridge/secrets/local.token"
+
+[openai_images]
+enabled = true
+wait_timeout_seconds = 120
+
+[retention]
+# Existing host owns output cleanup. Bridge's result DB is bounded by max_tasks.
+auto_cleanup = false
+max_tasks = 100
+
+[sleep_guard]
+enabled = false

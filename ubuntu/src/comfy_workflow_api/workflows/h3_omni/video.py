@@ -46,12 +46,12 @@ def inspect_with_pyav(path, width=768, height=448, *, require_audio=False, frame
         return 65
 
 
-def verify_mp4(path, comfy_python, width=768, height=448, *, require_audio=False, frames=None):
+def verify_mp4(path, comfy_python, width=768, height=448, *, require_audio=False, frames=None, ffprobe='ffprobe'):
     expected = 124 if frames is None else frames
     invalid = f'H3 Omni output must be a decodable {width}×{height}, {expected}-frame MP4 at 24 fps'
     if require_audio:
         invalid += ' with decodable 32 kHz stereo audio'
-    probe = ['ffprobe', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-count_frames']
+    probe = [ffprobe, '-v', 'error', '-protocol_whitelist', 'file,pipe', '-count_frames']
 
     def stream(kind, entries):
         command = [*probe, '-select_streams', kind, '-show_entries', 'stream=' + entries, '-of', 'json', str(path)]
@@ -73,6 +73,8 @@ def verify_mp4(path, comfy_python, width=768, height=448, *, require_audio=False
         pass
     except (subprocess.SubprocessError, ValueError, KeyError, IndexError, TypeError):
         raise ValueError(invalid)
+    if comfy_python is None:
+        raise RuntimeError('H3 Omni on Windows requires ffprobe; set omni.ffprobe_path or add it to PATH')
     command = [comfy_python, '-I', '-B', Path(__file__).resolve(), '--inspect-mp4', path, str(width), str(height)]
     if require_audio:
         command.append('--require-audio')

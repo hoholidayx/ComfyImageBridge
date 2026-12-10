@@ -2,7 +2,7 @@
 from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from functools import partial
-import fcntl
+from ...platforms import locks as fcntl
 import hashlib
 import json
 import logging
