@@ -1,5 +1,6 @@
 """Minimal native Windows HTTP/MCP entry point. No service manager or second Comfy."""
 from functools import partial
+from urllib.parse import urlsplit
 
 from ..api import WorkflowAPI
 from ..gateway.app import create_app
@@ -14,16 +15,18 @@ def build(root):
     host, port = mcp_listen(settings)
     if host != '127.0.0.1':
         raise ValueError('Minimal Windows endpoint binds 127.0.0.1 only; use an SSH tunnel for LAN clients')
-    if settings.get('tts', {}).get('enabled') or settings['environment_monitor']['auto_start']:
-        raise ValueError('Windows does not implement Breeze TTS or managed ComfyUI autostart')
+    if settings.get('tts', {}).get('enabled'):
+        raise ValueError('Windows does not implement Breeze TTS')
     if settings['omni']['av_references_enabled'] or settings['omni'].get('retake_profiles'):
         raise ValueError('Windows does not provide AV reference validation or retake')
     url = bridge_base_url(settings)
+    if port == (urlsplit(url).port or 80):
+        raise ValueError('Windows Bridge and ComfyUI must use different ports')
     api = WorkflowAPI(root=root, base_url=url)
     images = image_queue(api, None)
     native = native_queue(api, None, retake=False)
     clients = gateway_clients(root, settings) if native is not None else None
-    feed = ComfyEvents(url, api.data, [images.store.database] +
+    feed = ComfyEvents(api.client.base_url, api.data, [images.store.database] +
                        ([native.store.database] if native else []), api.runtime.instance)
     images.progress_feed = feed
     if native:

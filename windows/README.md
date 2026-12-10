@@ -1,13 +1,13 @@
 # Windows 原生最小接入
 
-Bridge 用自己的 CPython 3.12 环境连接**已经运行**的本机 ComfyUI。不需要 WSL、管理员、Torch 或第二套模型。默认只监听 `127.0.0.1:8787`，后端为 `127.0.0.1:8188`。不修改 ComfyUI、GPU 驱动、防火墙、开机自启或 Pi/Orca 客户端。
+Bridge 用自己的 CPython 3.12 环境连接本机 ComfyUI，默认复用现有后端，也可在收到生成任务时按需启动。不需要 WSL、管理员、Torch 或第二套模型。默认只监听 `127.0.0.1:8787`，后端为 `127.0.0.1:8188`。不修改 ComfyUI、GPU 驱动、防火墙、开机自启或 Pi/Orca 客户端。
 
 ## 目录与分工
 
 - 把项目检出/发布到 `E:\ComfyBridge\app`（须含 `ubuntu/src`、`ubuntu/workflows`、`ubuntu/pyproject.toml`、`ubuntu/uv.lock` 和 `windows/`）。
 - `config\windows.toml` 是本机配置；`data\` 保存队列、回执和用于取件的结果；`secrets\local.token` 是原生视频 API 的凭据，不入 Git。服务日志在 `logs\bridge.log`。图片、视频烟测的导出目录可单独指定为 `F:\tmp\comfybridge-smoke`。
 - Linux 与 Windows 都调用同一个 Python 包的 `shared.queues`、工作流编译器、版本化快照、SQLite 任务队列、HTTP/MCP 协议和结果验证。Python 包留在历史目录 `ubuntu/src`，以兼容可独立部署的旧 Ubuntu checkout；Windows **不执行** Ubuntu 部署脚本或服务管理器。
-- Ubuntu 部署不变，继续使用原有 GPU、温控、睡眠与队列管理。Windows 只复用已有后端；不提供 Comfy 自动启停、热保护、硬件统计、休眠恢复、Breeze CPU TTS、原生 stdio、Omni 音视频参考或 retake。Windows 仍受系统和驱动本身的硬件保护。结果不会因请求中途失联而自动重新提交。
+- Ubuntu 部署不变，继续使用原有 GPU、温控、睡眠与队列管理。Windows 不提供自动停止或重启 Comfy、热保护、硬件统计、休眠恢复、Breeze CPU TTS、原生 stdio、Omni 音视频参考或 retake。Windows 仍受系统和驱动本身的硬件保护。结果不会因请求中途失联而自动重新提交。
 
 ## 安装、验证与启停
 
@@ -24,6 +24,12 @@ E:\ComfyBridge\.venv\Scripts\python.exe .\test_platform.py -v
 ```
 
 `restart` 和 `stop` 只针对这份 Bridge，启动命令退出或 SSH 断线后服务继续运行；没有注册系统服务，机器重启后需重新 `start`。`stop` 不会向任意 PID 或 GPU 生成任务发终止信号。建议无活动任务时重启；数据库及已完成结果保留。
+
+### 可选：按需启动 ComfyUI
+
+在本机 `config\windows.toml` 将 `[environment_monitor]` 的 `auto_start` 改为 `true`。`[service]` 填绝对 `comfy_dir` 与已验证的 `run_script`（`.cmd`、`.bat` 或 `.ps1`），让原脚本继续管理 vram headroom 等参数。解释器不在 ComfyUI 便携目录旁时，另填绝对 `windows_python`，应与启动脚本实际调用的 `python.exe` 相同。若不使用脚本，可改填 `windows_args`，含 `main.py` 与原有参数，端口必须匹配 `base_url`。两种启动方式二选一。可配置 `startup_timeout_seconds`，默认 180 秒。
+
+已有健康实例会直接复用；没有实例时并发生成请求共享一次启动，等监听进程身份、`/system_stats` 和 `/prompt` 校验通过后才把任务提交给 ComfyUI。占用端口且归属不符、启动失败或超时会报错，不杀进程或自动重启。日志在 `data\windows-comfyui\startup.log`。关闭该选项并重启 Bridge 即恢复只复用模式，不会终止已启动的 ComfyUI。
 
 | 调用方 | 接口 |
 | --- | --- |
@@ -49,3 +55,4 @@ $app='E:\ComfyBridge\app'
 - Qwen fast 512×512：MCP 文生图 6.8 秒，单图编辑 30.7 秒。都用第二个 MCP 连接取件，Pillow 实际解码 PNG，SHA-256 与服务器匹配。
 - Omni 标准首帧：100.7 秒，从认证的 HTTP 入口取回 354276 字节 MP4。ffprobe 数到 H.264 768×448、124 帧、24 fps、5.167 秒，另含 32 kHz 双声道 AAC。无令牌为 401。
 - 单独重启 Bridge 后，同一成片回执、长度和哈希保持不变，ComfyUI 原 PID 未变。Mac 经临时 SSH 隧道完成 MCP 握手、枚举四个图片工具，并读回重启前的已完成图片状态；未改客户端。
+- 按需启动增量验证：Windows 上用临时假后端分别跑了原生 argv 和批处理启动。两个 Bridge 进程并发时，仅启动一次，且能在两个发起进程退出后复用。独立 Bridge 用自动启动配置接入当时已运行的真实 ComfyUI，原 PID 不变，512×512 PNG 端到端验收耗时 8.9 秒。未停正式 ComfyUI 做真实模型冷启动。

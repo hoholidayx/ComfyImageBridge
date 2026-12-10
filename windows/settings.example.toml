@@ -9,8 +9,18 @@ host = "127.0.0.1"
 port = 8787
 
 [service]
-# Point at the existing ComfyUI; the Bridge will NOT launch or stop this process.
+# Point at the existing ComfyUI. Opt in to startup separately below.
 comfy_dir = "F:/Comfy-Qwen/runtime/ComfyUI_windows_portable/ComfyUI"
+# Existing absolute launcher (.cmd, .bat or .ps1). Preserve GPU settings there.
+# run_script = "F:/Comfy-Qwen/Start-Qwen-Comfy.cmd"
+# Set this if the Python interpreter lives outside the ComfyUI portable tree.
+# windows_python = "F:/path/to/python_embeded/python.exe"
+# Alternatively, supply the existing Python arguments instead of run_script.
+# windows_args = ["-s", "ComfyUI/main.py", "--listen", "127.0.0.1", "--port", "8188"]
+# startup_timeout_seconds = 180
+
+[environment_monitor]
+auto_start = false
 
 [omni]
 enabled = true
