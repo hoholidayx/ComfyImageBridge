@@ -65,7 +65,7 @@ class WorkflowRuns(BackendContext):
         snapshot, manifest = self._snapshot(workflow)
         request = self._prepare_image_request(workflow, request, request_dir)
         return {"workflow": workflow, "snapshot": manifest, "submitted": False,
-                "prompt": compile_graph(workflow, snapshot, request),
+                "prompt": compile_graph(workflow, snapshot, request, settings=self.settings),
                 "request_used": request, "seed_used": request['seed'], 'seed_policy': image_models.seed_policy(workflow)}
 
     def _directory(self, task_id):
@@ -84,10 +84,14 @@ class WorkflowRuns(BackendContext):
         snapshot, manifest = self._snapshot(workflow)
         original_request = copy.deepcopy(request)
         request = self._prepare_image_request(workflow, request, request_dir, _edit_seed_exclusions)
-        compile_graph(workflow, snapshot, request)  # validate before copying or uploading
+        compile_graph(workflow, snapshot, request, settings=self.settings)  # validate before copying or uploading
         task_id = task_id or str(uuid.uuid4())
         self._directory(task_id)  # validate a caller-reserved ID before writing admission state
         with self.runtime.submitting(task_id, readiness) as service_instance_id:
+            if image_models.edit_encoder_enabled(workflow, self.settings):
+                node = image_models.SCOPED_EDIT_ENCODER
+                if node not in self.client.request('/object_info/' + node):
+                    raise BackendUnavailable('Install the Windows Qwen Edit MIOpen node or disable scoped_edit_miopen')
             if workflow == h3_image.MODEL:
                 h3.check_nodes(self.client, snapshot, len(request.get('images', [])))
             return self._submit_prepared(workflow, request, snapshot, manifest, original_request,
@@ -126,7 +130,8 @@ class WorkflowRuns(BackendContext):
                 write_json(directory / "uploads.json", uploaded)
             state['request_used'] = copied
             write_json(directory / 'effective-request.json', copied)
-            graph = compile_graph(workflow, snapshot, copied, uploaded, "comfy-workflow-api/" + task_id + "/image")
+            graph = compile_graph(workflow, snapshot, copied, uploaded, "comfy-workflow-api/" + task_id + "/image",
+                                  settings=self.settings)
             write_json(directory / "prompt.json", graph)
             state['sampling_config'], state['model_config'] = image_models.execution_settings(workflow, graph, copied)
             write_json(directory / 'sampling.json', state['sampling_config'])

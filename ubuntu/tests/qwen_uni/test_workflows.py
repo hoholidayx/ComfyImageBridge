@@ -29,6 +29,40 @@ class WorkflowsTest(unittest.TestCase):
     def request(self, name):
         return read_json(ROOT / "examples" / name)
 
+    def test_scoped_miopen_changes_only_edit_encoder(self):
+        from comfy_workflow_api.workflows.image_models import SCOPED_EDIT_ENCODER
+        aliases = [('qwen-image-2.1-edit', 'edit-single.json'), ('qwen-image-2.1-t2i', 't2i.json')]
+        for alias, example in aliases:
+            for preset in ('fast', 'quality'):
+                with self.subTest(alias=alias, preset=preset):
+                    def compile_with(enabled):
+                        self.api.settings['qwen_image']['scoped_edit_miopen'] = enabled
+                        with patch('comfy_workflow_api.seed_policy.secrets.randbits', return_value=99):
+                            request = {**self.request(example), 'preset': preset}
+                            request.pop('steps', None)
+                            return self.api.compile(alias, request, ROOT/'examples')['prompt']
+                    stock, scoped = compile_with(False), compile_with(True)
+                    if alias.endswith('-edit'):
+                        stock['474']['class_type'] = SCOPED_EDIT_ENCODER
+                    self.assertEqual(stock, scoped)
+
+    def test_scoped_miopen_missing_node_does_not_submit_or_upload(self):
+        from comfy_workflow_api.backend import BackendUnavailable
+        from comfy_workflow_api.workflows.image_models import SCOPED_EDIT_ENCODER
+        self.api.settings['qwen_image']['scoped_edit_miopen'] = True
+        original = self.client.request
+
+        def request(path, *args, **kwargs):
+            if path == '/object_info/' + SCOPED_EDIT_ENCODER:
+                return {}
+            return original(path, *args, **kwargs)
+
+        with patch.object(self.client, 'request', side_effect=request), patch.object(self.client, 'upload') as upload:
+            with self.assertRaisesRegex(BackendUnavailable, 'Qwen Edit MIOpen node'):
+                self.api.submit('qwen-image-2.1-edit', self.request('edit-single.json'), ROOT/'examples')
+        upload.assert_not_called()
+        self.assertEqual(self.client.posts, 0)
+
     def test_edit_images_and_size_modes(self):
         request = self.request("edit-single.json")
         for count in (1, 2, 10):

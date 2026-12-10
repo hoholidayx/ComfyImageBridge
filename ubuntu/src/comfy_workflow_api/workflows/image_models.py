@@ -5,6 +5,12 @@ from .qwen_uni import compiler, contract, sampling
 from .qwen_uni import seed_policy as qwen_seeds
 
 QWEN = 'qwen-image-2.1'
+SCOPED_EDIT_ENCODER = 'ComfyBridgeTextEncodeQwenImage21MIOpen'
+
+
+def edit_encoder_enabled(workflow, settings):
+    return (workflow == qwen_seeds.EDIT_WORKFLOW
+            and settings.get('qwen_image', {}).get('scoped_edit_miopen', False))
 
 
 def enabled_models(settings):
@@ -28,9 +34,14 @@ def prepare_request(workflow, request, settings, *, choose_seed=True, exclusions
     return effective
 
 
-def compile_graph(workflow, snapshot, request, uploaded=None, prefix='comfy-workflow-api/preview'):
+def compile_graph(workflow, snapshot, request, uploaded=None, prefix='comfy-workflow-api/preview', *, settings=None):
     build = h3.compile_graph if workflow == h3_image.MODEL else compiler.compile_graph
-    return build(workflow, snapshot, request, uploaded, prefix)
+    graph = build(workflow, snapshot, request, uploaded, prefix)
+    if edit_encoder_enabled(workflow, settings or {}):
+        for node in graph.values():
+            if node['class_type'] == 'TextEncodeQwenImage21':
+                node['class_type'] = SCOPED_EDIT_ENCODER
+    return graph
 
 
 def execution_settings(workflow, graph, request):

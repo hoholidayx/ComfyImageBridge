@@ -17,6 +17,7 @@ from ..storage import is_job_id, read_json, write_json
 LOG = logging.getLogger(__name__)
 _NODE_PHASE = {
     'UNETLoader': 'loading_model', 'CLIPLoader': 'loading_model', 'VAELoader': 'loading_model',
+    'ComfyBridgeTextEncodeQwenImage21MIOpen': 'encoding_inputs',
     'TextEncodeQwenImage21': 'encoding_inputs', 'MiniMaxH3ImageConditioning': 'encoding_inputs',
     'MiniMaxH3ReferenceToVideo': 'encoding_inputs', 'LoadImage': 'preparing', 'LoadVideo': 'preparing',
     'LoadAudio': 'preparing', 'KSampler': 'sampling', 'SamplerCustomAdvanced': 'sampling',
