@@ -5,7 +5,8 @@ poll_interval = 1
 wait_timeout = 1200
 
 [mcp]
-host = "127.0.0.1"
+# The installer replaces lan with the Windows host's LAN IPv4 address.
+host = "lan"
 port = 8787
 
 [service]

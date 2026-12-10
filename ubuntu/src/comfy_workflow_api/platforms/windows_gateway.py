@@ -13,8 +13,8 @@ from ..task_status.comfy import ComfyEvents
 def build(root):
     settings = load_settings(root)
     host, port = mcp_listen(settings)
-    if host != '127.0.0.1':
-        raise ValueError('Minimal Windows endpoint binds 127.0.0.1 only; use an SSH tunnel for LAN clients')
+    if host == 'lan':
+        raise ValueError('Set mcp.host to a LAN IPv4 address assigned to this Windows host')
     if settings.get('tts', {}).get('enabled'):
         raise ValueError('Windows does not implement Breeze TTS')
     if settings['omni']['av_references_enabled'] or settings['omni'].get('retake_profiles'):

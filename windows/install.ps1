@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$HomeDir='E:\ComfyBridge', [string]$Python='python.exe', [string]$Uv='uv.exe',
+param([string]$HomeDir='E:\ComfyBridge', [string]$Python='python.exe', [string]$Uv='uv.exe', [string]$ListenHost='lan',
       [switch]$Offline)
 $ErrorActionPreference='Stop'
 # Deploy only to a fresh, dedicated Bridge directory; never repurpose a drive root.
@@ -28,10 +28,7 @@ if($Offline){$options+='--offline'}
 & $Uv @options
 if($LASTEXITCODE){throw 'Failed to provision locked environment'}
 $cfg=Join-Path $HomeDir 'config\windows.toml'
-if (!(Test-Path -LiteralPath $cfg)) {
-    $text=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'settings.example.toml'))
-    [IO.File]::WriteAllText($cfg, $text.Replace('E:/ComfyBridge',$HomeDir.Replace('\','/')))
-}
+& (Join-Path $PSScriptRoot 'configure.ps1') -HomeDir $HomeDir -ListenHost $ListenHost
 $token=Join-Path $HomeDir 'secrets\local.token'
 if (!(Test-Path -LiteralPath $token)) {
     $data=New-Object byte[] 32

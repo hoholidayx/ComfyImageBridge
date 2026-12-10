@@ -11,7 +11,10 @@ $Entry=Join-Path $PSScriptRoot 'serve.py'
 function Get-VerifiedInstance {
     if (!(Test-Path -LiteralPath $State)) {return}
     $r=Get-Content -Raw -LiteralPath $State | ConvertFrom-Json
-    if ($r.host -ne '127.0.0.1' -or [int]$r.port -lt 1 -or [int]$r.port -gt 65535) {throw 'Refusing an unexpected listener'}
+    $ip = $null
+    if (!([Net.IPAddress]::TryParse([string]$r.host, [ref]$ip)) -or
+        $ip.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork -or
+        [int]$r.port -lt 1 -or [int]$r.port -gt 65535) {throw 'Refusing an unexpected listener'}
     $p=Get-CimInstance Win32_Process -Filter ("ProcessId=" + [int]$r.pid)
     if (!$p -or !$p.CommandLine -or !$p.CommandLine.Contains($Entry) -or !$p.CommandLine.Contains($Config)) {return}
     return $r
@@ -19,7 +22,7 @@ function Get-VerifiedInstance {
 function Get-Health($r) {
     if (!$r) {return $false}
     try {
-        $h=Invoke-RestMethod -TimeoutSec 3 ("http://127.0.0.1:" + [int]$r.port + "/healthz")
+        $h=Invoke-RestMethod -TimeoutSec 3 ("http://" + $r.host + ":" + [int]$r.port + "/healthz")
         return ($h.service -eq 'comfy-image-mcp' -and $h.status -eq 'ok' -and $h.pid -eq $r.pid)
     } catch {return $false}
 }
@@ -45,5 +48,5 @@ if ($Action -in @('start','restart')) {
     for ($i=0; $i -lt 60; $i++) { $r=Get-VerifiedInstance; if (Get-Health $r) {break}; Start-Sleep -Milliseconds 500 }
 }
 $r=Get-VerifiedInstance
-if (Get-Health $r) { Write-Output ("Bridge ready pid=" + $r.pid + " http://127.0.0.1:" + $r.port + "/mcp"); exit 0 }
+if (Get-Health $r) { Write-Output ("Bridge ready pid=" + $r.pid + " http://" + $r.host + ":" + $r.port + "/mcp"); exit 0 }
 Write-Output ("Bridge stopped or not ready; log: " + $Log); exit 1
