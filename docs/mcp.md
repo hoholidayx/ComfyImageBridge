@@ -6,6 +6,10 @@ H3 Omni 视频使用同一 Bridge 的 `/api/v1/jobs`。调用方需要独立的 
 
 同一 MCP 入口可按实例启用 [Breeze CPU 语音工具](tts.md)。它们使用独立 CPU 队列，不要求 GPU 或 ComfyUI 就绪；旧配置默认仍只提供生图工具。
 
+## Windows 部署
+
+参照 [Windows 独立部署](../windows/README.md)。使用 HTTP MCP，无需 stdio 或独立 worker 脚本。
+
 ## Ubuntu 部署
 
 在 Ubuntu 上以管理现有 ComfyUI 的同一用户运行。保留完整仓库根目录、现有 `config/settings.toml` 和数据目录。新配置使用 `mcp.host = "lan"`。从回环部署升级时，先确认没有正在执行的任务，将现有配置中 `[mcp]` 的 `host` 改为 `"lan"` 或实际的可信内网 IPv4。MCP 管理脚本通过 Linux pidfd 确认被停止的进程。
@@ -66,9 +70,9 @@ stdio 输入每行是一条 UTF-8 JSON-RPC 消息，最大 48 MiB。超限会关
 | `image_status` | `task_id` | `task_id`、`state`、`status_detail`，有错误时附 `error_code` |
 | `image_result` | `task_id` | 一张 PNG 的 MCP `ImageContent`，结构化字段包括 `task_id`、`width`、`height`、`sha256` 和 `seed_used` |
 
-- `request_id` 是框架在调用前生成并保存的标准小写 UUID，同时也是返回的 `task_id`。新 ID 省略 `preset` 时默认使用 `quality`。Qwen 和 H3 Image 用原 ID 重放时，省略 `preset` 会匹配原任务档位，也兼容旧版默认受理的 Qwen `fast`。其余参数与原请求一致时返回原任务。显式改档、修改提示词或改变参考图顺序会返回 `request_conflict`。
+- `request_id` 是框架在调用前生成并保存的标准小写 UUID，同时也是返回的 `task_id`。新 ID 省略 `preset` 时使用 UNI 部署默认值或 H3 Image 的 `quality`。Qwen 和 H3 Image 用原 ID 重放时，省略 `preset` 会匹配原任务档位，也兼容旧版默认受理的 Qwen `fast`。其余参数与原请求一致时返回原任务。显式改档、修改提示词或改变参考图顺序会返回 `request_conflict`。
 - 提交工具的 `model` 枚举列出当前实例已启用的模型。省略时使用 `qwen-image-2.1`。选择 `minimax-h3-image` 可文生图或有序编辑，两种 `preset` 都使用原生 6 步 Euler/simple、CFG 1 和 denoise 1。重放 H3 Image 任务时继续传 `model: "minimax-h3-image"`。用原 ID 改选模型会返回 `request_conflict`。
-- `prompt` 最多 8000 字符。Qwen 默认使用 uni 工作流的 `quality` 档，文生图和编辑均为 40 步、无加速 LoRA、Euler/simple。显式指定 `fast` 后，同一原生 KSampler 使用 Euler/simple 运行 6 步，并启用加速 LoRA。CFG 固定为 1。
+- `prompt` 最多 8000 字符。Qwen 省略档位时默认使用 ChatR 90K，显式 `chatr` 同样走 8 步 LoRA。原版 `fast` 为 6 步 LoRA，`quality` 为 40 步无 LoRA。均为 Euler/simple、CFG 1。[映射与回退](configuration.md#uni-默认模型与回退)
 - `size=auto` 时，文生图使用 1024×1024，Qwen 编辑跟随首图经编码后的尺寸。H3 编辑跟随首图，长边上限 2048，宽高按 32 对齐。也支持 `宽x高`，每边为 64 至 2048 且为 32 的倍数，以及比例 `1:1`、`2:3`、`3:2`、`3:4`、`4:3`、`9:16`、`16:9`、`21:9`。
 - 省略 `images` 或传空数组即文生图。编辑接收有序的 PNG Base64 字符串。Qwen 上限 10 张。H3 默认上限 2 张，部署可按实测设至 16 张，实际张数和编码像素预算均须满足。每张最多 20 MiB、每边最多 8192 像素、面积最多 3200 万像素。Base64 解码后的 PNG 文件合计最多 32 MiB，HTTP 请求体上限 48 MiB。参考图由框架发送原始字节。Qwen 用 `<image1>`、`<image2>`，H3 用 `<Picture 1>`、`<Picture 2>` 指代相应位置。[H3 编码预算](openai-images.md#h3-image-参考图预算)
 - `seed` 和 `seed_used` 使用无符号 64 位整数的十进制字符串。H3 文生图和编辑都采用显式 seed，省略时在受理新任务时随机一次，重试或重连沿用已保存值。Qwen 文生图保留显式 seed，省略时默认 `0`。每个新 UNI 编辑由公共运行时强制选择随机 seed；合法显式 seed 仍会校验，但不会用于执行。MCP 继续通过 SHA-256 来源索引排除参考图的已知生成 seed。原请求 ID 的重放、状态和结果查询不会重抽 seed，`seed_used` 始终是实际执行值。

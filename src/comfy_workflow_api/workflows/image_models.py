@@ -25,6 +25,7 @@ def seed_policy(workflow):
 def prepare_request(workflow, request, settings, *, choose_seed=True, exclusions=()):
     if workflow == h3_image.MODEL:
         return h3.prepare(request, settings['h3_image'], choose_seed=choose_seed)
+    request = {**request, 'preset': contract.select_preset(request, contract.default_preset(settings))}
     effective = (qwen_seeds.prepare_request(request, workflow, exclude_seeds=exclusions)
                  if choose_seed else contract.normalize(request, workflow))
     if workflow == qwen_seeds.EDIT_WORKFLOW:
@@ -49,5 +50,5 @@ def execution_settings(workflow, graph, request):
     if workflow == h3_image.MODEL:
         return h3.sampling_configuration(graph, request), {k: graph[k] for k in ('model', 'clip', 'vae')}
     return sampling.configuration(graph, request), {
-        k: graph[k] for k in ('451', '453', '454', '479', '469', '495') if k in graph
+        k: graph[k] for k in ('451', '453', '454', '479', '469', '495', '496') if k in graph
     }

@@ -49,9 +49,9 @@ class _SubmitArguments(_Arguments):
     request_id: str = Field(pattern=UUID_PATTERN, description='Stable UUID assigned by the host.')
     prompt: str = Field(min_length=1, max_length=MAX_PROMPT_LENGTH)
     model: str = Field(default=QWEN, description='Image model ID. Defaults to Qwen UNI.')
-    preset: Literal['fast', 'quality'] = Field(
+    preset: Literal['chatr', 'fast', 'quality'] = Field(
         default=DEFAULT_PRESET,
-        description='Defaults to quality for new tasks. Omit on replay to use the original preset.',
+        description='Omit for the configured UNI default or H3 quality. UNI chatr: 8 steps. Original UNI fast: 6, quality: 40. Omit on replay.',
     )
     size: str = Field(default='auto', max_length=16, description='auto, WxH or a supported aspect ratio.')
     seed: str | None = Field(default=None, pattern=r'^[0-9]{1,20}$', description='Optional uint64 decimal text. Qwen edits select a fresh seed. H3 uses the supplied seed or selects one per task.')
@@ -164,6 +164,8 @@ def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None):
 
     def model_schema(arguments):
         schema = arguments.model_json_schema()
+        # A single schema covers models with different defaults. Let the queue resolve omission.
+        schema['properties']['preset'].pop('default', None)
         schema['properties']['model']['enum'] = list(models)
         schema['properties']['images']['maxItems'] = jobs.max_images
         return schema

@@ -11,13 +11,13 @@
 - 后台进程须脱离调用会话、关闭 stdin、重定向输出，提供启动、停止、重启和状态检查；发信号前核对 PID、启动标识与端口归属。仅明确授权后新增系统托管配置；用户于 2026-11-06 已授权本项目的硬件监控、邮件报警与睡眠恢复 systemd 单元。
 - 未明确要求时，验证只运行离线测试，不唤醒主机、不重启服务、不提交真实生成任务。
 - 不提交真实配置、SSH 密钥、用户提示词、聊天记录、参考图、生成图、历史任务或回执。示例仅使用合成几何图片和文档示例地址。
-- 修改参数与工具行为时同步中文文档。不要重新开放任意步数、CFG 或负向提示词；当前 fast 为 LoRA/6 步，默认 quality 为无 LoRA/40 步，CFG=1。
+- 修改参数与工具行为时同步中文文档。不要重新开放任意步数、CFG 或负向提示词；默认 chatr 为 ChatR 90K + LoRA/8 步，原版 fast 为 LoRA/6 步，quality 为无 LoRA/40 步，CFG=1。
 
 ## Qwen uni 工作流
 
-- Qwen UNI 模块维护 `qwen-image-2.1-unified.json`。文生图和编辑保留各自的接口别名，共用一份快照。保留 `workflows/` 作为 UNI SDK 的快照和清单目录。测试导出、单档位副本和部署临时文件用后清理。清理限于 Bridge 项目和部署目录，保留 ComfyUI 用户工作流、自定义节点及其他项目文件。
-- 两个入口和两个档位均使用 uni 原生 KSampler、Euler/simple、CFG 1、denoise 1。默认 quality 关闭加速 LoRA、运行 40 步，fast 启用加速 LoRA、运行 6 步。
-- 改动工作流、预设或编译器后，离线比较同一输入的两档执行图。获准实机验收时，用 MCP 分别跑 fast 和默认 quality 的文生图和图生图，解码 PNG，并核对 ComfyUI 执行记录中的采样器、步数、LoRA 分支和参考图数。
+- Qwen UNI 默认维护 `workflows/chatr/` 的 ChatR 90K 快照，原版 `qwen-image-2.1-unified.json` 保留在 workflows/。文生图和编辑保留各自的接口别名，每种模型共用一份快照。保留 `workflows/` 作为 UNI SDK 的快照和清单目录。测试导出、单档位副本和部署临时文件用后清理。清理限于 Bridge 项目和部署目录，保留 ComfyUI 用户工作流、自定义节点及其他项目文件。
+- 两个入口和三个档位均使用 uni 原生 KSampler、Euler/simple、CFG 1、denoise 1。默认 chatr 走 ModelSamplingFlux 和 8 步 LoRA。原版 quality 关闭加速 LoRA、运行 40 步，fast 启用加速 LoRA、运行 6 步。
+- 改动工作流、预设或编译器后，离线比较同一输入的三档执行图。获准实机验收时，用 MCP 分别跑 默认 chatr、原版 fast 和 quality 的文生图和图生图，解码 PNG，并核对 ComfyUI 执行记录中的采样器、步数、LoRA 分支和参考图数。
 
 ## H3 Omni 工作流
 

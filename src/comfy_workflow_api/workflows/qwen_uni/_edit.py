@@ -6,7 +6,7 @@ from .sampling import NATIVE_SAMPLER
 
 def parameters(workflow):
     definitions = {s['id']: s for s in workflow['definitions']['subgraphs']}
-    parent = next((n for n in workflow['nodes'] if n['type'] in definitions and definitions[n['type']]['name'] == 'Image Edit (Qwen Image 2.1)'))
+    parent = next((n for n in workflow['nodes'] if n['type'] in definitions and definitions[n['type']]['name'] in ('Image Edit (Qwen Image 2.1)', 'ChatR Omni 90K · 8-step test')))
     names = [i['name'] for i in parent['inputs'] if 'widget' in i]
     defaults = dict(zip(names, parent['widgets_values'], strict=True))
     return (parent, definitions[parent['type']], defaults)
@@ -86,6 +86,9 @@ def build_prompt(workflow, uploaded_images, request, prefix):
     internal = {n['id']: n for n in subgraph['nodes']}
     for node in internal.values():
         inputs = copy.deepcopy(node.get('widgets_values_named', {}))
+        if node['type'] == 'ModelSamplingFlux':
+            # The verified UI export stores positional widgets. Links override canvas dimensions below.
+            inputs = dict(zip(('max_shift', 'base_shift', 'width', 'height'), node['widgets_values'], strict=True))
         inputs.pop('control_after_generate', None)
         graph[str(node['id'])] = {'class_type': node['type'], 'inputs': inputs}
     output_ref = None
@@ -114,6 +117,23 @@ def build_prompt(workflow, uploaded_images, request, prefix):
     inputs = sampler['inputs']
     if sampler['class_type'] != 'KSampler' or any(inputs[key] != value for key, value in NATIVE_SAMPLER.items()):
         raise ValueError('Unsupported uni sampler; expected KSampler with Euler/simple and denoise 1')
-    if request['use_lora'] and graph['479']['inputs']['lora_name'] != 'p_q_image_2.1_6_steps_v0.2_comfyui_bf16.safetensors':
+    if request['preset'] == 'chatr':
+        flux = graph.get('496', {})
+        lora = graph['479']['inputs']
+        if (graph['451']['inputs']['unet_name'] != 'qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors'
+                or graph['453']['inputs']['clip_name'] != 'qwen3vl_8b_int8_convrot.safetensors'
+                or graph['454']['inputs']['vae_name'] != 'qwen_image_2.1_vae_bf16.safetensors'
+                or lora['lora_name'] != 'chatrlabs-omni-turbo-8step-fp32.safetensors'
+                or lora['strength_model'] != 1 or graph['485']['inputs']['switch'] is not True
+                or graph['485']['inputs']['on_true'] != ['469', 0] or graph['469']['inputs']['model'] != ['479', 0]
+                or lora['model'] != ['451', 0]
+                or flux.get('class_type') != 'ModelSamplingFlux'
+                or flux['inputs'] != {'model': ['485', 0], 'max_shift': 0.6935483870967742, 'base_shift': 0.5,
+                                      'width': values['width'], 'height': values['height']}
+                or inputs['model'] != ['496', 0] or inputs['steps'] != 8 or inputs['cfg'] != 1):
+            raise ValueError('Unsupported ChatR 90K model, LoRA or sampling configuration')
+    elif '496' in graph:
+        raise ValueError('Original UNI presets require the original snapshot')
+    elif request['use_lora'] and graph['479']['inputs']['lora_name'] != 'p_q_image_2.1_6_steps_v0.2_comfyui_bf16.safetensors':
         raise ValueError('Unsupported fast LoRA; expected Pruna 6-step v0.2')
     return graph

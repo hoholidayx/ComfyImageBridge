@@ -37,7 +37,7 @@ uv run python scripts/check.py
 
 ## 工作流与模型要求
 
-Qwen 的两个公开别名共用一份已校验的编辑工作流结构：`qwen-image-2.1-t2i` 和 `qwen-image-2.1-edit`。文生图移除参考图入口，编辑保留按顺序连接的 1–10 张 PNG；共享模型加载与 LoRA 分支，尽量复用 ComfyUI 缓存。显存常驻仍受 ComfyUI 内存策略和 GPU 状态影响。
+Qwen 的两个公开别名按档位共用已校验的工作流结构：`qwen-image-2.1-t2i` 和 `qwen-image-2.1-edit`。文生图移除参考图入口，编辑保留按顺序连接的 1–10 张 PNG；共享模型加载与 LoRA 分支，尽量复用 ComfyUI 缓存。显存常驻仍受 ComfyUI 内存策略和 GPU 状态影响。
 
 快照位于 [`workflows/manifest.json`](../workflows/manifest.json) 引用的位置，只有当前版本，没有历史工作流。默认提示词和图片名已替换成几何机器人示例，拓扑未变。模型文件名仍保留原有配置：
 
@@ -65,7 +65,8 @@ uv run comfy-workflow sync-workflows
 | preset | 步数 / LoRA | 采样行为 |
 | --- | --- | --- |
 | `fast` | 6 步，启用 LoRA | 原生 KSampler，Euler / simple |
-| `quality`（默认） | 40 步，不启用 LoRA | 原生 KSampler，Euler / simple |
+| `chatr`（默认） | ChatR 90K，8 步 LoRA，ModelSamplingFlux | 原生 KSampler，Euler / simple |
+| `quality` | 40 步，不启用 LoRA | 原生 KSampler，Euler / simple |
 
 两个入口使用同一份 uni 文件，档位只改变步数和加速 LoRA 开关。回执的 `sampling_config` 记录实际提交的采样配置。CFG 固定为 1、负向提示词必须为空，其他组合因既有实测不稳定而拒绝。步数由 preset 固定，不能任意指定。
 

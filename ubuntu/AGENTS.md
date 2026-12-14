@@ -25,9 +25,9 @@
 
 ## Qwen uni 工作流
 
-- Qwen UNI 模块维护 `qwen-image-2.1-unified.json`。文生图和编辑保留各自的接口别名，共用一份快照。保留 `workflows/` 作为 UNI SDK 的快照和清单目录。测试导出、单档位副本和部署临时文件用后清理。清理限于 Bridge 项目和部署目录，保留 ComfyUI 用户工作流、自定义节点及其他项目文件。
-- 两个入口和两个档位均使用 uni 原生 KSampler、Euler/simple、CFG 1、denoise 1。默认 quality 关闭加速 LoRA、运行 40 步，fast 启用加速 LoRA、运行 6 步。
-- 改动工作流、预设或编译器后，离线比较同一输入的两档执行图。获准实机验收时，用 MCP 分别跑 fast 和默认 quality 的文生图和图生图，解码 PNG，并核对 ComfyUI 执行记录中的采样器、步数、LoRA 分支和参考图数。
+- Qwen UNI 默认维护 `workflows/chatr/` 的 ChatR 90K 快照，原版 `qwen-image-2.1-unified.json` 保留在 workflows/。文生图和编辑保留各自的接口别名，每种模型共用一份快照。保留 `workflows/` 作为 UNI SDK 的快照和清单目录。测试导出、单档位副本和部署临时文件用后清理。清理限于 Bridge 项目和部署目录，保留 ComfyUI 用户工作流、自定义节点及其他项目文件。
+- 两个入口和三个档位均使用 uni 原生 KSampler、Euler/simple、CFG 1、denoise 1。默认 chatr 走 ModelSamplingFlux 和 8 步 LoRA。原版 quality 关闭加速 LoRA、运行 40 步，fast 启用加速 LoRA、运行 6 步。
+- 改动工作流、预设或编译器后，离线比较同一输入的三档执行图。获准实机验收时，用 MCP 分别跑 默认 chatr、原版 fast 和 quality 的文生图和图生图，解码 PNG，并核对 ComfyUI 执行记录中的采样器、步数、LoRA 分支和参考图数。
 
 ## H3 Omni 工作流
 

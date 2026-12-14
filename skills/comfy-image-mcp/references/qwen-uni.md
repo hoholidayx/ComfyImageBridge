@@ -4,7 +4,8 @@
 
 | `preset` | 工作流执行方式 |
 | --- | --- |
-| `quality`（默认） | 40 步，关闭加速 LoRA |
+| `chatr`（默认） | ChatR 90K，8 步 LoRA，ModelSamplingFlux |
+| `quality` | 40 步，关闭加速 LoRA |
 | `fast` | 6 步，启用加速 LoRA |
 
 两档均使用原生 KSampler、Euler/simple、CFG 1 和 denoise 1。用 `preset` 控制档位。MCP 接口提供的生成参数见当前提交工具的 schema。

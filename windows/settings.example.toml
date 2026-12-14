@@ -32,6 +32,11 @@ ffprobe_path = "E:/Apps/FFmepg/bin/ffprobe.exe"
 [gateway.client_tokens]
 local = "E:/ComfyBridge/secrets/local.token"
 
+[qwen_image]
+default_preset = "chatr"
+# Enable only after installing the scoped encoding node.
+scoped_edit_miopen = false
+
 [openai_images]
 enabled = true
 wait_timeout_seconds = 120

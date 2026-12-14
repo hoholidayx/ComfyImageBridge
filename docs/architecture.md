@@ -2,6 +2,8 @@
 
 ## 网关与工作流模块
 
+公共包位于根目录 `src/comfy_workflow_api/`。Windows 通过 `platforms/windows_gateway.py` 装配 HTTP 服务，图片与视频共用进程内派发器。平台适配负责服务路径、进程识别、凭据访问、GPU 资源观察、视频 worker 和参考图编码节点。Windows 使用持锁线程运行 H3，调用本机 ffprobe 验收，不加载 Linux 运维模块。下文的独立进程、温控与睡眠门禁属于 Linux 部署。
+
 Ubuntu 的 Bridge HTTP 应用与每个 stdio 子进程分别装配协议。HTTP MCP 和 stdio 共用同一份 MCP Server 定义。两者与 OpenAI Images 通过 `workflows/image_jobs/` 访问同一 SQLite 队列，H3 原生任务由 `gateway/native/` 受理。独立的 `gateway/worker.py` 持有数据目录的 worker 锁，恢复任务、协调两套队列并向 ComfyUI 的 `/prompt` 提交执行图。
 
 `workflows/image_jobs/` 保存公共请求、幂等指纹和 PNG。`workflows/image_runs.py` 负责提交、续查和取图，按模型选择 `workflows/qwen_uni/` 的 UNI 编译器或 `workflows/h3_image/` 的静态图、编码预算和本机节点校验。执行器从已保存的有效请求提供实际 seed。生图队列在提交前记录 prompt ID、固定结果，并用原 ID 续查。Qwen 快照位于 `workflows/`。
@@ -49,7 +51,7 @@ Ubuntu 的 Bridge HTTP 应用与每个 stdio 子进程分别装配协议。HTTP 
 
 ## 参数与快照
 
-Qwen 文生图和编辑两个别名共用一份 uni 文件。编译器按参考图数量连接图像入口。两个档位均使用原图的 KSampler、Euler/simple、CFG 1 和空负向提示词。默认 quality 关闭加速 LoRA，运行 40 步。fast 打开加速 LoRA，运行 6 步。
+Qwen 两个别名依受理档位选择独立校验的 ChatR 90K 或原版 UNI 快照。默认 chatr 使用位置型 ModelSamplingFlux、8 步 LoRA。显式 fast 和 quality 沿用原版 6 步和 40 步。[兼容规则](configuration.md#uni-默认模型与回退)
 
 Qwen 编辑 `size=auto` 从客户端任务到后台 worker 始终保持 `follow_image`，由服务端编码器按第一张参考图处理后的尺寸提供采样 latent。客户端不把原始 PNG 的宽高改写为显式输出尺寸。明确指定的比例或宽高使用独立尺寸分支。
 

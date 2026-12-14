@@ -77,7 +77,7 @@ def run_probe(*, root, data, comfy_dir, client, status, cold=False, protect=None
         return {**current, 'busy': True, 'message': 'Queue is busy; no smoke job was enqueued'}
     if queue_ids(current) is None:
         return {**current, 'ready': False, 'healthy': False, 'message': 'Queue is unknown; smoke was not submitted'}
-    snapshot, manifest = read_snapshot(root, data.parent, 'qwen-image-2.1-t2i')
+    snapshot, manifest = read_snapshot(root, data.parent, 'qwen-image-2.1-t2i', 'quality')
     probe_id = str(uuid.uuid4())
     seed = secrets.randbits(64)
     folder = data/'health'/probe_id

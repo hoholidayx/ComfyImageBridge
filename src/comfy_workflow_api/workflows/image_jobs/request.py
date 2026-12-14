@@ -80,8 +80,9 @@ def normalize_request(prompt, preset, size, seed, images, model=QWEN):
         raise ImageJobError('model_not_found', 'Unknown image model')
     if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > MAX_PROMPT_LENGTH:
         raise ImageJobError('invalid_request', f'Prompt must contain 1–{MAX_PROMPT_LENGTH} characters')
-    if not isinstance(preset, str) or preset not in ('fast', 'quality'):
-        raise ImageJobError('invalid_request', 'Preset must be fast or quality')
+    choices = ('chatr', 'fast', 'quality') if model == QWEN else ('fast', 'quality')
+    if not isinstance(preset, str) or preset not in choices:
+        raise ImageJobError('invalid_request', 'Preset must be one of ' + ', '.join(choices))
     if seed is not None and (not isinstance(seed, str) or not re.fullmatch(r'[0-9]{1,20}', seed)
                              or int(seed) >= UINT64):
         raise ImageJobError('invalid_request', 'Seed must be a decimal unsigned 64-bit integer string')

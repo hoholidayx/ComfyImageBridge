@@ -109,15 +109,18 @@ class ConfigurationTest(unittest.TestCase):
     def test_distributed_snapshot_defaults_use_only_public_examples(self):
         distribution = ROOT
         expected = json.loads((distribution/'examples/t2i.json').read_text())['prompt']
-        manifest = json.loads((distribution/'workflows/manifest.json').read_text())
-        for record in manifest.values():
-            workflow = json.loads((distribution/record['path']).read_text())
-            self.assertEqual(parameters(workflow)[2]['prompt'], expected)
-            for graph in [workflow]+workflow['definitions']['subgraphs']:
-                for node in graph.get('nodes', []):
-                    if node['type'] == 'LoadImage':
-                        self.assertEqual(node['widgets_values'][0], 'robot.png')
-                        self.assertEqual(node['widgets_values_named']['image'], 'robot.png')
-                    if node['type'] == 'TextEncodeQwenImage21':
-                        self.assertEqual(node['widgets_values_named']['prompt'], expected)
-                        self.assertEqual(node['widgets_values'][0], expected)
+        for manifest in (distribution/'workflows').rglob('manifest.json'):
+            for record in json.loads(manifest.read_text()).values():
+                self.check_public_inputs(distribution, record, expected)
+
+    def check_public_inputs(self, distribution, record, expected):
+        workflow = json.loads((distribution/record['path']).read_text())
+        self.assertEqual(parameters(workflow)[2]['prompt'], expected)
+        for graph in [workflow]+workflow['definitions']['subgraphs']:
+            for node in graph.get('nodes', []):
+                if node['type'] == 'LoadImage':
+                    self.assertEqual(node['widgets_values'][0], 'robot.png')
+                    self.assertEqual(node['widgets_values_named']['image'], 'robot.png')
+                if node['type'] == 'TextEncodeQwenImage21':
+                    self.assertEqual(node['widgets_values_named']['prompt'], expected)
+                    self.assertEqual(node['widgets_values'][0], expected)

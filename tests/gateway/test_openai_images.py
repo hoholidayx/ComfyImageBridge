@@ -181,7 +181,7 @@ class OpenAIImagesTest(unittest.IsolatedAsyncioTestCase):
         jpeg = image_bytes('JPEG', 'green')
         webp = image_bytes('WEBP', 'blue')
         async with self.serve() as (_, http):
-            for quality, steps, lora in ((None, 40, False), ('auto', 40, False), ('medium', 40, False),
+            for quality, steps, lora in ((None, 8, True), ('auto', 8, True), ('medium', 40, False),
                                          ('high', 40, False), ('low', 6, True)):
                 with self.subTest(quality=quality):
                     request = {'prompt': PROMPT, 'n': 1, 'response_format': 'b64_json', 'output_format': 'png',
@@ -199,6 +199,7 @@ class OpenAIImagesTest(unittest.IsolatedAsyncioTestCase):
                                               ('image[]', ('third.webp', webp))])
             self.check_image(response)
         graph = self.backend.posts[-1]['prompt']
+        self.assertEqual(graph['458']['inputs']['steps'], 8)
         self.assertFalse(graph['468']['inputs']['switch'])
         self.assertEqual(self.backend.uploads[0], png)
         self.assertEqual(len(self.backend.uploads), 3)

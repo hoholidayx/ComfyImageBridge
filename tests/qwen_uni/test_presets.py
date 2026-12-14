@@ -46,6 +46,14 @@ class PresetTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 normalize({'prompt': 'x', **override})
 
+    def test_fixed_legacy_selection(self):
+        for args, preset in [({}, 'chatr'), ({'steps': 8}, 'chatr'), ({'use_lora': True}, 'fast'),
+                             ({'use_lora': False}, 'quality'), ({'steps': 40}, 'quality')]:
+            self.assertEqual(normalize({'prompt': 'cube', **args})['preset'], preset)
+        for args in ({'steps': 40}, {'cfg': True}, {'use_lora': False}, {'steps': 6}):
+            with self.assertRaises(ValueError):
+                normalize({'prompt': 'cube', 'preset': 'chatr', **args})
+
     def test_character_limit(self):
         self.assertEqual(len(normalize({'prompt': '字'*8000})['prompt']), 8000)
         with self.assertRaises(ValueError):
@@ -56,7 +64,7 @@ class PresetTest(unittest.TestCase):
             quality=normalize({'prompt':'x','preset':'quality'},alias)
             self.assertEqual((quality['steps'],quality['use_lora']),(steps,False))
             self.assertEqual(normalize(quality,alias),quality)
-            self.assertEqual(normalize({'prompt':'x'},alias)['steps'],40)
+            self.assertEqual(normalize({'prompt':'x'},alias)['steps'],8)
             wrong=25
             with self.assertRaisesRegex(ValueError,f'{steps} steps'):
                 normalize({'prompt':'x','preset':'quality','steps':wrong},alias)

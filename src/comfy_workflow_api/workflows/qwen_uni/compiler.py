@@ -4,6 +4,7 @@ import json
 from . import _edit
 from .contract import normalize
 
+CHATR_WORKFLOW = "ChatR-Omni-90K-8step-test.json"
 UNIFIED_WORKFLOW = "qwen-image-2.1-unified.json"
 
 WORKFLOWS = {

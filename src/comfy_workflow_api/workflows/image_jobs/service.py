@@ -21,7 +21,7 @@ from ...task_status.view import status_detail
 from .. import h3_image
 from ..h3_image.backend import H3ImageUnavailable
 from ..image_models import QWEN, enabled_models
-from ..qwen_uni.contract import DEFAULT_PRESET
+from ..qwen_uni.contract import default_preset
 from ..qwen_uni.retention import saved_seed_sources
 from .request import MAX_IMAGES, ImageJobError, canonical_task_id, normalize_request
 from .store import ImageJobStore
@@ -89,15 +89,24 @@ class ImageJobs:
     def submit(self, request_id, prompt, preset=None, size='auto', seed=None, images=(), *, model=QWEN, idempotency_context=None):
         task_id = canonical_task_id(request_id)
         images = tuple(images)
-        payload = normalize_request(prompt, DEFAULT_PRESET if preset is None else preset, size, seed, images, model)
+        default = default_preset(self.api.settings) if model == QWEN else 'quality'
+        payload = normalize_request(prompt, default if preset is None else preset, size, seed, images, model)
         request = json.dumps(payload, sort_keys=True)
-        identity = request if idempotency_context is None else json.dumps([payload, idempotency_context], sort_keys=True)
-        fingerprint = hashlib.sha256(identity.encode()).hexdigest()
+
+        def fingerprint_for(profile):
+            fields = {**payload, 'preset': profile}
+            identity = fields if idempotency_context is None else [fields, idempotency_context]
+            return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+
+        fingerprint = fingerprint_for(payload['preset'])
         fingerprints = {fingerprint}
-        if preset is None and idempotency_context is None:
-            # An omitted preset can replay an existing fast task. New tasks keep the default fingerprint.
-            fast_request = json.dumps({**payload, 'preset': 'fast'}, sort_keys=True)
-            fingerprints.add(hashlib.sha256(fast_request.encode()).hexdigest())
+        if preset is None:
+            # An omitted MCP preset can replay any original profile. OpenAI auto keeps its context.
+            fingerprints.add(fingerprint_for('quality'))
+            if model == QWEN:
+                fingerprints.add(fingerprint_for('chatr'))
+            if idempotency_context is None:
+                fingerprints.add(fingerprint_for('fast'))
         row = self.store.find(task_id)
         if row is not None:
             return self._existing(row, fingerprints)

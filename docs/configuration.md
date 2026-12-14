@@ -1,8 +1,12 @@
 # 配置与部署边界
 
+## Windows
+
+正式服务读取独立 `config/windows.toml`。安装、启动和后端路径见 [Windows 部署](../windows/README.md)。模型映射见[默认值与回退](#uni-默认模型与回退)。
+
 ## Ubuntu
 
-保留完整 `ubuntu/` 目录结构，包括配置、脚本、工作流和示例；推荐部署为 `~/workspace/comfy-workflow-api`。本项目当前面向源码 checkout + `uv sync --locked` 的运行方式；不要只复制 wheel 后丢弃配套文件。
+Linux 部署保留完整仓库目录结构，包括配置、脚本、工作流和示例；推荐部署为 `~/workspace/comfy-workflow-api`。本项目当前面向源码 checkout + `uv sync --locked` 的运行方式；不要只复制 wheel 后丢弃配套文件。
 
 主要配置在 `config/settings.toml`：
 
@@ -39,3 +43,20 @@
 ComfyUI 的 uv 环境与本模块 `.venv` 相互独立。管理脚本会检查原启动脚本及受保护环境；原脚本需要改变依赖时应停止并诊断，不能改用裸 `python main.py` 绕过。启动参数、HSA/MIOpen 设置继续属于原脚本。
 
 从 0.8.x 升级时，按新版文件清单更新部署目录。移除旧版的 `config/client-contract.json` 及 Python 包中的 `workflow_bridge.py`、`runtime_bridge.py`、`runtime_operation_worker.py`，保留实际配置和运行数据。外部调用方使用 [MCP 接口](mcp.md)。
+
+## UNI 默认模型与回退
+
+两个别名 `qwen-image-2.1-t2i`、`qwen-image-2.1-edit` 和公开模型 `qwen-image-2.1` 保持不变。默认文生图和编辑使用同一份 ChatR 90K 工作流。编辑接回 1–10 张有序 PNG，auto 使用编码器的 latent，显式画布和比例选择沿用原逻辑。文生图保留 seed，编辑每次新任务独立抽取。三个档位固定 KSampler、Euler/simple、CFG 1、denoise 1，负向提示词为空。
+
+| SDK / MCP preset | OpenAI Images quality | 实际执行 |
+| --- | --- | --- |
+| 省略 | 省略或 auto | 取部署默认值，新安装为 chatr |
+| chatr | 使用默认 chatr 时选 auto | 90K + Turbo LoRA 1.0，8 步，ModelSamplingFlux |
+| fast | low | 原版 UNI + Pruna LoRA，6 步 |
+| quality | medium 或 high | 原版 UNI，无加速 LoRA，40 步 |
+
+SDK 兼容旧请求。省略 preset 时，显式 steps 仅能是 6、8、40，分别选择 fast、chatr、quality。只给 use_lora 时 true 选 fast，false 选 quality。冲突组合、非 1 CFG、非空负向和其他步数拒绝。MCP 和 OpenAI Images 不开放底层参数。H3 Image 仍默认 quality，两档均为 6 步。
+
+ChatR 需要 `qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors`、`chatrlabs-omni-turbo-8step-fp32.safetensors`，复用 `qwen3vl_8b_int8_convrot.safetensors` 和 `qwen_image_2.1_vae_bf16.safetensors`。快照基于 `ChatR-Omni-90K-8step-test.json`，独立保存在 `workflows/chatr/`。原版在 `workflows/`。各有 manifest、规范 JSON SHA-256 和 supported 拓扑。显式同步只更新所选默认模型。校验或加载失败时不自动换模型。
+
+模型回退只需在现有配置的 `[qwen_image]` 写入 `default_preset = "quality"`，排空后重启 Bridge。恢复用 `"chatr"`。不改 ComfyUI 路径、计划任务、权重或 MIOpen 开关。显式档位优先，队列保存受理时的档位。重放原 ID 取回原任务，验收新默认值须用新 ID。

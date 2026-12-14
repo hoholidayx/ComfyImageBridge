@@ -19,6 +19,7 @@ from ..storage import cleanup_lock, now, read_json, write_json
 from .qwen_uni.retention import cleanup_after_fetch, result_pin
 from ..metadata import backend_metadata
 from .qwen_uni import snapshots
+from .qwen_uni.contract import default_preset
 from ..task_diagnostics import TERMINAL, THERMAL_STOP, decorate, thermal_interruption
 
 
@@ -31,7 +32,7 @@ class WorkflowRuns(BackendContext):
         return {"system": self.client.request("/system_stats"), "queue": self.client.request("/queue")}
 
     def list_workflows(self):
-        listing = snapshots.list_workflows(self.root)
+        listing = snapshots.list_workflows(self.root, default_preset(self.settings))
         if self.settings['h3_image']['enabled']:
             listing['registered'] = {**listing['registered'], h3_image.MODEL: 'h3_image/graph.json'}
         return listing
@@ -39,10 +40,10 @@ class WorkflowRuns(BackendContext):
     def sync_workflows(self):
         return snapshots.sync_workflows(self)
 
-    def _snapshot(self, alias):
+    def _snapshot(self, alias, preset=None):
         if alias == h3_image.MODEL:
             return h3.read_snapshot()
-        return snapshots.read_snapshot(self.root, self.data, alias)
+        return snapshots.read_snapshot(self.root, self.data, alias, preset or default_preset(self.settings))
 
     def _request(self, request, request_dir=None):
         request = copy.deepcopy(request)
@@ -62,8 +63,8 @@ class WorkflowRuns(BackendContext):
         return image_models.prepare_request(workflow, request, self.settings, exclusions=exclusions)
 
     def compile(self, workflow, request, request_dir=None):
-        snapshot, manifest = self._snapshot(workflow)
         request = self._prepare_image_request(workflow, request, request_dir)
+        snapshot, manifest = self._snapshot(workflow, request.get('preset'))
         return {"workflow": workflow, "snapshot": manifest, "submitted": False,
                 "prompt": compile_graph(workflow, snapshot, request, settings=self.settings),
                 "request_used": request, "seed_used": request['seed'], 'seed_policy': image_models.seed_policy(workflow)}
@@ -81,9 +82,9 @@ class WorkflowRuns(BackendContext):
 
     def submit(self, workflow, request, request_dir=None, *, task_id=None, readiness=None, before_prompt=None, check_dispatch=None,
                _edit_seed_exclusions=(), progress_binding=None):
-        snapshot, manifest = self._snapshot(workflow)
         original_request = copy.deepcopy(request)
         request = self._prepare_image_request(workflow, request, request_dir, _edit_seed_exclusions)
+        snapshot, manifest = self._snapshot(workflow, request.get('preset'))
         compile_graph(workflow, snapshot, request, settings=self.settings)  # validate before copying or uploading
         task_id = task_id or str(uuid.uuid4())
         self._directory(task_id)  # validate a caller-reserved ID before writing admission state

@@ -51,15 +51,23 @@ E:\ComfyBridge\.venv\Scripts\python.exe .\test_platform.py -v
 
 原生视频凭据仅放在获准客户端，**不要**抄到文档或聊天。图像/视频 MCP 返回任务应从对应接口取回；`data` 下原始回执不是客户端 API。开启多图或其它模型前另做验证。
 
+## UNI 模型切换
+
+两种入口省略档位默认使用 ChatR 90K 8 步。仅切回原版时，在现有 `[qwen_image]` 下设 `default_preset = "quality"`，排空队列后用 `bridge.ps1 restart`，不重启 ComfyUI。恢复时设为 `"chatr"`。显式 fast/quality 仍选原版。保留 scoped_edit_miopen，仅在 Windows 安装专用节点后启用。两套权重与快照见仓库 docs/configuration.md。
+
+计划任务继承交互登录限制。没有已登录的桌面时，手工运行该任务可能不启动进程。确认没有监听或正在加载的后端，再通过 Win32_Process.Create 从 E:\ComfyUI 执行 `cmd.exe /d /c "E:\ComfyUI\Start-ComfyUI.cmd <NUL > E:\ComfyUI\stage\comfy-task.log 2>&1"`。独立会话复查进程、端口和系统信息，不要重复启动。
+
 ## 实机烟测
 
 ```powershell
 $py='E:\ComfyBridge\.venv\Scripts\python.exe'
 $app='E:\ComfyBridge\app'
-& $py "$app\windows\smoke.py" --output-dir E:\tmp\comfybridge-smoke
-& $py "$app\windows\smoke.py" --edit "$app\examples\robot.png" --output-dir E:\tmp\comfybridge-smoke
-& $py "$app\windows\smoke.py" --video "$app\examples\robot.png" --token E:\ComfyBridge\secrets\local.token --output-dir E:\tmp\comfybridge-smoke
+& $py "$app\windows\smoke.py" --url http://<Windows-LAN-IP>:8787 --output-dir E:\tmp\comfybridge-smoke
+& $py "$app\windows\smoke.py" --edit "$app\examples\robot.png" --url http://<Windows-LAN-IP>:8787 --output-dir E:\tmp\comfybridge-smoke
+& $py "$app\windows\smoke.py" --video "$app\examples\robot.png" --token E:\ComfyBridge\secrets\local.token --url http://<Windows-LAN-IP>:8787 --output-dir E:\tmp\comfybridge-smoke
 ```
+
+可传 `--edit robot.png palette.png` 验双图，`--preset fast` 或 `--preset quality` 验原版。
 
 2026-12-10，实际 Windows / RX 7900 XTX，ComfyUI 0.48.0、保留 1 GiB 显存。以下是三次**单次端到端耗时**（提交、轮询、取件与校验），非吞吐基准：
 

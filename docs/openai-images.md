@@ -4,6 +4,8 @@ Bridge 在现有 HTTP 监听上提供模型发现、Qwen UNI 和 MiniMax H3 Imag
 
 ## 启用方式
 
+Windows 在 `config/windows.toml` 配置下列 openai_images 表，排空队列后通过 `bridge.ps1 restart` 生效。[Windows 部署](../windows/README.md)
+
 在 Ubuntu 私有配置中启用接口，待队列排空，关闭 stdio 客户端，依次停止 HTTP 和共享 worker，再启动 HTTP 并重连 stdio。用两个管理脚本的 `status` 检查监听与 worker 归属。监听地址和端口由 `mcp.host` 与 `mcp.port` 指定，随包端口为 8787。[配置说明](configuration.md) · [服务管理](mcp.md#ubuntu-部署)
 
 ```toml
@@ -30,7 +32,7 @@ max_total_pixels = 12582912
 
 - `prompt` 必填，最多 8000 字符。`model` 默认 `qwen-image-2.1`，`n` 默认且仅支持 `1`。
 - `size` 默认 `auto`。文生图使用 1024×1024，Qwen 编辑跟随编码器处理后的首图。H3 编辑取首图比例，长边超过 2048 时等比缩小，然后按 32 对齐，输出每边至少 64。支持 `宽x高`，每边为 64–2048 且为 32 的倍数，也支持 `1:1`、`2:3`、`3:2`、`3:4`、`4:3`、`9:16`、`16:9`、`21:9`。
-- Qwen 的 `quality=low` 使用 6 步加速 LoRA。省略 `quality` 或传 `auto`、`medium`、`high` 使用 40 步基础模型。两档均使用 Euler/simple，CFG 固定为 1。
+- Qwen 的 `quality=low` 使用 6 步加速 LoRA。省略 `quality` 或传 `auto` 使用部署默认值（ChatR 90K，8 步 LoRA），`medium`、`high` 使用原版 40 步基础模型。三档均使用 Euler/simple，CFG 固定为 1。
 - H3 Image 接受 `auto`、`low`、`medium` 和 `high`，都使用原生 KSampler 6 步、Euler/simple、CFG 1、denoise 1。编辑提示词用 `<Picture 1>`、`<Picture 2>` 指代上传顺序。Qwen 使用 `<image1>`、`<image2>`。
 - 编辑接收单帧 PNG、JPEG、WebP。请求体最多 48 MiB，单张参考图最多 20 MiB，参考图合计最多 32 MiB，每边最多 8192 像素且面积最多 3200 万像素。JPEG 和 WebP 转为 PNG 后再次校验字节数。
 - 成功响应中 `created` 是任务完成时的 Unix 秒，`data[0].b64_json` 是 PNG 的 base64。可显式传入 `output_format=png`、`response_format=b64_json`、`stream=false` 或 `partial_images=0`。遮罩、远程参考图链接和其他未支持参数返回 `400`。[文生图格式](https://developers.openai.com/api/reference/resources/images/methods/generate) · [编辑格式](https://developers.openai.com/api/reference/resources/images/methods/edit)

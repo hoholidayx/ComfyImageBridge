@@ -14,11 +14,7 @@ Linux 的 stdio 集成用例在临时部署目录启动宿主子进程、共享 
 
 同一检出在版本号未变时可能复用已构建的 wheel。验证当前源码的非 editable 安装，可在 `uv sync --project . --locked --extra mcp --no-editable` 后加 `--reinstall-package comfy-workflow-api`，或从 `uv build --project . --wheel` 的本次产物安装。
 
-单独验证 Ubuntu 包：
-
-```bash
-uv run --project . --locked --extra mcp python scripts/check.py
-```
+Windows 发行包在 app 目录用独立环境运行 `python -B -m unittest discover -s windows -v`。发布清单与无 Linux 目录的安装方法见 [Windows 部署](../windows/README.md)。
 
 真实生成属于显式验收步骤，请使用几何示例，并确认现场 ComfyUI/GPU 正常。当前打包验证不会擅自执行真实生成、唤醒、关机或重启。
 
@@ -35,6 +31,8 @@ uv run --project . --locked --extra mcp python scripts/check.py
 | UNI 编译、seed 和结果保留 | `workflows/qwen_uni/` |
 | H3 输入、runner、执行图与 MP4 校验 | `workflows/h3_omni/` |
 | SDK 与 CLI | `api.py`、`cli.py` |
+| 平台选择与 Windows 运行时、进程、网关、视频适配 | `platforms/__init__.py`、`platforms/windows*.py` |
+| POSIX 适配 | `platforms/posix.py` |
 | 运行时接口与 Ubuntu 实现 | `backend.py`、`operations/runtime.py` |
 | Bridge 监听与启停 | `operations/bridge/` |
 | Bridge 环境观测和 ComfyUI 生命周期规则 | `operations/environment_monitor.py` |
@@ -54,7 +52,7 @@ uv run --project . --locked --extra mcp python scripts/check.py
 ## 发布步骤
 
 1. 从目标 Comfy 主机检出固定提交并按[部署步骤](native-jobs.md)构建。保持 Python 3.12 和独立 uv 环境。SDK 基础安装使用标准库，MCP 依赖放在 `mcp` 可选组。
-2. 更新 Ubuntu 包版本和必要文档，运行根检查脚本与 `git diff --check`。获准实机验收时，Qwen 通过 MCP 跑两档文生图和编辑，H3 通过原生 API 核对本次涉及的尺寸、素材接线和 MP4。记录实际部署版本和验收结果。[MCP 验收](mcp.md#独立验收) · [H3 部署与验收](native-jobs.md#在目标-comfy-主机部署) · [实机验收记录](mcp-rollout.md)
+2. 更新公共包版本和必要文档，运行根检查脚本与 `git diff --check`。获准实机验收时，Qwen 通过 MCP 跑默认 ChatR 和原版两档文生图和编辑，H3 通过原生 API 核对本次涉及的尺寸、素材接线和 MP4。记录实际部署版本和验收结果。[MCP 验收](mcp.md#独立验收) · [H3 部署与验收](native-jobs.md#在目标-comfy-主机部署) · [实机验收记录](mcp-rollout.md)
 3. 发布前核对内容只包含源码、文档和合成示例，排除用户实际配置、图片、任务、模型及密钥。
 
 工作流修改通过显式同步产生新快照；同步前先从 ComfyUI 保存工作流，再在测试环境校验新拓扑与采样通路。分发前去掉用户默认提示词和参考图名，并更新内容 hash。更换拓扑不能只复制旧 allowlist。

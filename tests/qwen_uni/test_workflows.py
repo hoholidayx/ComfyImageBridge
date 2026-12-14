@@ -34,7 +34,7 @@ class WorkflowsTest(unittest.TestCase):
         self.enterContext(patch('comfy_workflow_api.workflows.image_models.host.edit_encoder', SCOPED_EDIT_ENCODER))
         aliases = [('qwen-image-2.1-edit', 'edit-single.json'), ('qwen-image-2.1-t2i', 't2i.json')]
         for alias, example in aliases:
-            for preset in ('fast', 'quality'):
+            for preset in ('chatr', 'fast', 'quality'):
                 with self.subTest(alias=alias, preset=preset):
                     def compile_with(enabled):
                         self.api.settings['qwen_image']['scoped_edit_miopen'] = enabled
@@ -142,13 +142,14 @@ class WorkflowsTest(unittest.TestCase):
         self.assertEqual(result['sampling_config'], config)
 
     def test_fast_requires_the_verified_six_step_lora(self):
-        snapshot, _ = self.api._snapshot('qwen-image-2.1-t2i')
+        snapshot, _ = self.api._snapshot('qwen-image-2.1-t2i', 'fast')
         subgraph = snapshot['definitions']['subgraphs'][0]
         next(node for node in subgraph['nodes'] if node['id'] == 479)['widgets_values_named']['lora_name'] = 'other.safetensors'
         with self.assertRaisesRegex(ValueError, 'Unsupported fast LoRA'):
             compile_graph('qwen-image-2.1-t2i', snapshot, self.request('t2i.json'))
 
     def test_sync_keeps_one_uni_graph_for_both_aliases(self):
+        self.api.settings['qwen_image']['default_preset'] = 'quality'
         snapshot, entry = self.api._snapshot('qwen-image-2.1-edit')
         parent, _, defaults = parameters(snapshot)
         self.assertEqual((defaults['steps'], defaults['use_lora']), (40, False))
@@ -223,6 +224,47 @@ class WorkflowsTest(unittest.TestCase):
         self.assertEqual(state["state"], "failed")
         self.assertEqual(self.client.posts, 1)
 
+    def test_chatr_defaults_and_fixed_fallback(self):
+        for alias, example in [('qwen-image-2.1-t2i', 't2i.json'), ('qwen-image-2.1-edit', 'edit-single.json')]:
+            request = self.request(example)
+            request.pop('preset')
+            request['output_size'] = dict(mode='explicit', width=832, height=1248)
+            result = self.api.compile(alias, request, ROOT/'examples')
+            graph = result['prompt']
+            self.assertEqual(result['snapshot']['source'], 'ChatR-Omni-90K-8step-test.json')
+            self.assertEqual(graph['458']['inputs']['model'], ['496', 0])
+            self.assertEqual(graph['458']['inputs']['steps'], 8)
+            self.assertEqual(graph['496']['inputs'], dict(max_shift=0.6935483870967742, base_shift=.5,
+                                                        width=832, height=1248, model=['485', 0]))
+            self.assertEqual(graph['479']['inputs']['strength_model'], 1)
+            self.assertEqual(graph['485']['inputs']['on_true'], ['469', 0])
+            self.assertEqual(graph['469']['inputs']['model'], ['479', 0])
+            self.assertIn('step90000', graph['451']['inputs']['unet_name'])
+            for preset, steps in [('fast', 6), ('quality', 40)]:
+                old = self.api.compile(alias, {**request, 'preset': preset}, ROOT/'examples')['prompt']
+                self.assertNotIn('496', old)
+                self.assertEqual(old['458']['inputs']['steps'], steps)
+                self.assertNotEqual(old['451'], graph['451'])
+
+    def test_chatr_integrity_and_profile_isolation(self):
+        alias = 'qwen-image-2.1-t2i'
+        snapshot, entry = self.api._snapshot(alias)
+        self.client.workflow = lambda name: copy.deepcopy(snapshot)
+        self.api.sync_workflows()
+        self.assertEqual(self.api._snapshot(alias, 'quality')[1]['source'], 'qwen-image-2.1-unified.json')
+        lora = next(n for n in snapshot['definitions']['subgraphs'][0]['nodes'] if n['id'] == 479)
+        lora['widgets_values_named']['strength_model'] = .5
+        with self.assertRaisesRegex(ValueError, 'ChatR'):
+            compile_graph(alias, snapshot, {'prompt': 'cube', 'output_size': dict(mode='explicit', width=512, height=512)})
+        with self.assertRaisesRegex(ValueError, 'ChatR'):
+            self.api.sync_workflows()
+        self.api._snapshot(alias)
+        write_json(self.root/entry['path'], snapshot)
+        with self.assertRaisesRegex(ValueError, 'integrity'):
+            self.api.compile(alias, {'prompt': 'cube'})
+        self.api.settings['qwen_image']['default_preset'] = 'quality'
+        self.assertEqual(self.api.compile(alias, {'prompt': 'cube'})['request_used']['steps'], 40)
+
     def test_corrupt_snapshot_rejected(self):
         manifest = read_json(self.root / "workflows/manifest.json")
         path = self.root / manifest["qwen-image-2.1-t2i"]["path"]
@@ -233,7 +275,7 @@ class WorkflowsTest(unittest.TestCase):
             self.api.compile("qwen-image-2.1-t2i", self.request("t2i.json"))
 
     def test_compile_does_not_change_snapshot(self):
-        snapshot, _ = self.api._snapshot("qwen-image-2.1-t2i")
+        snapshot, _ = self.api._snapshot("qwen-image-2.1-t2i", "fast")
         original = copy.deepcopy(snapshot)
         compile_graph("qwen-image-2.1-t2i", snapshot, self.request("t2i.json"))
         self.assertEqual(snapshot, original)
