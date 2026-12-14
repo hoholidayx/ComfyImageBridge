@@ -105,7 +105,7 @@
 ## 检查方法
 
 ```bash
-uv run --project ubuntu python scripts/check.py --offline
+uv run --project . python scripts/check.py --offline
 git diff --check
 ```
 
@@ -123,7 +123,7 @@ git diff --check
 | 快照内容与拓扑校验 | 通过 |
 | 公开文档相对链接、合成示例与凭据/路径扫描 | 通过 |
 
-当前分发快照内容 SHA256 为 `7bbe1666387108ddf275b99c267d8fed2e6304d9abdaa1a85005a61bb69969c1`，拓扑 SHA256 为 `a60b534255a6d6efdac085a93548c40fa0ff6fe9c97d0494ad135e91cd627388`。客户端期望 hash 以同一提交中的 `ubuntu/config/client-contract.json` 为准。
+当前分发快照内容 SHA256 为 `7bbe1666387108ddf275b99c267d8fed2e6304d9abdaa1a85005a61bb69969c1`，拓扑 SHA256 为 `a60b534255a6d6efdac085a93548c40fa0ff6fe9c97d0494ad135e91cd627388`。客户端期望 hash 以同一提交中的 `config/client-contract.json` 为准。
 
 另外验证五个示例经 CLI 和 SDK 离线编译结果一致，新目录创建独立 Ubuntu 环境后可导入 SDK 并识别两个别名。安装测试使用临时 profile，不覆盖真实插件目录。
 

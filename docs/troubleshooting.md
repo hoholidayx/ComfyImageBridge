@@ -1,12 +1,12 @@
 # 故障排查
 
-stdio 和 HTTP 生图先用 `scripts/bridge-worker.sh status` 检查共享 worker，再用 `scripts/comfyui-service.sh status` 检查 ComfyUI 渲染就绪。HTTP 监听另查 `scripts/mcp-service.sh status` 和 `/healthz`。提交结果不确定时，生图沿用原任务 UUID，H3 沿用原任务 ID 或提交时保存的 `request_key`。[MCP 接入](mcp.md) · [H3 请求与恢复](native-jobs.md#请求与恢复)
+stdio 和 HTTP 生图先用 `ubuntu/scripts/bridge-worker.sh status` 检查共享 worker，再用 `ubuntu/scripts/comfyui-service.sh status` 检查 ComfyUI 渲染就绪。HTTP 监听另查 `ubuntu/scripts/mcp-service.sh status` 和 `/healthz`。提交结果不确定时，生图沿用原任务 UUID，H3 沿用原任务 ID 或提交时保存的 `request_key`。[MCP 接入](mcp.md) · [H3 请求与恢复](native-jobs.md#请求与恢复)
 
 ## HTTP 正常但不出图
 
 检查 `ready`、`suspect_stale_gpu`、`observed_at`、服务实例/恢复信息和渲染验证记录。唤醒后旧 GPU 上下文可能失效，HTTP 活着不能证明 GPU 可用。
 
-收到 `external_gpu_busy` 时，查看 `scripts/bridge-worker.sh status` 的 `environment.external_gpu`，核对目标 GPU、采样时间和可归因的 PID。实例或睡眠周期变化后等待新快照。已提交到 ComfyUI 的任务按原 ID 续查。按需启动受阻时查看 `environment.startup_blocker`，一次启动失败后用 `environment.startup` 和 worker 日志定位原因。[环境监控与按需启动](../ubuntu/README.md#共享-worker-环境监控与按需启动)
+收到 `external_gpu_busy` 时，查看 `ubuntu/scripts/bridge-worker.sh status` 的 `environment.external_gpu`，核对目标 GPU、采样时间和可归因的 PID。实例或睡眠周期变化后等待新快照。已提交到 ComfyUI 的任务按原 ID 续查。按需启动受阻时查看 `environment.startup_blocker`，一次启动失败后用 `environment.startup` 和 worker 日志定位原因。[环境监控与按需启动](../ubuntu/README.md#共享-worker-环境监控与按需启动)
 
 `thermal_cooldown` 表示 Monitor 正在等待热点和 PWM 一起回落。两个管理脚本的 `environment.thermal` 可查看读数和新鲜度。读数缺失时核对配置的 PCI 地址及 `comfyui-service/thermal/observer.log`。收到 `thermal_stop` 时，在对应任务目录用 `thermal-stop.json` 核对原 prompt ID 和触发读数。[任务温控](../ubuntu/README.md#任务温控)
 
@@ -34,7 +34,7 @@ SDK、CLI 和 MCP 对每个新 UNI edit 统一强制随机 seed，实际节点�
 
 ## 启动失败或端口冲突
 
-用 `scripts/comfyui-service.sh status` 查看 PID/启动标识、LISTEN 归属和日志。端口占用只以 LISTEN 证据判断，不能把 TIME-WAIT 当成另一个服务。外部进程占用或 PID 复用时管理器拒绝误杀。
+用 `ubuntu/scripts/comfyui-service.sh status` 查看 PID/启动标识、LISTEN 归属和日志。端口占用只以 LISTEN 证据判断，不能把 TIME-WAIT 当成另一个服务。外部进程占用或 PID 复用时管理器拒绝误杀。
 
 查看原 `run_comfyui.sh`、uv 预检、HSA/MIOpen 与日志。不要修改 ComfyUI 的 `uv.lock` 或受保护依赖来消除包装层报错，也不要重复拉起第二个 ComfyUI。
 

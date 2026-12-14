@@ -4,7 +4,7 @@
 
 Ubuntu 的 Bridge HTTP 应用与每个 stdio 子进程分别装配协议。HTTP MCP 和 stdio 共用同一份 MCP Server 定义。两者与 OpenAI Images 通过 `workflows/image_jobs/` 访问同一 SQLite 队列，H3 原生任务由 `gateway/native/` 受理。独立的 `gateway/worker.py` 持有数据目录的 worker 锁，恢复任务、协调两套队列并向 ComfyUI 的 `/prompt` 提交执行图。
 
-`workflows/image_jobs/` 保存公共请求、幂等指纹和 PNG。`workflows/image_runs.py` 负责提交、续查和取图，按模型选择 `workflows/qwen_uni/` 的 UNI 编译器或 `workflows/h3_image/` 的静态图、编码预算和本机节点校验。执行器从已保存的有效请求提供实际 seed。生图队列在提交前记录 prompt ID、固定结果，并用原 ID 续查。Qwen 快照位于 `ubuntu/workflows/`。
+`workflows/image_jobs/` 保存公共请求、幂等指纹和 PNG。`workflows/image_runs.py` 负责提交、续查和取图，按模型选择 `workflows/qwen_uni/` 的 UNI 编译器或 `workflows/h3_image/` 的静态图、编码预算和本机节点校验。执行器从已保存的有效请求提供实际 seed。生图队列在提交前记录 prompt ID、固定结果，并用原 ID 续查。Qwen 快照位于 `workflows/`。
 
 `workflows/h3_omni/` 管理有序输入、版本化执行图、runner 与 MP4 校验。原生任务按工作流 ID 选择 runner，网关将工作流拒绝原因转换为 HTTP 错误。H3 新任务在幂等查询之后、完整 PNG 解码之前检查总像素。带参考视频时，入队前用现有 ComfyUI Python 环境的 PyAV 检查 MP4。派发时检查本机节点能力，并将素材按内容哈希上传至任务目录。H3 子进程继承提交锁和任务锁，任务运行时每秒记录用于资源摘要的显存和可用内存。
 

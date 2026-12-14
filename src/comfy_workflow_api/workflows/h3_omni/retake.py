@@ -1,6 +1,6 @@
 """One continuous shot conditioned on its complete reference video."""
 from ...backend import BackendUnavailable, WorkflowRejected
-from ...settings import service_paths
+from ...platforms import host
 from .compiler import compile_guided_graph, default_resolution, normalize_resolution
 from .inputs import decode_media_reference, decode_omni_pngs, max_input_bytes, validate_references
 from .multiref import attach_media
@@ -51,7 +51,7 @@ class RetakeRunner(OmniRunner):
     def __init__(self, api):
         super().__init__(api)
         self.compatible_versions = (self.version,)
-        self.profiles = [] if self.windows else api.settings['omni'].get('retake_profiles', [])
+        self.profiles = [] if not host.supports_av else api.settings['omni'].get('retake_profiles', [])
 
     def check_admission(self, payload):
         if not self.profiles:
@@ -64,9 +64,9 @@ class RetakeRunner(OmniRunner):
 
     def validate_submission(self, payload, inputs):
         super().validate_inputs(inputs)
-        comfy, _, _ = service_paths(self.api.root, self.api.settings)
+        python = host.video_python(self.api, {})
         try:
-            verify_reference_mp4(inputs['reference_mp4'], comfy / '.venv/bin/python', frames=payload['target_frames'])
+            verify_reference_mp4(inputs['reference_mp4'], python, frames=payload['target_frames'])
         except ReferenceInspectorUnavailable as exc:
             raise BackendUnavailable(str(exc)) from exc
 

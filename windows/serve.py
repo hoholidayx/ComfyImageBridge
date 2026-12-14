@@ -7,7 +7,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 BUNDLE = HERE.parent
-sys.path.insert(0, str(BUNDLE / 'ubuntu' / 'src'))
+sys.path.insert(0, str(BUNDLE / 'src'))
 
 
 def main():
@@ -28,7 +28,7 @@ def main():
     import uuid
     import uvicorn
     from threading import Thread
-    root = BUNDLE / 'ubuntu'
+    root = BUNDLE
     cfg = load_settings(root)
     host, port = mcp_listen(cfg)
     data = Path(cfg['data_dir'])

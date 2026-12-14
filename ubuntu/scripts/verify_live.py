@@ -9,7 +9,7 @@ from comfy_workflow_api.client import png_size
 from comfy_workflow_api.compiler import digest, WORKFLOWS
 from comfy_workflow_api.storage import now, read_json, write_json
 
-root = Path(__file__).resolve().parents[1]
+root = Path(__file__).resolve().parents[2]
 api = WorkflowAPI(root)
 if any(api.health()["queue"].values()):
     raise RuntimeError("Wait for existing jobs before starting live verification")

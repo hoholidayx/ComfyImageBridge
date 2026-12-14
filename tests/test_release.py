@@ -12,10 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class ReleaseTests(unittest.TestCase):
     def test_versions_and_dependency_boundary(self):
-        project = tomllib.loads((ROOT / "ubuntu/pyproject.toml").read_text())["project"]
+        project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
         self.assertEqual(project["version"], VERSION)
         self.assertEqual(project["dependencies"], [])
-        lock = tomllib.loads((ROOT / "ubuntu/uv.lock").read_text())
+        lock = tomllib.loads((ROOT / "uv.lock").read_text())
         locked = {p["name"]: p for p in lock["package"]}
         self.assertEqual(locked[project["name"]]["version"], VERSION)
         self.assertIn("mcp", project["optional-dependencies"])
@@ -34,7 +34,7 @@ class ReleaseTests(unittest.TestCase):
                     self.assertTrue((path.parent / target).exists(), f"Broken link in {path.relative_to(ROOT)}: {target}")
 
     def test_only_synthetic_example_images_are_distributed(self):
-        images = sorted(str(path.relative_to(ROOT / "ubuntu")) for path in (ROOT / "ubuntu").rglob("*.png")
+        images = sorted(path.relative_to(ROOT).as_posix() for path in (ROOT).rglob("*.png")
                         if not {".venv", "data", "__pycache__"}.intersection(path.parts))
         self.assertEqual(images, ["examples/palette.png", "examples/robot.png"])
 

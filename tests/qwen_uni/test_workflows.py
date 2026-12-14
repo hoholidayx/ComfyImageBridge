@@ -30,7 +30,8 @@ class WorkflowsTest(unittest.TestCase):
         return read_json(ROOT / "examples" / name)
 
     def test_scoped_miopen_changes_only_edit_encoder(self):
-        from comfy_workflow_api.workflows.image_models import SCOPED_EDIT_ENCODER
+        from comfy_workflow_api.platforms.windows_host import edit_encoder as SCOPED_EDIT_ENCODER
+        self.enterContext(patch('comfy_workflow_api.workflows.image_models.host.edit_encoder', SCOPED_EDIT_ENCODER))
         aliases = [('qwen-image-2.1-edit', 'edit-single.json'), ('qwen-image-2.1-t2i', 't2i.json')]
         for alias, example in aliases:
             for preset in ('fast', 'quality'):
@@ -48,7 +49,8 @@ class WorkflowsTest(unittest.TestCase):
 
     def test_scoped_miopen_missing_node_does_not_submit_or_upload(self):
         from comfy_workflow_api.backend import BackendUnavailable
-        from comfy_workflow_api.workflows.image_models import SCOPED_EDIT_ENCODER
+        from comfy_workflow_api.platforms.windows_host import edit_encoder as SCOPED_EDIT_ENCODER
+        self.enterContext(patch('comfy_workflow_api.workflows.image_models.host.edit_encoder', SCOPED_EDIT_ENCODER))
         self.api.settings['qwen_image']['scoped_edit_miopen'] = True
         original = self.client.request
 

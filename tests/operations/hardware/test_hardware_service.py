@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 
 from support.fixtures import ROOT
-SPEC = importlib.util.spec_from_file_location('hardware_service', ROOT/'scripts/hardware-service.py')
+SPEC = importlib.util.spec_from_file_location('hardware_service', ROOT/'ubuntu/scripts/hardware-service.py')
 service = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(service)
 

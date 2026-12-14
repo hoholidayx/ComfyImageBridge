@@ -20,7 +20,7 @@ from PIL import Image
 
 
 ROOT = Path(__file__).resolve().parents[1]
-EXAMPLES = ROOT / "ubuntu" / "examples"
+EXAMPLES = ROOT / "examples"
 
 
 class ClientExampleTests(unittest.TestCase):

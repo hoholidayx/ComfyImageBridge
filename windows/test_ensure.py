@@ -17,7 +17,7 @@ import unittest
 from unittest.mock import Mock, patch
 import uuid
 
-ROOT = Path(__file__).resolve().parents[1] / 'ubuntu'
+ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 
 from comfy_workflow_api import WorkflowAPI

@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-SRC = Path(__file__).resolve().parents[1] / 'ubuntu' / 'src'
+SRC = Path(__file__).resolve().parents[1] / 'src'
 sys.path.insert(0, str(SRC))
 
 

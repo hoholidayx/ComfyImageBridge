@@ -18,8 +18,8 @@ HTTP 请求体最大 48 MiB。PNG 原素材每边最多 8192 px，面积最多 3
 
 ## 在目标 Comfy 主机部署
 
-1. 在目标主机检出固定的 ComfyBridge 提交，执行 `uv sync --project ubuntu --locked --extra mcp --no-editable`。完整检出提供 Qwen 的 SDK 配置和快照，以及全部 Python 模块。Omni 的 API 执行图作为包数据安装。
-2. 在主机维护独立私有配置。可把 `COMFY_BRIDGE_CONFIG` 指向绝对路径，并在 `scripts/mcp-service.sh` 的所有调用沿用它。配置 `data_dir` 为固定的部署数据路径。命令和日志由现有管理脚本记录。
+1. 在目标主机检出固定的 ComfyBridge 提交，执行 `uv sync --project . --locked --extra mcp --no-editable`。完整检出提供 Qwen 的 SDK 配置和快照，以及全部 Python 模块。Omni 的 API 执行图作为包数据安装。
+2. 在主机维护独立私有配置。可把 `COMFY_BRIDGE_CONFIG` 指向绝对路径，并在 `ubuntu/scripts/mcp-service.sh` 的所有调用沿用它。配置 `data_dir` 为固定的部署数据路径。命令和日志由现有管理脚本记录。
 3. 按目标卡填写 `omni.gpu_pci`，并将 `omni.enabled` 设为 `true`。给每个调用方设置一个不同的 Bearer 密钥文件。密钥文件须由 Bridge 运行用户拥有，权限为 `0600`，至少 32 个 ASCII 字符。只让可信内网客户端访问监听端口。
 
 ```toml
@@ -45,7 +45,7 @@ max_total_image_pixels = 48_000_000
 
 新提交使用被关闭的音视频参考、未启用的音视频尺寸或纯图请求无同画幅可用档位时，返回 `400 invalid_request`。关闭能力前已受理的等待任务，以及派发时发现所需节点或输入槽不可用的任务，记为 `failed/workflow_unavailable`。已有回执、在途任务状态和已完成的成片仍可查询。
 
-构建后的离线验收运行 `ubuntu/.venv/bin/python ubuntu/scripts/check.py`。人员确认原 ComfyUI 就绪后，用 `ubuntu/scripts/mcp-service.sh` 管理 HTTP，用 `ubuntu/scripts/bridge-worker.sh` 管理 Qwen/H3 共享 worker。两者均支持 `start`、`status`、`stop`、`restart`。切换版本前处理在途任务，CLI 指定所检出的 `ubuntu/` 为 `--root`。使用 `scripts/comfyui-service.sh status` 复核渲染就绪。[共享 worker 与切换](mcp.md#共享-worker-与切换)
+构建后的离线验收运行 `.venv/bin/python scripts/check.py`。人员确认原 ComfyUI 就绪后，用 `ubuntu/scripts/mcp-service.sh` 管理 HTTP，用 `ubuntu/scripts/bridge-worker.sh` 管理 Qwen/H3 共享 worker。两者均支持 `start`、`status`、`stop`、`restart`。切换版本前处理在途任务，CLI 指定检出根目录 为 `--root`。使用 `ubuntu/scripts/comfyui-service.sh status` 复核渲染就绪。[共享 worker 与切换](mcp.md#共享-worker-与切换)
 
 Omni 依赖目标 ComfyUI 已装的对应节点与模型权重。对目标 AMD GPU，用只读传感器校验热点和风扇 PWM，并核对 ComfyUI 的任务级取消接口。取片使用现有 `ffprobe`，缺少时使用配置中 ComfyUI 环境自带的 PyAV。包的依赖、工作流和代码从同一检出生成。[任务温控](../ubuntu/README.md#任务温控)
 

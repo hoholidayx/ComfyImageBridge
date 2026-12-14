@@ -2,7 +2,7 @@
 from hashlib import sha256
 
 from ...backend import BackendUnavailable, WorkflowRejected
-from ...settings import service_paths
+from ...platforms import host
 from .compiler import compile_guided_graph, default_dimensions, default_resolution, parse_resolution, validate_input_path
 from .inputs import normalize_multiref, validate_references
 from .reference_media import ReferenceInspectorUnavailable, verify_reference_mp4
@@ -51,7 +51,7 @@ class OmniMultirefRunner(OmniRunner):
     def __init__(self, api):
         super().__init__(api)
         self.enabled = api.settings['omni'].get('multiref_enabled', False)
-        self.av_references_enabled = not self.windows and api.settings['omni'].get('av_references_enabled', False)
+        self.av_references_enabled = host.supports_av and api.settings['omni'].get('av_references_enabled', False)
 
     def _legacy_version(self, snapshot_hash):
         return sha256(f'{self.workflow}:{snapshot_hash}'.encode('ascii')).hexdigest()
@@ -78,9 +78,9 @@ class OmniMultirefRunner(OmniRunner):
     def validate_inputs(self, inputs):
         super().validate_inputs(inputs)
         if 'reference_mp4' in inputs:
-            comfy, _, _ = service_paths(self.api.root, self.api.settings)
+            python = host.video_python(self.api, {})
             try:
-                verify_reference_mp4(inputs['reference_mp4'], comfy / '.venv/bin/python')
+                verify_reference_mp4(inputs['reference_mp4'], python)
             except ReferenceInspectorUnavailable as exc:
                 raise BackendUnavailable(str(exc)) from exc
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the Ubuntu SDK, MCP client and release offline."""
+"""Verify the Bridge SDK, MCP client and release offline."""
 import argparse
 from pathlib import Path
 import shutil
@@ -21,10 +21,10 @@ def main():
     if not uv:
         parser.error("uv not found; install/configure uv or supply --uv")
     offline = ["--offline"] if args.offline else []
-    project = str(root / "ubuntu")
+    project = str(root)
     subprocess.run([uv, "sync", "--project", project, "--locked", "--extra", "mcp", *offline], check=True)
     python = [uv, "run", "--project", project, "--no-sync", *offline, "python"]
-    subprocess.run([*python, str(root / "ubuntu/scripts/check.py")], cwd=root, check=True)
+    subprocess.run([*python, str(root / "scripts/check_snapshots.py")], cwd=root, check=True)
     subprocess.run([*python, "-m", "unittest", "discover", "-s", str(root / "tests"), "-v"],
                    cwd=root, check=True)
     print("Release checks passed; no live SSH, wake or generation operations were performed.", flush=True)

@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 
-SPEC = importlib.util.spec_from_file_location('verify_hardware_sleep', ROOT/'scripts/verify-hardware-sleep.py')
+SPEC = importlib.util.spec_from_file_location('verify_hardware_sleep', ROOT/'ubuntu/scripts/verify-hardware-sleep.py')
 verify = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(verify)
 

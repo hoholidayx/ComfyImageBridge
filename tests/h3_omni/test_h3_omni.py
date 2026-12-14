@@ -539,7 +539,7 @@ class OmniDimensionsTests(unittest.TestCase):
         with patch.object(self.multiref_module, 'verify_reference_mp4') as inspect:
             task = asyncio.run(submit())
         inspect.assert_called_once()
-        with patch.object(module, 'check_live'), patch.object(module.subprocess, 'Popen') as launch:
+        with patch.object(module, 'check_live'), patch('subprocess.Popen') as launch:
             dispatch_tick(self.image_jobs, self.jobs)
         launch.assert_called_once()
         child_args = launch.call_args.args[0]
@@ -610,7 +610,7 @@ class OmniDimensionsTests(unittest.TestCase):
         task = self.submit('stage', executor, self.mixed | {'resolution': '832x480'})
         task_id = task['task_id']
         mod = self.runner_module
-        with patch.object(mod, 'check_live'), patch.object(mod.subprocess, 'Popen') as launch:
+        with patch.object(mod, 'check_live'), patch('subprocess.Popen') as launch:
             dispatch_tick(self.image_jobs, self.jobs)
         self.assertEqual(launch.call_args.args[0][1:3], ['-m', self.multiref_module.__name__])
         scope = executor.scope(task_id)
@@ -674,7 +674,7 @@ class OmniDimensionsTests(unittest.TestCase):
     def test_receipt_dimensions_and_legacy_defaults_reach_mp4_validation(self):
         executor = self.base_runner
         executor.client.request.return_value = b'\0\0\0\x18ftypfixture'
-        with patch.object(self.runner_module, 'service_paths', return_value=(self.api.root, None, None)), \
+        with patch('comfy_workflow_api.settings.service_paths', return_value=(self.api.root, None, None)), \
                 patch.object(self.runner_module, 'verify_mp4') as verify:
             for metadata, expected in (({}, (768, 448)), ({'width': 800, 'height': 448}, (800, 448))):
                 task_id = str(uuid4())

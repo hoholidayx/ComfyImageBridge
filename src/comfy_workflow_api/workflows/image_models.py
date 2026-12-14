@@ -1,15 +1,16 @@
 """Public image model IDs and sampling implementations shared by both protocols."""
+from ..platforms import host
 from . import h3_image
 from .h3_image import backend as h3
 from .qwen_uni import compiler, contract, sampling
 from .qwen_uni import seed_policy as qwen_seeds
 
 QWEN = 'qwen-image-2.1'
-SCOPED_EDIT_ENCODER = 'ComfyBridgeTextEncodeQwenImage21MIOpen'
+
 
 
 def edit_encoder_enabled(workflow, settings):
-    return (workflow == qwen_seeds.EDIT_WORKFLOW
+    return (host.edit_encoder is not None and workflow == qwen_seeds.EDIT_WORKFLOW
             and settings.get('qwen_image', {}).get('scoped_edit_miopen', False))
 
 
@@ -40,7 +41,7 @@ def compile_graph(workflow, snapshot, request, uploaded=None, prefix='comfy-work
     if edit_encoder_enabled(workflow, settings or {}):
         for node in graph.values():
             if node['class_type'] == 'TextEncodeQwenImage21':
-                node['class_type'] = SCOPED_EDIT_ENCODER
+                node['class_type'] = host.edit_encoder
     return graph
 
 

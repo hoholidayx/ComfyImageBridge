@@ -3,7 +3,7 @@ from ipaddress import IPv4Address, IPv4Network
 import os
 from pathlib import Path
 import re
-import shutil
+from .platforms import host
 import stat
 import tomllib
 from urllib.parse import urlsplit
@@ -49,11 +49,7 @@ def resolve_path(value, base):
 
 
 def service_paths(root, settings):
-    service = settings.get('service', {})
-    comfy = resolve_path(service.get('comfy_dir', '~/workspace/ComfyUI'), root)
-    run = resolve_path(service.get('run_script', 'run_comfyui.sh'), comfy)
-    uv = service.get('uv_bin') or os.environ.get('COMFY_UV_BIN') or shutil.which('uv') or '~/.local/bin/uv'
-    return comfy, run, resolve_path(uv, root)
+    return host.service_paths(root, settings, resolve_path)
 
 
 def config_path(root):
@@ -137,7 +133,7 @@ def load_settings(root):
             raise ValueError('omni.output_dimensions requires positive integer min, max and step for width and height')
         if not dimensions_allowed(default_dimensions, limits):
             raise ValueError(f'omni.output_dimensions must include the default {default_resolution} on its grid')
-    if os.name != 'nt' and omni['enabled'] and not _PCI_ADDRESS.fullmatch(str(omni.get('gpu_pci', ''))):
+    if host.requires_pci and omni['enabled'] and not _PCI_ADDRESS.fullmatch(str(omni.get('gpu_pci', ''))):
         raise ValueError('omni.gpu_pci must be a PCI address such as 0000:03:00.0')
     environment = settings.setdefault('environment_monitor', {})
     if not isinstance(environment, dict) or type(environment.setdefault('auto_start', False)) is not bool:
@@ -183,11 +179,7 @@ def gateway_clients(root, settings):
         path = resolve_path(filename, root)
         with path.open('r', encoding='ascii') as stream:
             info = os.fstat(stream.fileno())
-            if os.name == 'nt':
-                from .platforms.windows import private_token
-                private = stat.S_ISREG(info.st_mode) and private_token(stream)
-            else:
-                private = stat.S_ISREG(info.st_mode) and not (info.st_mode & 0o077) and info.st_uid == os.geteuid()
+            private = stat.S_ISREG(info.st_mode) and host.private_token(stream)
             if not private:
                 raise ValueError('Bridge token files must be private to the service user')
             secret = stream.read(257).strip()

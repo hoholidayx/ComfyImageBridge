@@ -16,7 +16,7 @@ from comfy_workflow_api import WorkflowAPI
 from comfy_workflow_api import sleep_guard as guard
 from comfy_workflow_api.storage import now, read_json, write_json
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def verify():

@@ -7,8 +7,6 @@ from math import log
 import os
 from pathlib import Path
 import re
-import subprocess
-import sys
 import tempfile
 from threading import Event, Thread
 import time
@@ -18,7 +16,7 @@ from ...api import WorkflowAPI
 from ...backend import BackendUnavailable, ExternalGpuBusy, ThermalPaused, WorkflowRejected
 from ...client import APIError
 from ...platforms.locks import flock, LOCK_EX, LOCK_NB
-from ...settings import service_paths
+from ...platforms import host
 from ...storage import is_job_id, read_json, write_json
 from ...task_diagnostics import THERMAL_STOP, thermal_interruption
 from ...task_status.comfy import register
@@ -67,11 +65,7 @@ class OmniRunner:
     def __init__(self, api):
         self.api = api
         self.client = api.client
-        self.windows = os.name == 'nt'
-        self.environment = None
-        if not self.windows:
-            from ...operations.environment_monitor import EnvironmentView
-            self.environment = EnvironmentView(api.data)
+        self.environment = host.environment(api.data)
         self.home = api.data / 'omni-runs'
         self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
         snapshot_hash = snapshot()[0]['snapshot_sha256']
@@ -91,7 +85,7 @@ class OmniRunner:
                                          for h in heights if h >= 32 and h % 16 == 0)
         self.image_capacities.update(self.image_profiles)
         self.image_pixel_budget = config.get('max_total_image_pixels', max_total_image_pixels)
-        self.pci = None if self.windows else Path('/sys/bus/pci/devices') / config['gpu_pci']
+        self.pci = host.pci(config)
         self.progress_feed = None
 
     @staticmethod
@@ -216,16 +210,7 @@ class OmniRunner:
                 self._set_state(scope, 'staged')
             try:
                 progress_client_id = self.progress_feed.arm() if self.progress_feed else None
-                if self.windows:
-                    from ...platforms.windows_omni import start_guarded_worker
-                    start_guarded_worker(self.worker, task_id, owner, progress_client_id)
-                    handed_off = True
-                else:
-                    progress = ['--progress-client-id', progress_client_id] if self.progress_feed else []
-                    subprocess.Popen([sys.executable, '-m', type(self).__module__, '--root', str(self.api.root), *progress,
-                                      '--base-url', self.client.base_url, '--submission-fd', str(slot.fileno()), task_id],
-                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                     start_new_session=True, pass_fds=(slot.fileno(), owner.fileno()))
+                handed_off = host.launch(self, task_id, owner, slot, progress_client_id)
             except (OSError, RuntimeError):
                 self._set_state(scope, 'failed', 'worker_unavailable')
                 raise
@@ -264,7 +249,7 @@ class OmniRunner:
 
     def _comfy_path(self, path):
         # ComfyUI uses native separators when reporting some saved paths.
-        return path.replace('\\', '/') if self.windows and isinstance(path, str) else path
+        return host.comfy_path(path)
 
     def _upload_inputs(self, scope, task_id, filenames):
         folder = f'{input_namespace}/{task_id}'
@@ -323,12 +308,7 @@ class OmniRunner:
         scope = self.scope(task_id)
         receipt = read_json(scope / 'receipt.json')
         finished = Event()
-        if self.windows:
-            from ...platforms.windows_omni import NoTaskResources
-            resources = NoTaskResources()
-        else:
-            from ...operations.hardware.task_resources import TaskResources
-            resources = TaskResources(self.pci)
+        resources = host.resources(self.pci)
 
         def observe_resources():
             while not finished.is_set():
@@ -376,7 +356,7 @@ class OmniRunner:
                     state = self._poll(scope, task_id)
                     if state['state'] in ('failed', 'collecting'):
                         break
-                    if state['state'] == 'running' and not self.windows and sampler.ident is None:
+                    if state['state'] == 'running' and host.requires_pci and sampler.ident is None:
                         sampler.start()
                     if state['state'] in ('running', 'submitted'):
                         absent_since = time.monotonic()
@@ -434,12 +414,7 @@ class OmniRunner:
                 width = receipt.get('width', default_dimensions[0])
                 height = receipt.get('height', default_dimensions[1])
                 options = {'require_audio': receipt.get('require_audio', False), 'frames': receipt.get('frames')}
-                if self.windows:
-                    options['ffprobe'] = self.api.settings['omni'].get('ffprobe_path', 'ffprobe.exe')
-                    comfy_python = None
-                else:
-                    comfy_dir, _, _ = service_paths(self.api.root, self.api.settings)
-                    comfy_python = comfy_dir / '.venv/bin/python'
+                comfy_python = host.video_python(self.api, options)
                 verify_mp4(temporary, comfy_python, width, height, **options)
                 os.replace(temporary, result)
             finally:

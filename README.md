@@ -2,7 +2,7 @@
 
 在 ComfyUI 所在的 Ubuntu 主机运行工作流网关。Qwen UNI 和可按实例启用的 MiniMax H3 Image 通过 MCP 或 OpenAI Images 兼容接口生成 PNG，H3 Omni 通过原生 HTTP 排队并取回 MP4。执行代码和工作流快照由同一仓库维护。
 
-Ubuntu 部署包包含网关、工作流 SDK / CLI、Qwen UNI、H3 Image 和 H3 Omni 模块，以及本机运维脚本。[安装与配置](ubuntu/README.md)
+公共 SDK、CLI、工作流、队列和网关位于仓库根项目。正式环境见 [Windows 部署](windows/README.md)，另保留 [Linux 适配](ubuntu/README.md)。
 
 Ubuntu 使用自己的 Python 3.12 环境和 `uv.lock`。MCP 是可选依赖，工作流 SDK / CLI 仍可单独运行。ComfyUI、模型和受保护的 GPU 依赖由原有环境和 `run_comfyui.sh` 管理。
 

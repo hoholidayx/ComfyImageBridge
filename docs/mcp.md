@@ -8,15 +8,15 @@ H3 Omni 视频使用同一 Bridge 的 `/api/v1/jobs`。调用方需要独立的 
 
 ## Ubuntu 部署
 
-在 Ubuntu 上以管理现有 ComfyUI 的同一用户运行。保留完整 `ubuntu/` 部署目录、现有 `config/settings.toml` 和数据目录。新配置使用 `mcp.host = "lan"`。从回环部署升级时，先确认没有正在执行的任务，将现有配置中 `[mcp]` 的 `host` 改为 `"lan"` 或实际的可信内网 IPv4。MCP 管理脚本通过 Linux pidfd 确认被停止的进程。
+在 Ubuntu 上以管理现有 ComfyUI 的同一用户运行。保留完整仓库根目录、现有 `config/settings.toml` 和数据目录。新配置使用 `mcp.host = "lan"`。从回环部署升级时，先确认没有正在执行的任务，将现有配置中 `[mcp]` 的 `host` 改为 `"lan"` 或实际的可信内网 IPv4。MCP 管理脚本通过 Linux pidfd 确认被停止的进程。
 
 ```bash
 uv sync --locked --extra mcp
-scripts/mcp-service.sh start
-scripts/mcp-service.sh status
+ubuntu/scripts/mcp-service.sh start
+ubuntu/scripts/mcp-service.sh status
 ```
 
-`scripts/mcp-service.sh` 管理 HTTP 监听，支持 `start`、`stop`、`restart` 和 `status`。运行记录和日志位于 `<data_dir>/mcp-service/`。启动时验证 PID、监听归属和 `/healthz`。停止 HTTP 后，其他 stdio 会话和后台 worker 继续运行。ComfyUI 就绪由 `scripts/comfyui-service.sh status` 单独检查。
+`ubuntu/scripts/mcp-service.sh` 管理 HTTP 监听，支持 `start`、`stop`、`restart` 和 `status`。运行记录和日志位于 `<data_dir>/mcp-service/`。启动时验证 PID、监听归属和 `/healthz`。停止 HTTP 后，其他 stdio 会话和后台 worker 继续运行。ComfyUI 就绪由 `ubuntu/scripts/comfyui-service.sh status` 单独检查。
 
 ```toml
 [mcp]
@@ -27,20 +27,20 @@ port = 8787
 max_pending_tasks = 8
 ```
 
-`lan` 在启动时选择已连接的物理网卡上唯一的 RFC 1918 IPv4。多地址、桥接网卡或 VLAN 环境可直接填写指定的私网 IP，可用 `ip -br -4 addr` 查看。已运行的 MCP 用 `scripts/mcp-service.sh restart` 应用设置。`status` 中的 `host` 是实际绑定的地址，`owned_listener` 和 `healthy` 均应为 `true`。ComfyUI 仍使用本机回环端口 8188。
+`lan` 在启动时选择已连接的物理网卡上唯一的 RFC 1918 IPv4。多地址、桥接网卡或 VLAN 环境可直接填写指定的私网 IP，可用 `ip -br -4 addr` 查看。已运行的 MCP 用 `ubuntu/scripts/mcp-service.sh restart` 应用设置。`status` 中的 `host` 是实际绑定的地址，`owned_listener` 和 `healthy` 均应为 `true`。ComfyUI 仍使用本机回环端口 8188。
 
 客户端使用 `http://<Ubuntu 内网地址>:8787/mcp` 通过局域网直连。可先从客户端机器用 `curl --noproxy '*' http://<Ubuntu 内网地址>:8787/healthz` 检查 Bridge 的 HTTP 与 worker，再用下文的默认命令发现工具。`/mcp` 使用明文 HTTP、免凭据，校验 Host 与浏览器 Origin。可访问该入口的设备均可提交生图任务，持有任务 ID 即可查询和取图。
 
 ## Ubuntu 原生 stdio
 
-在 ComfyUI 所在的 Ubuntu 上安装同一固定检出和 `mcp` extra。宿主用部署账号启动前台子进程，以 stdin/stdout 交换 MCP 消息，日志写入 stderr。下面将 `/opt/comfybridge/ubuntu` 作为部署目录示例。
+在 ComfyUI 所在的 Ubuntu 上安装同一固定检出和 `mcp` extra。宿主用部署账号启动前台子进程，以 stdin/stdout 交换 MCP 消息，日志写入 stderr。下面将 `/opt/comfybridge` 作为部署目录示例。
 
 ```json
 {
   "mcpServers": {
     "comfy-image": {
-      "command": "/opt/comfybridge/ubuntu/.venv/bin/comfy-image-mcp",
-      "args": ["--transport", "stdio", "--root", "/opt/comfybridge/ubuntu"]
+      "command": "/opt/comfybridge/.venv/bin/comfy-image-mcp",
+      "args": ["--transport", "stdio", "--root", "/opt/comfybridge"]
     }
   }
 }
@@ -52,7 +52,7 @@ stdio 输入每行是一条 UTF-8 JSON-RPC 消息，最大 48 MiB。超限会关
 
 ## 共享 worker 与切换
 
-- 在部署目录执行 `scripts/bridge-worker.sh status` 查看 `healthy`、`lock_owner`、进程身份和日志位置。脚本支持 `start`、`stop`、`restart`。状态与轮转日志位于 `<data_dir>/bridge-worker/`。worker 独占 `image-jobs/worker.lock`，管理脚本按 Linux 内核锁归属、PID、启动标识和命令核对进程。
+- 在部署目录执行 `ubuntu/scripts/bridge-worker.sh status` 查看 `healthy`、`lock_owner`、进程身份和日志位置。脚本支持 `start`、`stop`、`restart`。状态与轮转日志位于 `<data_dir>/bridge-worker/`。worker 独占 `image-jobs/worker.lock`，管理脚本按 Linux 内核锁归属、PID、启动标识和命令核对进程。
 - 关闭最后一个前端后，worker 继续运行。需要停整套 Bridge 时，暂停宿主重连、关闭 stdio 会话，停止 HTTP，再用同一检出的 worker 脚本停止 worker。再次建立 stdio 会话或启动 HTTP 会重新拉起 worker。
 - 从内置 worker 的旧版升级时，先暂停接入，等待 Qwen、H3 和 ComfyUI 队列排空，再用旧版脚本停 HTTP。确认锁释放，归档旧 HTTP 管理记录后切换固定检出。回滚时先停止新版前端和 worker，并确认 `lock_owner` 为 `null`，再用原检出、配置和同一数据目录启动。SQLite 和原有任务 ID 可直接沿用。
 - `lock_conflict` 表示实际锁持有者与当前部署记录不符。检查原检出、配置路径和持有进程，由其所属部署执行停止。`deployment_mismatch` 表示 worker 的执行配置已改变，待队列收尾后用同一检出重启 worker 并重连前端。`worker_unavailable` 时仍可查询已存任务和结果。
@@ -112,7 +112,7 @@ ComfyUI 已完成但取图暂时失败时，服务在 `wait_timeout` 内重试�
 2. 用 MCP 客户端执行 `image_submit`。收到回执后保存 `task_id`，由框架后台用 `image_status` 观察状态；重连时恢复原 ID。提交响应丢失时沿用保存的请求 ID 和相同参数。
 3. 调用 `image_result`，核对 SHA-256 并保存附件。以 `(原会话 ID, task_id)` 为唯一键写入一条完成记录。后续读取该记录时，仅把状态和可引用的附件 ID 投影给模型；需要看图或继续编辑时，再由框架加载 PNG。
 
-[客户端示例](../ubuntu/examples/mcp_client.py) 使用合成图片模拟后台取图和重复写入。下列命令在 Ubuntu 包目录运行，默认使用离线替身。
+[客户端示例](../examples/mcp_client.py) 使用合成图片模拟后台取图和重复写入。下列命令在 Ubuntu 包目录运行，默认使用离线替身。
 
 ```bash
 uv run --locked --extra mcp python examples/mcp_client.py --state-dir "$(mktemp -d)"
@@ -127,7 +127,7 @@ uv run --locked --extra mcp python examples/mcp_client.py --state-dir "$(mktemp 
 1. **受理。** Novia 建立或复用本次请求的工作项，保存原会话、工作项 ID 和本次生成的 `request_id`，再调用 `image_submit`。把返回的 `task_id` 记入工作项。提交回执丢失时先按原 UUID 查状态。
 2. **预约。** 在原 bot 会话调用 `orca automations create`，用 `--bot` 选择 Novia、`--once --by` 指定含时区的未来时间、`--item` 关联工作项。提示中携带任务 ID 和本次检查的职责。核实预约成功后结束回合。若预约失败，保留已受理任务并补约。每个任务同时只保留一个待触发的检查。
 3. **续查。** 每次唤醒只调用一次 `image_status`。按 `status_detail.next_action` 决定取图、续查或保留 ID 供诊断。续查时参考 `poll_after_seconds` 和宿主的唤醒粒度，旧服务沿用宿主原间隔。短暂连接失败时延后重查。超过宿主跟踪时限时保留原 ID，失败或过期时把原因记入工作项。单张 5 分钟是日常配置的性能门槛，任务状态以 Bridge 回执为准。
-4. **交付。** `completed` 后由固定脚本调用 `image_result`，核对任务 ID 和 SHA-256，保存 PNG，仅向 bot 返回文件路径、尺寸和摘要。同一 `(原会话 ID, task_id)` 固定关联一个工作项。记下首次读取的工作项版本，查全相关 Activity（分页使用 `--after`），核对任务标记、摘要和同一条活动上的可用附件。分页期间版本有变动时从新版本重新核对。已交付则结束，仍待交付时执行 `orca bot item set <工作项 ID> --expected-version <读到的版本> --status done --comment "<任务 ID 与 SHA-256>" --file "<宿主 PNG 路径>"`。版本冲突或应答丢失均重新读取版本和相关活动，确认尚未交付且工作项仍允许完成后才按新版本重试。宿主缺少 `bots.item-set-version.v1` 时保留待交付状态，待兼容宿主恢复处理。[取图与校验示例](../ubuntu/examples/mcp_client.py)
+4. **交付。** `completed` 后由固定脚本调用 `image_result`，核对任务 ID 和 SHA-256，保存 PNG，仅向 bot 返回文件路径、尺寸和摘要。同一 `(原会话 ID, task_id)` 固定关联一个工作项。记下首次读取的工作项版本，查全相关 Activity（分页使用 `--after`），核对任务标记、摘要和同一条活动上的可用附件。分页期间版本有变动时从新版本重新核对。已交付则结束，仍待交付时执行 `orca bot item set <工作项 ID> --expected-version <读到的版本> --status done --comment "<任务 ID 与 SHA-256>" --file "<宿主 PNG 路径>"`。版本冲突或应答丢失均重新读取版本和相关活动，确认尚未交付且工作项仍允许完成后才按新版本重试。宿主缺少 `bots.item-set-version.v1` 时保留待交付状态，待兼容宿主恢复处理。[取图与校验示例](../examples/mcp_client.py)
 
 验收时让原回合在受理后退出，分别验证首次唤醒已完成、需要二次唤醒、两个唤醒按同一版本并发交付，以及写入成功后断连并从原任务恢复。每个成功任务应只提交一次，手机工作项可打开一份校验通过的图片。
 
@@ -136,19 +136,19 @@ uv run --locked --extra mcp python examples/mcp_client.py --state-dir "$(mktemp 
 在隔离的 Ubuntu 部署目录执行下列命令可验证 stdio 工具发现与未知任务查询。`--stdio-root` 和 `--url` 二选一。探测本身会建立 stdio 连接，依照该目录的配置启动或复用 worker。隔离验证须使用独立 `data_dir` 和测试配置。真实生图使用下文的 `--generate`，编辑还需 `--edit`。
 
 ```bash
-/opt/comfybridge/ubuntu/.venv/bin/python /opt/comfybridge/ubuntu/examples/verify_image_mcp.py \
-  --stdio-root /opt/comfybridge/ubuntu
+/opt/comfybridge/.venv/bin/python /opt/comfybridge/examples/verify_image_mcp.py \
+  --stdio-root /opt/comfybridge
 ```
 
 在生成命令中加 `--preset fast --edit` 可验证 fast 的文生图和图生图。省略 `--preset` 可验证服务端默认档位。加 `--model minimax-h3-image` 可验证 H3 文生图和双参考图编辑。
 
-[验收脚本](../ubuntu/examples/verify_image_mcp.py) 可从 Mac 或 Ubuntu 运行。先通过各自的管理脚本确认 Comfy MCP 健康、ComfyUI 就绪。在仓库根目录执行，将示例 IP 换成实际内网地址。
+[验收脚本](../examples/verify_image_mcp.py) 可从 Mac 或 Ubuntu 运行。先通过各自的管理脚本确认 Comfy MCP 健康、ComfyUI 就绪。在仓库根目录执行，将示例 IP 换成实际内网地址。
 
 ```bash
-uv run --project ubuntu --locked --extra mcp python ubuntu/examples/verify_image_mcp.py \
+uv run --project . --locked --extra mcp python examples/verify_image_mcp.py \
   --url http://192.168.1.20:8787/mcp
 
-uv run --project ubuntu --locked --extra mcp python ubuntu/examples/verify_image_mcp.py \
+uv run --project . --locked --extra mcp python examples/verify_image_mcp.py \
   --url http://192.168.1.20:8787/mcp --generate --edit --size 512x512
 ```
 

@@ -8,7 +8,7 @@
 
 ## 安装与配置
 
-需要已有 Python 3.12、uv，以及正常配置的 ComfyUI、模型和自定义节点。在 Ubuntu 上保留整个 `ubuntu/` 目录，例如复制到 `~/workspace/comfy-workflow-api`：
+需要已有 Python 3.12、uv，以及正常配置的 ComfyUI、模型和自定义节点。在 Ubuntu 上保留完整仓库根目录，例如复制到 `~/workspace/comfy-workflow-api`：
 
 ```bash
 cd ~/workspace/comfy-workflow-api
@@ -19,7 +19,7 @@ uv run python scripts/check.py
 
 有缓存时可执行 `uv sync --locked --offline`。`dependencies = []` 表示运行时无第三方 Python 依赖；构建阶段使用 hatchling。安装在独立 `.venv`，与 ComfyUI 环境分开。
 
-编辑 [`config/settings.toml`](config/settings.toml)：
+编辑 [`config/settings.toml`](../config/settings.toml)：
 
 | 项目 | 默认值与含义 |
 | --- | --- |
@@ -39,7 +39,7 @@ uv run python scripts/check.py
 
 Qwen 的两个公开别名共用一份已校验的编辑工作流结构：`qwen-image-2.1-t2i` 和 `qwen-image-2.1-edit`。文生图移除参考图入口，编辑保留按顺序连接的 1–10 张 PNG；共享模型加载与 LoRA 分支，尽量复用 ComfyUI 缓存。显存常驻仍受 ComfyUI 内存策略和 GPU 状态影响。
 
-快照位于 [`workflows/manifest.json`](workflows/manifest.json) 引用的位置，只有当前版本，没有历史工作流。默认提示词和图片名已替换成几何机器人示例，拓扑未变。模型文件名仍保留原有配置：
+快照位于 [`workflows/manifest.json`](../workflows/manifest.json) 引用的位置，只有当前版本，没有历史工作流。默认提示词和图片名已替换成几何机器人示例，拓扑未变。模型文件名仍保留原有配置：
 
 - `qwen_image_2.1_int8_convrot.safetensors`
 - `qwen3vl_8b_int8_convrot.safetensors`
@@ -58,7 +58,7 @@ uv run comfy-workflow sync-workflows
 
 ## MiniMax H3 Image
 
-在部署的私有配置启用 `h3_image.enabled` 后，OpenAI Images 和 MCP 均可显式选择 `minimax-h3-image`。包内的 [H3 Image 执行图](src/comfy_workflow_api/workflows/h3_image/graph.json) 使用 `MiniMaxH3ImageConditioning`、INT8 UNet、Qwen3-VL 32B NVFP4 AWQ 文本编码器与 FP16 VAE。派发前先检查本机加载器列出的文件和所需参考图槽位。输出为一张 PNG，采样固定 6 步。[实例参数](../docs/configuration.md) · [参考图预算和 SDK 示例](../docs/openai-images.md)
+在部署的私有配置启用 `h3_image.enabled` 后，OpenAI Images 和 MCP 均可显式选择 `minimax-h3-image`。包内的 [H3 Image 执行图](../src/comfy_workflow_api/workflows/h3_image/graph.json) 使用 `MiniMaxH3ImageConditioning`、INT8 UNet、Qwen3-VL 32B NVFP4 AWQ 文本编码器与 FP16 VAE。派发前先检查本机加载器列出的文件和所需参考图槽位。输出为一张 PNG，采样固定 6 步。[实例参数](../docs/configuration.md) · [参考图预算和 SDK 示例](../docs/openai-images.md)
 
 ## Qwen UNI 生图参数
 
@@ -142,13 +142,13 @@ SDK 提供 `health`、`list_workflows`、`compile`、`submit`、`status`、`wait
 首先检查原有 `run_comfyui.sh`，再调用本包管理器：
 
 ```bash
-bash scripts/comfyui-service.sh status
-bash scripts/comfyui-service.sh start
-bash scripts/comfyui-service.sh ensure_ready
-bash scripts/comfyui-service.sh stop
-bash scripts/comfyui-service.sh restart
-bash scripts/comfyui-service.sh recover
-bash scripts/sleep-guard.sh status
+bash ubuntu/scripts/comfyui-service.sh status
+bash ubuntu/scripts/comfyui-service.sh start
+bash ubuntu/scripts/comfyui-service.sh ensure_ready
+bash ubuntu/scripts/comfyui-service.sh stop
+bash ubuntu/scripts/comfyui-service.sh restart
+bash ubuntu/scripts/comfyui-service.sh recover
+bash ubuntu/scripts/sleep-guard.sh status
 ```
 
 `status` 只读。`start` 和 `ensure_ready` 可能启动原脚本并执行真实 64×64 quality 烟测，队列忙时报告当前状态。就绪依赖 HTTP 健康、监听及进程归属、当前实例与恢复纪元的成功烟测，以及后续失效记录。旧烟测回执继续可读，新回执省去源码指纹。回滚到仍检查源码指纹的版本时，使用旧版 `ensure_ready` 刷新就绪记录。
@@ -159,7 +159,7 @@ bash scripts/sleep-guard.sh status
 
 ### 共享 worker 环境监控与按需启动
 
-Bridge Monitor 统一执行派发、人工启停、就绪检查和睡眠恢复的运维规则。共享 worker 的环境观测在活跃时每 5 秒采样，空闲时每 15 秒采样。`scripts/bridge-worker.sh status` 和 `scripts/comfyui-service.sh status` 都显示 `environment`，包括温控状态和启动阻塞原因。占用巡检读取目标卡利用率、KFD 状态和进程证据，用 DRM 引擎计数和已有 AMD SMI 数据确认进程活动。不可核对的活动保持 `unknown`。服务实例或睡眠周期变化后，旧快照失效。
+Bridge Monitor 统一执行派发、人工启停、就绪检查和睡眠恢复的运维规则。共享 worker 的环境观测在活跃时每 5 秒采样，空闲时每 15 秒采样。`ubuntu/scripts/bridge-worker.sh status` 和 `ubuntu/scripts/comfyui-service.sh status` 都显示 `environment`，包括温控状态和启动阻塞原因。占用巡检读取目标卡利用率、KFD 状态和进程证据，用 DRM 引擎计数和已有 AMD SMI 数据确认进程活动。不可核对的活动保持 `unknown`。服务实例或睡眠周期变化后，旧快照失效。
 
 默认使用现有运维命令启动 ComfyUI。读过目标机的原 `run_comfyui.sh` 并完成实机验收后，可将 `[environment_monitor]` 下的 `auto_start` 设为 `true`。有待派发任务时，管理器确认旧实例退出、端口空闲、睡眠门禁开放，以及间隔 1 秒的连续三次 GPU 空闲采样，再经原脚本启动并执行渲染烟测。单次非零利用率重置空闲计数，连续两次非零才确认为占用。人工停止后，以停止完成之后新受理的任务触发启动。同一停机周期只尝试一次启动，失败原因见 `environment.startup`。运行中但未就绪由原管理入口处理。
 
@@ -212,7 +212,7 @@ uv run comfy-workflow cleanup
 
 ### 按主机策略防睡眠
 
-`[sleep_guard].enabled = true` 开启自动检测。每次提交和取图时，运维层最多用 1 秒读取当前策略。设置为 `false` 时直接跳过检测。用 `scripts/sleep-guard.sh status` 查看 `idle_sleep_policy`、持锁进程和实际锁状态。
+`[sleep_guard].enabled = true` 开启自动检测。每次提交和取图时，运维层最多用 1 秒读取当前策略。设置为 `false` 时直接跳过检测。用 `ubuntu/scripts/sleep-guard.sh status` 查看 `idle_sleep_policy`、持锁进程和实际锁状态。
 
 | 检测结果 | Comfy 行为 |
 | --- | --- |
@@ -228,4 +228,4 @@ uv run comfy-workflow cleanup
 
 `uv run python scripts/check.py` 执行离线单元测试和快照完整性检查，不启动 ComfyUI、生成图片或触碰电源设置。
 
-`uv run python scripts/verify_live.py` 会提交三个真实生成任务，并验证跨进程查询、等待、下载与输出尺寸。部署完成且获准生成时手动运行。`scripts/verify_sleep_guard.py` 使用隔离模拟队列验证本机策略。存在定时休眠时验证实际授锁和释放，同时模拟电源策略不可访问时的提交。
+`uv run python ubuntu/scripts/verify_live.py` 会提交三个真实生成任务，并验证跨进程查询、等待、下载与输出尺寸。部署完成且获准生成时手动运行。`ubuntu/scripts/verify_sleep_guard.py` 使用隔离模拟队列验证本机策略。存在定时休眠时验证实际授锁和释放，同时模拟电源策略不可访问时的提交。

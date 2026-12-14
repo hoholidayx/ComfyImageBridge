@@ -63,8 +63,8 @@ with OpenAI(base_url="http://192.0.2.10:8787/v1", api_key="local", timeout=320, 
     Path("generated.png").write_bytes(b64decode(generated.data[0].b64_json))
 
     edit_key = str(uuid4())
-    with (open("ubuntu/examples/robot.png", "rb") as reference,
-          open("ubuntu/examples/palette.png", "rb") as palette):
+    with (open("examples/robot.png", "rb") as reference,
+          open("examples/palette.png", "rb") as palette):
         edited = client.images.edit(
             model="minimax-h3-image", image=[reference, palette], size="1376x2048",
             prompt="Keep the shapes in <Picture 1> and apply the colors from <Picture 2>.",

@@ -73,7 +73,7 @@ def plan():
         'Start through the existing manager and verify a real render; suspend once more and await the Mac wake.',
         'Require a new ready service instance and process, then restore the original running/off state.',
     ], 'receipt': 'Configured data_dir/hardware-monitor/sleep-verification.json',
-        'execute': 'sudo /usr/bin/python3 scripts/verify-hardware-sleep.py --run'}
+        'execute': 'sudo /usr/bin/python3 ubuntu/scripts/verify-hardware-sleep.py --run'}
 
 
 def load_controller():
@@ -299,7 +299,7 @@ def main():
     controller = load_controller()
     controller.require_root()
     config = controller.load_config(args.config)
-    if Path(config['root']).resolve() != Path(__file__).resolve().parents[1]:
+    if Path(config['root']).resolve() != Path(__file__).resolve().parents[2]:
         raise RuntimeError('Run the verifier from the configured Ubuntu package')
     def interrupted(_number, _frame):
         raise KeyboardInterrupt('Verification interrupted; attempting only normal original-state restoration')

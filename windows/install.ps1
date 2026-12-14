@@ -23,7 +23,7 @@ $account=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if ($LASTEXITCODE) {throw 'Unable to restrict access to Bridge root'}
 foreach ($name in @('config','data','logs','secrets','tools')) { New-Item -Force -ItemType Directory (Join-Path $HomeDir $name)|Out-Null }
 $env:UV_PROJECT_ENVIRONMENT=Join-Path $HomeDir '.venv'; $env:UV_CACHE_DIR=Join-Path $HomeDir 'tools\uv-cache'
-$options=@('sync','--project',(Join-Path $App 'ubuntu'),'--python',$Python,'--locked','--extra','mcp','--no-install-project','--no-python-downloads')
+$options=@('sync','--project',$App,'--python',$Python,'--locked','--extra','mcp','--no-install-project','--no-python-downloads')
 if($Offline){$options+='--offline'}
 & $Uv @options
 if($LASTEXITCODE){throw 'Failed to provision locked environment'}

@@ -45,14 +45,14 @@ Pi 等宿主可能将 MCP 的音频压成模型可见的「音频」文本占位
 在已安装本项目 MCP 依赖的**附件宿主**检出根目录，配置 `MCP_URL` 为已确认的 Bridge 地址。以下命令只取已有任务，不提交新语音：
 
 ```sh
-ubuntu/.venv/bin/python ubuntu/examples/tts_attachment.py \
+.venv/bin/python examples/tts_attachment.py \
   --url "$MCP_URL" --state-dir "$HOME/.local/state/bridge-audio" \
   --conversation "$CONVERSATION_ID" --task-id "$TASK_ID"
 ```
 
-要从 SSH stdio 取件，将上述 `--url …` 换为 `--ssh-alias 已配置别名 --remote-root /opt/comfybridge/ubuntu`；远端目录由运维设置，不来自模型。
+要从 SSH stdio 取件，将上述 `--url …` 换为 `--ssh-alias 已配置别名 --remote-root /opt/comfybridge`；远端目录由运维设置，不来自模型。
 
-[Bridge 宿主适配器](../ubuntu/examples/tts_attachment.py) 核验 MIME、任务 ID、Base64、SHA-256、实际 WAV 帧/字节和结构化元数据；按会话与任务 ID 原子保存，不把远端文件路径当作可打开附件。命令返回 `delivery_state=ready` 只表示本地附件就绪。对接宿主时，`deliver_once(state_dir, conversation_id, task_id, send_idempotent)` 使用稳定附件 ID 作为发送幂等键，只有回调返回真实外部消息 ID 才记为 `delivered`。如果平台不能按键去重，发送响应丢失时应先查证，不声称「只发一次」。交给模型的是简短附件引用与元数据，不是 Base64、私有路径或整段 stdout。示例不是 Orca/Pi 插件，不会发聊天消息或邮件。
+[Bridge 宿主适配器](../examples/tts_attachment.py) 核验 MIME、任务 ID、Base64、SHA-256、实际 WAV 帧/字节和结构化元数据；按会话与任务 ID 原子保存，不把远端文件路径当作可打开附件。命令返回 `delivery_state=ready` 只表示本地附件就绪。对接宿主时，`deliver_once(state_dir, conversation_id, task_id, send_idempotent)` 使用稳定附件 ID 作为发送幂等键，只有回调返回真实外部消息 ID 才记为 `delivered`。如果平台不能按键去重，发送响应丢失时应先查证，不声称「只发一次」。交给模型的是简短附件引用与元数据，不是 Base64、私有路径或整段 stdout。示例不是 Orca/Pi 插件，不会发聊天消息或邮件。
 
 ## Ubuntu 准备与配置
 

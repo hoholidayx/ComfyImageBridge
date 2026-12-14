@@ -40,8 +40,8 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         (self.root/'.venv').symlink_to(sys.prefix)
-        (self.root/'scripts').mkdir()
-        shutil.copy2(ROOT/'scripts/bridge-worker.sh', self.root/'scripts/bridge-worker.sh')
+        (self.root/'ubuntu/scripts').mkdir(parents=True)
+        shutil.copy2(ROOT/'ubuntu/scripts/bridge-worker.sh', self.root/'ubuntu/scripts/bridge-worker.sh')
         shutil.copytree(ROOT/'workflows', self.root/'workflows')
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
@@ -96,7 +96,7 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
             return {tool.name for tool in (await client.list_tools()).tools}
 
     async def worker_command(self, action):
-        proc = await asyncio.create_subprocess_exec(str(self.root/'scripts/bridge-worker.sh'), action,
+        proc = await asyncio.create_subprocess_exec(str(self.root/'ubuntu/scripts/bridge-worker.sh'), action,
                                                     stdout=asyncio.subprocess.PIPE, stderr=self.stderr)
         output, _ = await asyncio.wait_for(proc.communicate(), 25)
         self.assertEqual(proc.returncode, 0, (self.root/'stderr.log').read_text())

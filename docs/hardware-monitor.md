@@ -10,9 +10,9 @@
 
 ```bash
 cd ~/workspace/comfy-workflow-api
-sudo bash scripts/hardware-monitor.sh install
-bash scripts/hardware-monitor.sh status
-bash scripts/hardware-monitor.sh check
+sudo bash ubuntu/scripts/hardware-monitor.sh install
+bash ubuntu/scripts/hardware-monitor.sh status
+bash ubuntu/scripts/hardware-monitor.sh check
 ```
 
 安装器检查部署路径、账号和已有单元归属，先在临时目录验证单元，再安装 root 所有的协调器副本并启用服务。升级会重启监控，核对新 PID 和新鲜健康快照；安装或卸载失败会恢复原有受管文件、权限、启用状态和监控运行状态，回滚失败则明确报告。该回滚不包含已由部署工具替换的 SDK 源码，源码仍须使用部署备份恢复。系统协调器只执行固定的服务操作，所有 SDK 代码均以 ComfyUI 用户运行。监控独立于 SSH 和工具终端运行；stdin 关闭，stdout/stderr 写入 journal。
@@ -20,17 +20,17 @@ bash scripts/hardware-monitor.sh check
 四个单元：`myhermes2comfy-monitor.service` 常驻采样和邮件投递；`myhermes2comfy-sleep.service` 在 sleep.target 之前确认停机；`myhermes2comfy-resume.service` 协调恢复与门禁释放；`myhermes2comfy-resume-owner.service` 承载恢复启动的 ComfyUI 进程。后两个单元不配置开机启动。
 
 ```bash
-sudo bash scripts/hardware-monitor.sh stop
-sudo bash scripts/hardware-monitor.sh start
-sudo bash scripts/hardware-monitor.sh restart
+sudo bash ubuntu/scripts/hardware-monitor.sh stop
+sudo bash ubuntu/scripts/hardware-monitor.sh start
+sudo bash ubuntu/scripts/hardware-monitor.sh restart
 journalctl -u myhermes2comfy-monitor.service -n 100 --no-pager
 journalctl -u myhermes2comfy-sleep.service -u myhermes2comfy-resume.service --no-pager
 ```
 
-`start/stop/restart` 只控制监控。ComfyUI 继续使用 `scripts/comfyui-service.sh` 管理；不要通过直接 stop 恢复承载单元来退出 ComfyUI。卸载前等待任务完成、正常停止由恢复单元承载的 ComfyUI，并结束未完成的睡眠周期：
+`start/stop/restart` 只控制监控。ComfyUI 继续使用 `ubuntu/scripts/comfyui-service.sh` 管理；不要通过直接 stop 恢复承载单元来退出 ComfyUI。卸载前等待任务完成、正常停止由恢复单元承载的 ComfyUI，并结束未完成的睡眠周期：
 
 ```bash
-sudo bash scripts/hardware-monitor.sh uninstall
+sudo bash ubuntu/scripts/hardware-monitor.sh uninstall
 ```
 
 卸载保留运行数据和邮件凭据；恢复 cgroup 仍有进程时拒绝操作。
@@ -40,7 +40,7 @@ sudo bash scripts/hardware-monitor.sh uninstall
 推荐在 Ubuntu 的交互式终端中配置，无需 sudo。授权密码通过 TTY 隐藏输入，不放在命令参数或聊天中；非交互式输入和无法隐藏回显的终端会被拒绝：
 
 ```bash
-bash scripts/hardware-monitor.sh configure-email \
+bash ubuntu/scripts/hardware-monitor.sh configure-email \
   --host smtp.example.test --port 465 --security ssl \
   --username sender@example.test --from-address sender@example.test \
   --to owner@example.test --cc copy@example.test --test-email
@@ -65,8 +65,8 @@ cc_addresses = ["copy@example.com"]
 ```
 
 ```bash
-bash scripts/hardware-monitor.sh test-email
-bash scripts/hardware-monitor.sh status
+bash ubuntu/scripts/hardware-monitor.sh test-email
+bash ubuntu/scripts/hardware-monitor.sh status
 ```
 
 未配置时显示 `notifications_configured=false`。测试邮件和故障通知进入持久队列，由独立 worker 发送；连接超时 5 秒，单次总预算 15 秒，失败按 1、5、15、30、60 分钟退避。投递为至少一次语义，使用稳定 Message-ID；状态显示积压和最近投递错误。网络恢复后补发并保留原始发生时间。
@@ -90,9 +90,9 @@ GPU 以 PCI 地址识别，避免 DRM card 编号和 ROCm 编号变化。GPU 查
 
 ```bash
 # 修复现场原因后，显式重试失败恢复；不会重载驱动或重启整机。
-sudo bash scripts/hardware-monitor.sh retry
+sudo bash ubuntu/scripts/hardware-monitor.sh retry
 # 未停机则解除准备；已停机则安排恢复；退出不确定时保持保护。
-sudo bash scripts/hardware-monitor.sh abort
+sudo bash ubuntu/scripts/hardware-monitor.sh abort
 ```
 
 门禁覆盖本项目 SDK、MCP 和本机管理入口；绕过这些入口向 ComfyUI 提交的请求仍由退出前的队列复核保护。后台管理操作记录派发时的 boot 与睡眠周期，并在取得 lease、实际操作前再次核对，迟到的旧操作不能作用于唤醒后的新实例。恢复执行中再次请求睡眠会被拒绝。整机重启后，旧 boot 的周期不会继续阻塞新请求。
@@ -106,8 +106,8 @@ sudo bash scripts/hardware-monitor.sh abort
 配套脚本默认只显示计划；明确加 `--run` 后以 sudo 执行两轮真实睡眠，分别验证 ComfyUI 停机和运行两种情况，并恢复原始开关状态。需要外部 Mac 在每轮确认 Ubuntu 离线 15 秒后通过已有 WoL 配置唤醒；脚本不会自行重启机器或重载驱动。
 
 ```bash
-python3 scripts/verify-hardware-sleep.py
-sudo /usr/bin/python3 scripts/verify-hardware-sleep.py --run
+python3 ubuntu/scripts/verify-hardware-sleep.py
+sudo /usr/bin/python3 ubuntu/scripts/verify-hardware-sleep.py --run
 ```
 
 进度与最终收据保存在实际 `data_dir/hardware-monitor/sleep-verification.json`，含每轮 token、睡眠时钟差、前后实例及恢复结果。验收脚本会刷新已安装协调器、重启并核验监控；活动任务或不明归属会中止验收。远程 SSH 发起睡眠可能需要系统认证，因此应由操作者从有 sudo 权限的终端启动脚本。

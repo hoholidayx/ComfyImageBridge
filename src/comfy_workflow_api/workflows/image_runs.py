@@ -89,7 +89,7 @@ class WorkflowRuns(BackendContext):
         self._directory(task_id)  # validate a caller-reserved ID before writing admission state
         with self.runtime.submitting(task_id, readiness) as service_instance_id:
             if image_models.edit_encoder_enabled(workflow, self.settings):
-                node = image_models.SCOPED_EDIT_ENCODER
+                node = image_models.host.edit_encoder
                 if node not in self.client.request('/object_info/' + node):
                     raise BackendUnavailable('Install the Windows Qwen Edit MIOpen node or disable scoped_edit_miopen')
             if workflow == h3_image.MODEL:

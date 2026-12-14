@@ -459,7 +459,7 @@ def uninstall(config):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument('--user', default=os.environ.get('SUDO_USER') or pwd.getpwuid(os.getuid()).pw_name)
     parser.add_argument('--config', type=Path, default=CONFIG)
     parser.add_argument('--dry-run', action='store_true')

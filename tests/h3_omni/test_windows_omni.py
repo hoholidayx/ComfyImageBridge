@@ -29,10 +29,9 @@ class WindowsOmniTests(unittest.TestCase):
                                      'retake_profiles': [{'resolution': '768x448', 'min_frames': 96, 'max_frames': 124}]},
                              'wait_timeout': 4}
         self.api.runtime.submitting.side_effect = lambda *args: nullcontext('synthetic-instance')
-        # Do not patch global os.name: pathlib still needs the actual host's filesystem.
-        os_adapter = Mock(wraps=omni.os)
-        os_adapter.name = "nt"
-        self.enterContext(patch.object(omni, "os", os_adapter))
+        from comfy_workflow_api.platforms import windows_host
+        for module in ('runner', 'multiref', 'retake'):
+            self.enterContext(patch('comfy_workflow_api.workflows.h3_omni.' + module + '.host', windows_host))
 
     def test_windows_disable_av_references_and_retake_even_if_configured(self):
         mixed = OmniMultirefRunner(self.api)
@@ -83,7 +82,7 @@ class WindowsOmniTests(unittest.TestCase):
         runner.client.upload.side_effect = lambda uploaded, task, digest, namespace: (
             f'{namespace}\\{task}/{digest}.png')
         runner.client.request.side_effect = request
-        with patch.object(omni, 'check_live'), patch.object(omni.subprocess, 'Popen') as child:
+        with patch.object(omni, 'check_live'), patch('subprocess.Popen') as child:
             with try_file_lock(gpu_lock) as slot:
                 jobs.dispatch(task, slot)
             child.assert_not_called()

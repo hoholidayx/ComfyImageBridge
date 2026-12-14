@@ -4,10 +4,10 @@ Bridge 用自己的 CPython 3.12 环境连接本机 ComfyUI，默认复用现有
 
 ## 目录与分工
 
-- 把项目检出/发布到 `E:\ComfyBridge\app`（须含 `ubuntu/src`、`ubuntu/workflows`、`ubuntu/pyproject.toml`、`ubuntu/uv.lock` 和 `windows/`）。
+- 把项目检出/发布到 `E:\ComfyBridge\app`（须含 `src`、`workflows`、`pyproject.toml`、`uv.lock` 和 `windows/`）。
 - `config\windows.toml` 是本机配置；`data\` 保存队列、回执和用于取件的结果；`secrets\local.token` 是原生视频 API 的凭据，不入 Git。服务日志在 `logs\bridge.log`。图片、视频烟测的导出目录可单独指定为 `F:\tmp\comfybridge-smoke`。
-- Linux 与 Windows 都调用同一个 Python 包的 `shared.queues`、工作流编译器、版本化快照、SQLite 任务队列、HTTP/MCP 协议和结果验证。Python 包留在历史目录 `ubuntu/src`，以兼容可独立部署的旧 Ubuntu checkout；Windows **不执行** Ubuntu 部署脚本或服务管理器。
-- Ubuntu 部署不变，继续使用原有 GPU、温控、睡眠与队列管理。Windows 不提供自动停止或重启 Comfy、热保护、硬件统计、休眠恢复、Breeze CPU TTS、原生 stdio、Omni 音视频参考或 retake。Windows 仍受系统和驱动本身的硬件保护。结果不会因请求中途失联而自动重新提交。
+- Linux 与 Windows 都调用同一个 Python 包的 `shared.queues`、工作流编译器、版本化快照、SQLite 任务队列、HTTP/MCP 协议和结果验证。从仓库根运行 `git archive --format=zip -o bridge.zip HEAD src workflows examples tests/support pyproject.toml uv.lock windows`，解压到 app。Windows 发布包不含 Linux 部署目录。
+- Linux 运维脚本独立保留。Windows 不提供自动停止或重启 Comfy、热保护、硬件统计、休眠恢复、Breeze CPU TTS、原生 stdio、Omni 音视频参考或 retake。Windows 仍受系统和驱动本身的硬件保护。结果不会因请求中途失联而自动重新提交。
 
 ## 安装、验证与启停
 
@@ -48,8 +48,8 @@ E:\ComfyBridge\.venv\Scripts\python.exe .\test_platform.py -v
 $py='E:\ComfyBridge\.venv\Scripts\python.exe'
 $app='E:\ComfyBridge\app'
 & $py "$app\windows\smoke.py" --output-dir F:\tmp\comfybridge-smoke
-& $py "$app\windows\smoke.py" --edit "$app\ubuntu\examples\robot.png" --output-dir F:\tmp\comfybridge-smoke
-& $py "$app\windows\smoke.py" --video "$app\ubuntu\examples\robot.png" --token E:\ComfyBridge\secrets\local.token --output-dir F:\tmp\comfybridge-smoke
+& $py "$app\windows\smoke.py" --edit "$app\examples\robot.png" --output-dir F:\tmp\comfybridge-smoke
+& $py "$app\windows\smoke.py" --video "$app\examples\robot.png" --token E:\ComfyBridge\secrets\local.token --output-dir F:\tmp\comfybridge-smoke
 ```
 
 2026-12-10，实际 Windows / RX 7900 XTX，ComfyUI 0.48.0、保留 1 GiB 显存。以下是三次**单次端到端耗时**（提交、轮询、取件与校验），非吞吐基准：

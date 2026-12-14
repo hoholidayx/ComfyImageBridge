@@ -5,19 +5,19 @@
 在仓库根目录运行：
 
 ```bash
-uv run --project ubuntu --locked --extra mcp python scripts/check.py
+uv run --project . --locked --extra mcp python scripts/check.py
 ```
 
 脚本以锁定环境运行 Ubuntu MCP、SDK、管理器及快照测试与独立 MCP 客户端。测试使用本机替身或回环连接，不需要 GPU、SSH 或运行中的 ComfyUI。首次重建 uv 环境可能需要下载依赖。
 
 Linux 的 stdio 集成用例在临时部署目录启动宿主子进程、共享 worker 和回环 HTTP 监听，通过合成后端覆盖 EOF、取消、幂等重放和崩溃恢复。运行 `scripts/check.py --offline` 可使用缓存执行整套检查。Worker 进程归属与 pidfd 用例须在 Linux 上验收。
 
-同一检出在版本号未变时可能复用已构建的 wheel。验证当前源码的非 editable 安装，可在 `uv sync --project ubuntu --locked --extra mcp --no-editable` 后加 `--reinstall-package comfy-workflow-api`，或从 `uv build --project ubuntu --wheel` 的本次产物安装。
+同一检出在版本号未变时可能复用已构建的 wheel。验证当前源码的非 editable 安装，可在 `uv sync --project . --locked --extra mcp --no-editable` 后加 `--reinstall-package comfy-workflow-api`，或从 `uv build --project . --wheel` 的本次产物安装。
 
 单独验证 Ubuntu 包：
 
 ```bash
-uv run --project ubuntu --locked --extra mcp python ubuntu/scripts/check.py
+uv run --project . --locked --extra mcp python scripts/check.py
 ```
 
 真实生成属于显式验收步骤，请使用几何示例，并确认现场 ComfyUI/GPU 正常。当前打包验证不会擅自执行真实生成、唤醒、关机或重启。
@@ -43,9 +43,9 @@ uv run --project ubuntu --locked --extra mcp python ubuntu/scripts/check.py
 | 硬件采样、温控条件、独立硬件告警和 SMTP | `operations/hardware/` |
 | 周期清理和日志轮转 | `operations/maintenance/` |
 
-表中 Python 模块路径从 `ubuntu/src/comfy_workflow_api/` 起算。`ubuntu/scripts/` 提供现有管理入口，root systemd 协调器独立安装。测试在 `ubuntu/tests/` 内按 `gateway/`、`qwen_uni/`、`h3_image/`、`h3_omni/` 和 `operations/` 分组，替身与合成素材加载器位于 `support/`。原检查命令会递归运行各组。依赖方向和提交时序见[架构说明](architecture.md#生图与-ubuntu-运维的边界)。
+表中 Python 模块路径从 `src/comfy_workflow_api/` 起算。`ubuntu/scripts/` 提供现有管理入口，root systemd 协调器独立安装。测试在 `tests/` 内按 `gateway/`、`qwen_uni/`、`h3_image/`、`h3_omni/` 和 `operations/` 分组，替身与合成素材加载器位于 `support/`。原检查命令会递归运行各组。依赖方向和提交时序见[架构说明](architecture.md#生图与-ubuntu-运维的边界)。
 
-`ubuntu/tests/qwen_uni/test_edit_seed_policy.py` 从 SDK、CLI 和 MCP 任务入口捕获替身 `/prompt`，核对固定输入 seed 的两次编辑使用不同实际节点值、回执一致、重放不重抽，以及文生图固定 seed 不变。编辑预览在 `compile` 时独立抽取，提交时再次由执行层准备 seed。
+`tests/qwen_uni/test_edit_seed_policy.py` 从 SDK、CLI 和 MCP 任务入口捕获替身 `/prompt`，核对固定输入 seed 的两次编辑使用不同实际节点值、回执一致、重放不重抽，以及文生图固定 seed 不变。编辑预览在 `compile` 时独立抽取，提交时再次由执行层准备 seed。
 
 ## 后端状态适配
 
