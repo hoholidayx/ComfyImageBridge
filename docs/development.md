@@ -8,7 +8,7 @@
 uv run --project . --locked --extra mcp python scripts/check.py
 ```
 
-脚本以锁定环境运行 Ubuntu MCP、SDK、管理器及快照测试与独立 MCP 客户端。测试使用本机替身或回环连接，不需要 GPU、SSH 或运行中的 ComfyUI。首次重建 uv 环境可能需要下载依赖。
+脚本用根目录锁文件建环境，独立校验 ChatR 与原版 UNI 快照。Mac 和 Linux 运行 tests/ 与 windows/ 两组用例，Windows 仅运行 windows/ 测试，不访问 Linux 部署脚本。测试使用本机替身或回环连接，不需要 GPU、SSH 或运行中的 ComfyUI。首次重建 uv 环境可能需要下载依赖。
 
 Linux 的 stdio 集成用例在临时部署目录启动宿主子进程、共享 worker 和回环 HTTP 监听，通过合成后端覆盖 EOF、取消、幂等重放和崩溃恢复。运行 `scripts/check.py --offline` 可使用缓存执行整套检查。Worker 进程归属与 pidfd 用例须在 Linux 上验收。
 

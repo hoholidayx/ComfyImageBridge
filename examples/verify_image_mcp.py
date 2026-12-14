@@ -63,7 +63,13 @@ async def inventory(connection):
         properties = tools["image_submit"]["properties"]
         require("n" not in properties, "The submit tool exposes an image count")
         await expect_error(client, "image_status", {"task_id": str(uuid4())}, "task_not_found")
-        emit(tools=sorted((TOOLS | {"image_generate"}) & tools.keys()), unknown_task="task_not_found")
+        if "image_generate" in tools:
+            sync = tools["image_generate"]["properties"]
+            for key in ("model", "preset"):
+                require(set(sync.get(key, {}).get("enum", [])) == set(properties.get(key, {}).get("enum", [])),
+                        f"image_generate and image_submit advertise different {key} choices")
+        emit(tools=sorted((TOOLS | {"image_generate"}) & tools.keys()), unknown_task="task_not_found",
+             models=properties.get("model", {}).get("enum"), presets=properties.get("preset", {}).get("enum"))
         return tools["image_submit"]
 
 
@@ -137,12 +143,16 @@ async def run(connection, args):
         selector = properties.get("backend", {})
         require(args.backend in selector.get("enum", []), "The gateway does not advertise the requested backend")
         options["backend"] = args.backend
+    if args.preset is not None:
+        require("preset" in properties, "This endpoint does not support preset selection")
+        presets = properties["preset"].get("enum")
+        require(args.preset in (presets if presets is not None else ("fast", "quality")),
+                "This endpoint does not advertise the requested preset")
+        require(model != "minimax-h3-image" or args.preset != "chatr", "ChatR is a Qwen UNI preset only")
+        options["preset"] = args.preset
     if not args.generate:
         return
     require(not args.edit or "images" in properties, "This endpoint does not support reference images")
-    if args.preset is not None:
-        require("preset" in properties, "This endpoint does not support preset selection")
-        options["preset"] = args.preset
     size = None
     if args.size:
         options["size"] = args.size

@@ -177,6 +177,32 @@ class EnsureTests(unittest.TestCase):
         self.child.terminate.assert_not_called()
         self.child.kill.assert_not_called()
 
+    def test_observed_manual_recovery_allows_start_on_the_next_outage(self):
+        command, _ = self.comfy._command()
+        write_json(self.comfy.state, {'phase': 'failed', 'command': command, 'port': 8188,
+                                      'retry_after': time.time() + 60, 'error': 'earlier launch failed'})
+        self.listener.return_value = self.owner
+        self.assertEqual(self.comfy.ensure(), self.owner.identity)
+        self.assertEqual(read_json(self.comfy.state)['phase'], 'ready')
+        self.listener.return_value = None
+        self.assertEqual(WindowsGenerationRuntime(self.backend).comfy.ensure(), self.owner.identity)
+        self.spawn.assert_called_once()
+
+    def test_corrupt_record_reports_unavailability_without_launching(self):
+        command, _ = self.comfy._command()
+        write_json(self.comfy.state, {'phase': 'starting', 'command': command})
+        with self.assertRaisesRegex(BackendUnavailable, 'Invalid ComfyUI startup record'):
+            self.comfy.ensure()
+        self.spawn.assert_not_called()
+
+    def test_listener_replaced_during_input_preparation_blocks_prompt(self):
+        self.listener.return_value = self.owner
+        with self.runtime.submitting('test', None) as instance:
+            with patch.object(self.runtime, 'instance', return_value='windows:42:9999'):
+                with self.assertRaisesRegex(BackendUnavailable, 'changed before prompt submission'):
+                    self.runtime.protect_prompt('image', 'test', 'test-prompt', instance)
+        self.spawn.assert_not_called()
+
     def test_deadline_retains_slow_child_and_late_readiness_is_reused(self):
         self.spawn.side_effect = None
         self.spawn.return_value = self.child
@@ -199,14 +225,29 @@ class EnsureTests(unittest.TestCase):
             self.comfy.ensure()
         self.spawn.assert_not_called()
 
+    def test_manual_start_binds_during_port_check_before_its_api_is_ready(self):
+        self.free.side_effect = PermissionError('port just bound')
+        self.listener.side_effect = [None, None, self.owner, self.owner, self.owner]
+        self.http.side_effect = [TimeoutError(), self.api_reply('/system_stats'), self.api_reply('/prompt')]
+        self.assertEqual(self.comfy.ensure(), self.owner.identity)
+        self.spawn.assert_not_called()
+
+    def test_launch_permission_error_is_recorded_for_the_queue_and_operator(self):
+        self.spawn.side_effect = PermissionError('CreateProcess access denied')
+        with self.assertRaisesRegex(BackendUnavailable, 'CreateProcess access denied'):
+            self.comfy.ensure()
+        self.assertEqual(read_json(self.comfy.state)['phase'], 'failed')
+        self.assertIn('access denied', self.comfy.log.read_text())
+        with self.assertRaisesRegex(BackendUnavailable, 'CreateProcess access denied'):
+            WindowsGenerationRuntime(self.backend).require_ready(None)
+        self.spawn.assert_called_once()
+
     def test_crashed_starter_leaves_a_bounded_reservation(self):
         command, _ = self.comfy._command()
         write_json(self.comfy.state, {'phase': 'starting', 'command': command, 'retry_after': time.time() + 60})
-        with self.assertRaisesRegex(BackendUnavailable, 'pending verification'):
-            self.comfy.ensure()
-        self.spawn.assert_not_called()
-        self.listener.return_value = self.owner
+        self.listener.side_effect = [None, None, None, self.owner, self.owner]
         self.assertEqual(self.comfy.ensure(), self.owner.identity)
+        self.spawn.assert_not_called()
 
     def test_concurrent_demand_rechecks_readiness_under_the_startup_lock(self):
         gate = threading.Lock()
@@ -222,9 +263,6 @@ class EnsureTests(unittest.TestCase):
 
     def test_shared_image_queue_cold_dispatch_and_idempotent_result(self):
         # Exercise the same queue, compiler and result verification as the Windows gateway.
-        sys.path.insert(0, str(ROOT / 'tests'))
-        self.addCleanup(sys.path.remove, str(ROOT / 'tests'))
-        from support.fixtures import FakeComfyUI, ROBOT
         from PIL import Image
         config = self.root / 'settings.toml'
         config.write_text(f'base_url = "{self.backend.client.base_url}"\n'
@@ -237,29 +275,37 @@ class EnsureTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, {'COMFY_BRIDGE_CONFIG': str(config)}))
         self.enterContext(patch('comfy_workflow_api.platforms.windows.listener_identity',
                                 side_effect=lambda _: self.listener.return_value.identity if self.listener.return_value else None))
-        fake = FakeComfyUI()
-        request = fake.request
+        fixture = (ROOT / 'examples' / 'robot.png').read_bytes()
+        prompts = []
         def respond(path, method='GET', body=None, **kwargs):
-            if method == 'GET' and path in ('/system_stats', '/prompt'):
-                return self.api_reply(path)
-            return request(path, method, body, **kwargs)
-        fake.request = respond
-        api = WorkflowAPI(ROOT, client=fake, runtime_factory=WindowsGenerationRuntime)
+            if (method, path) == ('POST', '/prompt'):
+                prompts.append(body['prompt_id'])
+                return {'prompt_id': body['prompt_id']}
+            if prompts and path == '/history/' + prompts[0]:
+                image = {'filename': 'robot.png', 'subfolder': '', 'type': 'output'}
+                return {prompts[0]: {'status': {'completed': True, 'status_str': 'success'},
+                                     'outputs': {'save': {'images': [image]}}}}
+            if path == '/queue':
+                return {'queue_running': [], 'queue_pending': []}
+            if path.startswith('/view?'):
+                return fixture
+            return self.api_reply(path)
+        self.http.side_effect = respond
+        api = WorkflowAPI(ROOT, client=self.backend.client, runtime_factory=WindowsGenerationRuntime)
         jobs = image_queue(api, None)
         task = str(uuid.uuid4())
         self.assertEqual(jobs.submit(task, 'A geometric robot')['state'], 'pending')
         self.spawn.assert_not_called()
         jobs.tick()
-        fake.complete()
         jobs.tick()
         self.assertEqual(jobs.submit(task, 'A geometric robot')['state'], 'completed')
         metadata, png = jobs.result(task)
-        self.assertEqual(png, ROBOT)
+        self.assertEqual(png, fixture)
         with Image.open(io.BytesIO(png)) as result:
             result.load()
             self.assertEqual(result.format, 'PNG')
         self.assertEqual(metadata['task_id'], task)
-        self.assertEqual(len(fake.posts), 1)
+        self.assertEqual(len(prompts), 1)
         self.spawn.assert_called_once()
 
 
@@ -271,10 +317,9 @@ def isolated_ensure(root, port, name, script):
     if script:
         service.pop('windows_args')
         service['run_script'] = str(root / 'portable' / 'existing launcher.cmd')
-    runtime = WindowsGenerationRuntime(context)
     # Exercise native process creation with the test interpreter and a synthetic main.py.
-    runtime.comfy.python = Path(sys._base_executable).resolve()
-    return runtime.comfy.ensure()
+    service['windows_python'] = str(Path(sys._base_executable).resolve())
+    return WindowsGenerationRuntime(context).comfy.ensure()
 
 
 @unittest.skipUnless(os.name == 'nt', 'Requires Windows TCP ownership and CreateProcess')

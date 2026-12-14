@@ -19,7 +19,7 @@ Mac 与 Ubuntu 均运行 435 项离线检查，各通过 433 项。Linux 进程�
 
 ## 2026-12-03 · Bridge 0.15.0 Breeze 2 CPU 配音
 
-北京时间 08:17，个人内网实例从固定检出 `0.14.2 / 01c1e97` 切至本地发布提交 `0.15.0 / 60df748`，切换约 1.81 秒，未推送 GitHub。Ubuntu 使用 Python 3.12.3 和锁文件构建非 editable wheel。Mac、Ubuntu 各运行 425 项离线检查（420 项包测试、5 项发行检查），各通过 423 项，两端互补覆盖 Linux 进程用例与 FFmpeg 用例。正式 ComfyUI 进程及实例 ID 未变，保持 `graphical.target`。直接回滚版本仍是 `0.14.2 / 01c1e97`。
+北京时间 08:17，个人内网实例从固定检出 `0.14.2 / 01c1e97` 切至本地发布提交 `0.15.0 / 60df748`，切换约 1.81 秒，未推送 GitHub。Ubuntu 使用 Python 3.12.3 和锁文件构建非 editable wheel。Mac、Ubuntu 各运行 425 项离线检查（420 项包测试、5 项发行检查），各通过 423 项，两端互补覆盖 Linux 进程用例与 FFmpeg 用例。正式 ComfyUI 进程及实例 ID 未变，保持 `graphical.target`。直接回滚版本是 `0.14.2 / 01c1e97`，回退前先排空语音并取走待用 WAV，旧版不处理 TTS 或其工作保护标记。[回退边界](tts.md#上线门槛与回退)
 
 由 [audio.cpp v0.9.3 官方 CPU portable](https://github.com/0xShug0/audio.cpp/releases/tag/v0.9.3) 运行 Breeze TTS 2 Q8。部署前核对发行包 SHA-256、请求序列能力与纯 CPU 后端；旧实验 HIP 二进制不再依赖。真测发现 GGUF 解包单个 tokenizer 约 32 MiB，新的进程单文件硬限 64 MiB，WAV 仍按原时长与格式校验。正式机的私有 `/dev/shm` 暂存已验证为 tmpfs，避免每次解包写 SSD。
 

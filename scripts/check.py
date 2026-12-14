@@ -25,8 +25,11 @@ def main():
     subprocess.run([uv, "sync", "--project", project, "--locked", "--extra", "mcp", *offline], check=True)
     python = [uv, "run", "--project", project, "--no-sync", *offline, "python"]
     subprocess.run([*python, str(root / "scripts/check_snapshots.py")], cwd=root, check=True)
-    subprocess.run([*python, "-m", "unittest", "discover", "-s", str(root / "tests"), "-v"],
-                   cwd=root, check=True)
+    # The Linux service tests exercise shell scripts and POSIX process identity.
+    suites = ["windows"] if sys.platform == "win32" else ["tests", "windows"]
+    for suite in suites:
+        subprocess.run([*python, "-m", "unittest", "discover", "-s", str(root / suite), "-v"],
+                       cwd=root, check=True)
     print("Release checks passed; no live SSH, wake or generation operations were performed.", flush=True)
     return 0
 

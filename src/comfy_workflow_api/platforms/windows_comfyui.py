@@ -59,6 +59,7 @@ class WindowsComfyUI:
         self.log = self.home / 'startup.log'
         self.state = self.home / 'startup.json'
         self.last_error = None
+        self.last_ready = None
         if self.auto:
             if self.client.base_url != local_url(backend.settings['base_url']):
                 raise ValueError('Windows ComfyUI autostart requires the configured base_url')
@@ -98,6 +99,8 @@ class WindowsComfyUI:
     def _command(self):
         script = self.service.get('run_script')
         args = self.service.get('windows_args')
+        if script is not None and not isinstance(script, str):
+            raise ValueError('service.run_script must be a Windows launcher path')
         if not self.python.is_file() or not (self.comfy / 'main.py').is_file():
             raise ValueError('Configured Windows Python executable or ComfyUI/main.py is missing')
         if script and args is not None:
@@ -152,6 +155,19 @@ class WindowsComfyUI:
             time.sleep(min(.25, max(0, deadline - time.monotonic())))
         raise BackendUnavailable(f'Timed out waiting for ComfyUI: {detail}')
 
+    def _previous_attempt(self):
+        try:
+            prior = read_json(self.state)
+        except FileNotFoundError:
+            return {}
+        if (not isinstance(prior, dict) or prior.get('phase') not in ('starting', 'failed', 'ready')
+                or type(prior.get('retry_after')) not in (int, float)):
+            raise ValueError(f'Invalid ComfyUI startup record: {self.state}')
+        pid = prior.get('pid')
+        if pid is not None and (type(pid) is not int or not 0 < pid <= 0xffffffff):
+            raise ValueError(f'Invalid launcher PID in {self.state}')
+        return prior
+
     def _under_lock(self, deadline):
         try:
             instance = self._probe(deadline)
@@ -159,20 +175,17 @@ class WindowsComfyUI:
             return self._wait(deadline)
         if instance:
             return instance
-        try:
-            prior = read_json(self.state)
-        except FileNotFoundError:
-            prior = {}
-        if not isinstance(prior, dict):
-            raise ValueError(f'Invalid ComfyUI startup record: {self.state}')
+        prior = self._previous_attempt()
+        command, cwd = self._command()
+        recent = prior.get('command') == command and time.time() < prior.get('retry_after', 0)
+        if recent and prior['phase'] == 'failed':
+            raise BackendUnavailable(prior.get('error') or 'Previous ComfyUI launch failed')
         if prior.get('pid'):
             previous = process_info(prior['pid'])
             if previous and previous.identity == prior.get('launcher_instance'):
                 return self._wait(deadline)
-        command, cwd = self._command()
-        if (prior.get('phase') in ('starting', 'failed') and prior.get('command') == command
-                and time.time() < prior['retry_after']):
-            raise BackendUnavailable(prior.get('error') or 'Previous ComfyUI launch is still pending verification')
+        if recent and prior['phase'] == 'starting':
+            return self._wait(deadline)  # The script may have handed off before Bridge exited.
         if portable_server_running(self.python, min(10, remaining(deadline))):
             # A manual start may still be importing, or may be serving a different port.
             return self._wait(deadline)
@@ -180,7 +193,10 @@ class WindowsComfyUI:
             check_port_free(self.port)
         except OSError:
             # A manual start can finish while CIM is inspecting the portable interpreter.
-            instance = self._probe(deadline)
+            try:
+                instance = self._probe(deadline)
+            except ApiNotReady:
+                return self._wait(deadline)
             if instance:
                 return instance
             raise
@@ -234,10 +250,29 @@ class WindowsComfyUI:
         with startup_mutex(self.python, remaining(deadline)):
             return self._under_lock(deadline)
 
+    def _record_recovery(self, instance):
+        """A verified late/manual recovery ends the previous outage's retry suppression."""
+        if not self.auto or instance == self.last_ready:
+            return
+        try:
+            if self.state.is_file():
+                with startup_mutex(self.python, 0):  # Never delay a healthy caller behind startup.
+                    record = self._previous_attempt()
+                    if record.get('port') == self.port and record.get('phase') in ('starting', 'failed'):
+                        owner = listener_process(self.port)
+                        if owner and owner.identity == instance:
+                            record.pop('error', None)
+                            record.update(phase='ready', ready_at=now(), listener_instance=instance)
+                            write_json(self.state, record)
+        except (OSError, ValueError):
+            return  # The API is healthy even when diagnostic state is inaccessible.
+        self.last_ready = instance
+
     def ensure(self):
         try:
             instance = self._ensure()
         except (BackendUnavailable, OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            self.last_ready = None
             message = f'ComfyUI port {self.port}: {exc}'
             if self.auto:
                 message += f' (startup log: {self.log})'
@@ -246,4 +281,5 @@ class WindowsComfyUI:
                 self.last_error = message
             raise BackendUnavailable(message) from exc
         self.last_error = None
+        self._record_recovery(instance)
         return instance

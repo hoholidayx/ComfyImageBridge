@@ -88,6 +88,11 @@ class AcceptanceEntryTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(verifier, "emit"), patch.object(tempfile, "tempdir", sandbox):
                 args = SimpleNamespace(generate=False, edit=False, size=None, preset=None, backend=None, wait_seconds=5)
                 await verifier.run(connection, args)
+                args.preset = "chatr"
+                with self.assertRaisesRegex(RuntimeError, "does not advertise the requested preset"):
+                    await verifier.run(connection, args)
+                self.assertEqual(requests, {})
+                args.preset = None
                 args.generate = True
                 args.backend = "missing"
                 with self.assertRaisesRegex(RuntimeError, "does not advertise"):
@@ -97,7 +102,7 @@ class AcceptanceEntryTests(unittest.IsolatedAsyncioTestCase):
                 await verifier.run(connection, args)
             self.assertEqual(list(Path(sandbox).iterdir()), [])
 
-        self.assertEqual(len(sessions), 9)
+        self.assertEqual(len(sessions), 10)
         self.assertEqual(len(requests), 2)
         self.assertTrue(all(request[1] == "fast" for request in requests.values()))
         self.assertTrue(all(request[3] == "comfy" for request in requests.values()))

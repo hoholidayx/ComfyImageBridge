@@ -3,8 +3,10 @@
 这是运行在 ComfyUI 同一台 Ubuntu 主机上的独立包。提供 Qwen UNI 和 MiniMax H3 Image 的 MCP 生图与可选的 OpenAI Images 兼容接口、H3 Omni 的原生 HTTP 任务接口，以及 Python SDK、JSON CLI 和本机运维。[原生任务接口](../docs/native-jobs.md) · [OpenAI Images 接入](../docs/openai-images.md)
 
 工作流 SDK 使用独立的 Python 环境，ComfyUI、模型和 GPU 依赖由原部署提供。安装 `mcp` extra 后，Ubuntu 宿主可通过原生 stdio 启动连接，也可部署 HTTP 监听供内网客户端使用。两个入口共用独立后台 worker。[MCP 客户端配置与启停](../docs/mcp.md)
-0.17.0 的 `mcp` extra 包含锁定版本的 `websockets`。共享 worker 在已有 ComfyUI 地址采集阶段与步数，HTTP、stdio 和原生视频查询使用本地观测记录。历史任务可继续按原 ID 查询，缺失观测的字段为空。[任务状态契约](../docs/task-status.md)
 
+从 0.15.0 起可在同一 MCP 按实例启用 [Breeze 2 Q8 配音](../docs/tts.md)。它调用独立的 audio.cpp CPU 运行时，不在 ComfyUI 上排 prompt，不需要启动 GPU；不是 SDK 或单独的同步语音 HTTP 路由。
+
+0.17.0 的 `mcp` extra 包含锁定版本的 `websockets`。共享 worker 在已有 ComfyUI 地址采集阶段与步数，HTTP、stdio 和原生视频查询使用本地观测记录。历史任务可继续按原 ID 查询，缺失观测的字段为空。[任务状态契约](../docs/task-status.md)
 
 ## 安装与配置
 
@@ -32,6 +34,7 @@ uv run python scripts/check.py
 | `retention.comfy_*_dir` | 留空时按 ComfyUI 根目录派生独立 input/output 子目录 |
 | `sleep_guard` | 默认自动检测定时休眠。持锁时在队列空且无 lease 后等待 10 秒释放 |
 | `environment_monitor` | 共享 worker 环境监控。按需启动默认关闭，多卡部署可指定目标 GPU 的 PCI 地址 |
+| `tts.enabled` | 默认关闭；显式配置后独立 CPU 队列才可用。`scratch_on_tmpfs` 需验证 Ubuntu `/dev/shm` 是 tmpfs |
 
 `COMFY_WORKFLOW_HOME` 可指定本包运行根目录；SDK 的 `WorkflowAPI(root=...)` 和 CLI 的 `--root` 可以显式指定。`COMFYUI_URL` 或 `--base-url` 可覆盖 SDK HTTP 目标；跨主机目标不允许执行本地文件清理。
 
@@ -223,7 +226,7 @@ uv run comfy-workflow cleanup
 
 已确认定时休眠却无法取得锁时，Bridge 在上传和提交前复查策略。策略仍启用则返回 `backend_unavailable`，策略已关闭或无法确认则继续。实际挂起、恢复及 ComfyUI 的渲染就绪检查单独生效。检测使用宿主的只读接口。[GNOME 空闲策略](https://teams.pages.gitlab.gnome.org/Websites/help.gnome.org/system-admin-guide/logout-automatic.html) · [logind 管理接口](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.login1.html)
 
-图片和原生视频在受理时先登记，写入 SQLite 后由持久队列接续保护。即使 ComfyUI 尚未启动，休眠准备也会检查两份队列和正在交接的任务。休眠门禁生效时新请求返回 `backend_unavailable`，已有请求仍可按原 ID 和参数重放。启用定时休眠时，共享 worker 会为持久队列恢复已退出的防睡眠守护。Bridge 与 ComfyUI 的队列清空且没有活动 lease 后，守护按宽限期释放锁。后端暂时不可读时，已有任务票据继续保护已提交工作。
+图片和原生视频在受理时先登记，写入 SQLite 后由持久队列接续保护。即使 ComfyUI 尚未启动，休眠准备也会检查这两份队列和正在交接的任务。若启用 TTS，排队和运行的语音也通过独立持久标记参与主机保护，但不计入 ComfyUI 启动需求。休眠门禁生效时，新图像/视频请求返回 `backend_unavailable`，新语音请求返回 `sleep_unavailable`；已有请求仍可按原 ID 和参数重放。启用定时休眠时，共享 worker 会为持久队列恢复已退出的防睡眠守护。Bridge 与 ComfyUI 的队列清空且没有活动 lease 后，守护按宽限期释放锁。后端暂时不可读时，已有任务票据继续保护已提交工作。
 
 ## 验证范围
 

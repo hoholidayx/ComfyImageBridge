@@ -1,14 +1,15 @@
 # Qwen UNI 图片工作流
 
-`model="qwen-image-2.1"`，省略模型也会选择 Qwen。文生图和参考图编辑使用同一组档位。
+`model="qwen-image-2.1"`，省略模型也会选择 Qwen。文生图和参考图编辑使用同一组档位。默认请求不传 `preset`，这样运维切回原版后也会跟随部署设置。
 
 | `preset` | 工作流执行方式 |
 | --- | --- |
-| `chatr`（默认） | ChatR 90K，8 步 LoRA，ModelSamplingFlux |
-| `quality` | 40 步，关闭加速 LoRA |
-| `fast` | 6 步，启用加速 LoRA |
+| 省略 | 使用部署默认值，当前为 ChatR 90K |
+| `chatr` | 固定 ChatR 90K，8 步 Turbo LoRA 1.0，ModelSamplingFlux |
+| `quality` | 原版 UNI，40 步，关闭加速 LoRA |
+| `fast` | 原版 UNI，6 步，启用 Pruna 加速 LoRA |
 
-两档均使用原生 KSampler、Euler/simple、CFG 1 和 denoise 1。用 `preset` 控制档位。MCP 接口提供的生成参数见当前提交工具的 schema。
+三个档位均使用原生 KSampler、Euler/simple、CFG 1 和 denoise 1。MCP 不传 steps、cfg、negative_prompt 或权重文件名。编辑时只传有序参考图，不需要切换模型名或手动启用 MIOpen。
 
 ## 参考图与 2K 输出
 

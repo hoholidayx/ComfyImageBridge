@@ -1,6 +1,6 @@
 # Breeze 配音：同一 MCP，独立 CPU 队列
 
-Breeze 2 Q8 在 Ubuntu 的 CPU 上合成中英对白，不必等 GPU 空闲。宿主仍用原有 HTTP `/mcp` 或 SSH stdio，保存任务 ID，断线后可换一个传输取回 WAV。**随包配置默认关闭 TTS**，实例是否开启以实际配置和工具发现为准。验收与发布记录见[上线验收](mcp-rollout.md)。不要为试用 TTS 切换无头模式、启动 GPU 或改 ComfyUI 的环境。
+Breeze 2 Q8 在 Ubuntu 的 CPU 上合成对白，不必等 GPU 空闲。宿主仍用原有 HTTP `/mcp` 或 SSH stdio，保存任务 ID，断线后可换一个传输取回 WAV。**随包配置默认关闭 TTS**；2026-12-03 的个人内网发行 `0.15.0 / 60df748` 已显式启用，以目标实例的配置和工具发现为准。[上线记录](mcp-rollout.md)包含中文实测；英文指导和英文标签来自模型卡，不是该次实机验收结论。不要为试用 TTS 切换无头模式、启动 GPU 或改 ComfyUI 的环境。
 
 ## Agent 怎么调
 
@@ -50,9 +50,11 @@ Pi 等宿主可能将 MCP 的音频压成模型可见的「音频」文本占位
   --conversation "$CONVERSATION_ID" --task-id "$TASK_ID"
 ```
 
-要从 SSH stdio 取件，将上述 `--url …` 换为 `--ssh-alias 已配置别名 --remote-root /opt/comfybridge`；远端目录由运维设置，不来自模型。
+要从 SSH stdio 取件，将上述 `--url …` 换为 `--ssh-alias 已配置别名 --remote-root /opt/comfybridge`；远端目录由运维设置，不来自模型。示例沿用运维配置的主机密钥与非交互身份；若身份只在调用方的 `ssh-agent`，应使用已配置并验通的 MCP 客户端或明确配置 SSH 身份，示例不会替宿主传 `SSH_AUTH_SOCK`。`--wait-seconds` 只限制开始查询后的等待，不限制初始连接。收到 `tts_result_busy` 时按原 ID 重新取件。
 
 [Bridge 宿主适配器](../examples/tts_attachment.py) 核验 MIME、任务 ID、Base64、SHA-256、实际 WAV 帧/字节和结构化元数据；按会话与任务 ID 原子保存，不把远端文件路径当作可打开附件。命令返回 `delivery_state=ready` 只表示本地附件就绪。对接宿主时，`deliver_once(state_dir, conversation_id, task_id, send_idempotent)` 使用稳定附件 ID 作为发送幂等键，只有回调返回真实外部消息 ID 才记为 `delivered`。如果平台不能按键去重，发送响应丢失时应先查证，不声称「只发一次」。交给模型的是简短附件引用与元数据，不是 Base64、私有路径或整段 stdout。示例不是 Orca/Pi 插件，不会发聊天消息或邮件。
+
+宿主自行保管提交时记录的会话与任务归属，使用每个宿主账号、每套 Bridge 部署各自的私有状态目录。会话分区是本地落盘和去重，不是服务端身份验证；SHA-256 也只验证字节一致，不认证明文 HTTP 的来源。不要把其他部署相同 UUID 当作本次附件，不以模型给出的路径或会话标识代替宿主可信映射。缺少真实附件接线时，只能确认已取回或已保存，不确认发送或播放。
 
 ## Ubuntu 准备与配置
 
@@ -76,13 +78,13 @@ scratch_on_tmpfs = true  # Ubuntu 上 /dev/shm 确认为 tmpfs 时才开启
 | `max_pending` | 8 | CPU 通道内排队中与执行中的任务总数，独立于图片/视频限额 |
 | `max_text_chars` / `max_instruct_chars` | 2000 / 600 | 每项正文及指导字符上限 |
 | `max_duration_seconds` / `timeout_seconds` | 120 / 600 | 成品时长上限 / 任务运行墙钟超时；两者不是同一件事 |
-| `retention_seconds` / `max_results` | 86400 / 32 | 网关已结束结果按时间与数量收敛；宿主已保存的附件有自己的保留策略 |
+| `retention_seconds` / `max_results` | 86400 / 32 | TTS lane 启用时按时间与数量收敛已结束结果；关闭 lane 后定期回收暂停。宿主已保存的附件有自己的保留策略 |
 
 CPU 直接调用 audio.cpp，即使 ComfyUI 停止也可工作。共享 worker 内的 CPU 执行器和图片/视频执行分开，CPU 排队或运行计入整机防睡眠，不计入 ComfyUI 的按需启动。关闭调用会话不取消任务。已有睡眠门禁、主机策略与空闲宽限期仍有效；若部署禁用了空闲 inhibitor，本功能不会擅自开启系统策略。HTTP 的可信 LAN、无身份验证边界不变：能连到 MCP 的设备可提交；任务 ID 不是访问控制。妥善保护带正文的运行数据、WAV 与宿主回执，不提交 Git。
 
 运行目录为 `<data_dir>/tts-jobs/`。已受理任务、冻结的 seed 和完成 WAV 存入自己的 `jobs.sqlite3`；工作时产生的私有请求文件会清理。v0.9.3 每次需要解包 GGUF 内嵌模型资产，单个 tokenizer 约 32 MiB；子进程临时文件单文件硬限 64 MiB，WAV 另按传播前的实际大小及音频时长严格校验。启用私有 tmpfs 可避免模型解包反复写 SSD，不会影响已受理队列或已完成结果的持久性。每个任务结束时不再保存其正文/指导。到期或超过保留数量时释放语音，保留小型 ID/指纹记录，重放不会生成第二份。不要手工删除防睡眠标记或编辑状态表来“解锁”。
 
-**重启与排障：** 正常启用同一配置重启后，`queued` 续跑；被打断的 `running` 记录为 `failed/tts_interrupted`，不把半成品交出，也不自动重说一遍。主动关闭功能前应排空；禁用后启动 worker，会把遗留的排队/执行任务收为失败而不是无限防睡眠。仍为启用但配置无效时，不派发、不丢弃已经受理的排队任务；修复配置并重启后恢复。
+**重启与排障：** 正常启用同一配置重启后，`queued` 续跑；被打断的 `running` 记录为 `failed/tts_interrupted`，不把半成品交出，也不自动重说一遍。主动关闭功能前应排空；在支持 TTS 的版本上禁用并启动 worker，会把遗留的排队/执行任务收为失败而不是无限防睡眠。配置文件能正常解析但 `[tts]` 节选项不合法时，不派发、不丢弃已经受理的排队任务；修复配置并重启后恢复。整个 TOML 文件存在语法错误则会妨碍 Bridge 启动。
 
 | 收到的错误 | 怎么处理 |
 | --- | --- |
@@ -93,12 +95,20 @@ CPU 直接调用 audio.cpp，即使 ComfyUI 停止也可工作。共享 worker �
 | `tts_timeout` / `output_invalid` / `tts_cli_failed` | 到期、WAV 格式/哈希不符或 CLI 失败均不给成品。核实限额、Breeze CLI 版本与独立环境，勿记录用户正文。 |
 | `result_not_ready` / `result_expired` | 前者按原 ID 续查；后者先查宿主是否已取走，再由用户决定是否新建合成。 |
 
-`gpu-comfy` 和 `cpu-comfy` 只是预留方向，当前都不接受任务，也不会自动换通道。以后若需要 CPU 画布节点，可在第二个隔离的 CPU-only ComfyUI 进程中执行；只有换设备不换进程，仍会阻塞同一张图的执行槽。将来 GPU TTS 必须进入现有 GPU 工作流的准入、温控和队列，不另起一个 GPU worker 抢卡。目前没有可直接投产的 TTS Comfy 节点或 GPU 图。
+`gpu-comfy` 和 `cpu-comfy` 只是预留方向，当前都不接受任务，也不会自动换通道。以后若需要 CPU 画布节点，可在第二个隔离的 CPU-only ComfyUI 进程中执行；只有换设备不换进程，仍会占用同一实例的执行槽。后续串接配音和 GPU 视频时，方案是先在 CPU 端合成并校验 WAV，再作为音频输入排 GPU，当前未实现自动串联。将来 GPU TTS 进入现有 GPU 工作流的准入、温控和队列，不另起一个 GPU worker 抢卡。目前没有可直接投产的 TTS Comfy 节点或 GPU 图。
+
+## 验收边界
+
+| 证据层 | 结论 |
+| --- | --- |
+| Ubuntu 实机 | 官方纯 CPU `audio.cpp v0.9.3` 与 Q8 权重用文件请求合成；HTTP 与 SSH stdio 跨会话续查、幂等及原始 WAV 校验；隔离 Comfy 未监听、按需启动已开，语音没有唤起 GPU。正式保持原 Comfy 实例；音色 ID 返回未应用。4/8 线程实测记录在[发布日志](mcp-rollout.md)。 |
+| 离线替身 | 假 CLI/Comfy 覆盖输出损坏、超时/进程组清理、未完成状态恢复、关闭或选项无效、GPU 派发被阻塞时 CPU 仍可合成。模拟电源策略验证了断线后继续保护、空闲宽限后释放；宿主发送回调和去重也在替身下验证。 |
+| 未验或未实现 | 正式机保留 `sleep_guard.enabled=false`，只观测到 CPU 工作标记随状态增减，未验证真正系统休眠/持锁；未测真实 GPU 长任务并发下的延迟、显存与资源竞争。实际 WAV 已取件且测试邮件被 SMTP 接受，不代表 Orca/Pi 原会话附件可发或 iPhone 可播。两个 Comfy TTS 预留档位不会执行。 |
 
 ## 上线门槛与回退
 
 1. 先在独立 checkout、独立 `data_dir` 和测试配置中跑离线用例（仓库根目录 `python3 scripts/check.py --offline`，需已有 uv、Python 3.12 与缓存）。两种传输以同一请求提交/重放/取件，校验 WAV、持久状态、异常/超时、断线恢复及宿主去重。假 CLI 只能证明协议和调度，不能证明音质或真机速度。
 2. **Ubuntu 实机验收**：用没有 ComfyUI 的隔离后端地址跑真实 CLI，退出提交方后从另一连接续查、取回 WAV，确认未产生 Comfy 按需启动或 GPU 渲染。不要为验收打断生产 ComfyUI。获准时另用实际 GPU 任务并行提交，比较 GPU 任务延迟、显存、主机 RAM 与 IO。两条队列分开不等于共享硬件没有开销。
-3. 同一段原文、同一 seed，比较 4/8 CPU 线程；记录冷/热墙钟、生成音频秒数、RTF（墙钟秒数÷音频秒数）、进程 CPU、逐核占用和峰值 RSS。可用已安装的 `pidstat -t -u -r -p PID 1` 与 `mpstat -P ALL 1` 取样，不必常驻写盘。不要只看系统总 CPU。另取一组相同文本/seed、不同 instruct 盲听情绪。以前独立实验的一例是 20.96 秒音频耗时 76.49 秒（RTF 约 3.65），不是本次网关实测或上线承诺。
+3. 同一段原文、同一 seed，比较 4/8 CPU 线程；记录墙钟、生成音频秒数、RTF（墙钟秒数÷音频秒数）、进程 CPU、逐核占用和峰值 RSS。如未刷系统页缓存，不将首轮标作完全冷盘。可用已安装的 `pidstat -t -u -r -p PID 1` 与 `mpstat -P ALL 1` 取样，不必常驻写盘。另取一组相同文本/seed、不同 instruct 试听情绪，不用音频时长推断表演效果。
 4. 启用主机既有休眠策略的隔离测试中，验证排队、执行以及调用方断线后的保护；结束后按现有宽限期释放。再用真实 Orca/Pi 宿主把同一 WAV 送入原会话，在 iPhone 点开播放、断网重连不重复发件，才算端到端交付。
-5. 正式切换前先暂停新接入，等 CPU、GPU 和 Comfy 队列收尾，并让宿主取走待交付 WAV。按已有 [worker 与前端切换流程](mcp.md#共享-worker-与切换)使用同一版本与私有配置重新连接。要撤回 TTS 则先排空、取件，再设 `tts.enabled=false` 并重启共享 worker 和前端/重连 stdio。**不必删队列、权重或正式数据，也不必重启 GPU。** 关闭 TTS 后不再把这些工具作为可用能力；需要恢复时使用兼容检出和原数据目录。
+5. 正式切换前先暂停新接入，等 CPU、GPU 和 Comfy 队列收尾，并让宿主取走待交付 WAV。按已有 [worker 与前端切换流程](mcp.md#共享-worker-与切换)使用同一版本与私有配置重新连接。仅关闭 TTS 可设 `tts.enabled=false` 并重启 Bridge worker 和前端、重连 stdio；若直接回滚到 `0.14.2 / 01c1e97`，旧版既不会处理遗留 TTS 任务，也不读取其工作保护标记。应先排空、取件；紧急未排空回退时保留完整 TTS 数据，恢复兼容发行后对账。**不必删队列、权重或正式数据，也不必重启 GPU。**

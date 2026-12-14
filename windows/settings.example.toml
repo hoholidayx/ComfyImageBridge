@@ -16,8 +16,8 @@ comfy_dir = "E:/ComfyUI/runtime/ComfyUI_windows_portable/ComfyUI"
 run_script = "E:/ComfyUI/Start-ComfyUI.cmd"
 # Set this if the Python interpreter lives outside the ComfyUI portable tree.
 windows_python = "E:/ComfyUI/runtime/python-rocm102/python.exe"
-# Alternatively, supply the existing Python arguments instead of run_script.
-# windows_args = ["-s", "ComfyUI/main.py", "--listen", "127.0.0.1", "--port", "8188"]
+# For a direct launch, set windows_args to the complete, verified 1 GiB command's
+# arguments, starting with its Python switches and main.py. Keep its GPU and output options.
 # startup_timeout_seconds = 180
 
 [environment_monitor]

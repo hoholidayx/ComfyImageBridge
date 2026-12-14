@@ -17,7 +17,7 @@ Qwen UNI 默认使用 ChatR 90K 的 8 步图。原模型和两个入口别名保
 框架保存完整附件和任务记录，按需向模型提供简短回执或附件引用。Linux 共享 worker 的 Monitor 管理 ComfyUI 派发前检查、任务温控和按需启动，人工启停和睡眠恢复沿用同一运维逻辑。按需启动默认关闭。[环境监控与按需启动](ubuntu/README.md#共享-worker-环境监控与按需启动)
 
 - 生图接入见 [MCP 工具与客户端示例](docs/mcp.md)、[OpenAI Images](docs/openai-images.md)和[客户端 Skill](skills/comfy-image-mcp/SKILL.md)。
-- Breeze 2 Q8 中文配音按实例启用，默认关闭。见 [独立 CPU 队列、WAV 交付与验收](docs/tts.md)和[独立配音 Skill](skills/comfy-tts-mcp/SKILL.md)。
+- Breeze 2 Q8 配音按实例启用，默认关闭。见 [独立 CPU 队列、WAV 交付与验收](docs/tts.md)和[独立配音 Skill](skills/comfy-tts-mcp/SKILL.md)。
 - H3 视频调用同一 Bridge 的 `/api/v1/jobs`，使用 Bearer 凭据。参考素材和输出尺寸以该实例的版本和配置为准。[H3 原生任务 API](docs/native-jobs.md) · [Toonflow 适配](docs/toonflow.md)
 
 图片与配音的 MCP 状态查询、视频的原生单任务查询均可返回阶段、队列位置、耗时、可用的剩余时间区间及下一步操作。[任务状态与示例](docs/task-status.md)

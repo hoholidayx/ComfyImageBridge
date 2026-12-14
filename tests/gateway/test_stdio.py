@@ -119,7 +119,10 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
                 stdout=asyncio.subprocess.PIPE, stderr=self.stderr)
             output, _ = await asyncio.wait_for(probe.communicate(), 20)
             self.assertEqual(probe.returncode, 0, (self.root/'stderr.log').read_text())
-            self.assertEqual(json.loads(output), {'tools': sorted(TOOLS), 'unknown_task': 'task_not_found'})
+            self.assertEqual(json.loads(output), {
+                'tools': sorted(TOOLS), 'unknown_task': 'task_not_found',
+                'models': ['qwen-image-2.1'], 'presets': ['chatr', 'fast', 'quality'],
+            })
         self.assertFalse(self.control.state_file.exists())
 
     async def test_large_wire_frame_and_oversize_before_newline(self):

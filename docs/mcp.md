@@ -1,4 +1,4 @@
-# MCP 生图部署与接入
+# MCP 部署与接入
 
 Streamable HTTP 的 `/mcp` 与 Ubuntu 原生 stdio 提供同一组生图工具，可选择 Qwen UNI 和实例启用的 MiniMax H3 Image，支持单次调用等待出图、后台提交和有序参考图编辑。使用 OpenAI SDK 可连接启用后的 `/v1`，所有生图入口共用同一个队列。[OpenAI Images 接入](openai-images.md)
 
@@ -33,7 +33,7 @@ max_pending_tasks = 8
 
 `lan` 在启动时选择已连接的物理网卡上唯一的 RFC 1918 IPv4。多地址、桥接网卡或 VLAN 环境可直接填写指定的私网 IP，可用 `ip -br -4 addr` 查看。已运行的 MCP 用 `ubuntu/scripts/mcp-service.sh restart` 应用设置。`status` 中的 `host` 是实际绑定的地址，`owned_listener` 和 `healthy` 均应为 `true`。ComfyUI 仍使用本机回环端口 8188。
 
-客户端使用 `http://<Ubuntu 内网地址>:8787/mcp` 通过局域网直连。可先从客户端机器用 `curl --noproxy '*' http://<Ubuntu 内网地址>:8787/healthz` 检查 Bridge 的 HTTP 与 worker，再用下文的默认命令发现工具。`/mcp` 使用明文 HTTP、免凭据，校验 Host 与浏览器 Origin。可访问该入口的设备均可提交生图任务，持有任务 ID 即可查询和取图。
+客户端使用 `http://<Ubuntu 内网地址>:8787/mcp` 通过局域网直连。可先从客户端机器用 `curl --noproxy '*' http://<Ubuntu 内网地址>:8787/healthz` 检查 Bridge 的 HTTP 与共享 worker。`/healthz` 不单独检查 TTS 或 ComfyUI。`/mcp` 使用明文 HTTP、免凭据，校验 Host 与浏览器 Origin。可访问该入口的设备均可调用已开放的 MCP 工具；持有任务 ID 即可查询或取结果，任务 ID 不是鉴权，不要把入口暴露到公网或不受信任的网段。
 
 ## Ubuntu 原生 stdio
 
@@ -58,10 +58,12 @@ stdio 输入每行是一条 UTF-8 JSON-RPC 消息，最大 48 MiB。超限会关
 
 - 在部署目录执行 `ubuntu/scripts/bridge-worker.sh status` 查看 `healthy`、`lock_owner`、进程身份和日志位置。脚本支持 `start`、`stop`、`restart`。状态与轮转日志位于 `<data_dir>/bridge-worker/`。worker 独占 `image-jobs/worker.lock`，管理脚本按 Linux 内核锁归属、PID、启动标识和命令核对进程。
 - 关闭最后一个前端后，worker 继续运行。需要停整套 Bridge 时，暂停宿主重连、关闭 stdio 会话，停止 HTTP，再用同一检出的 worker 脚本停止 worker。再次建立 stdio 会话或启动 HTTP 会重新拉起 worker。
-- 从内置 worker 的旧版升级时，先暂停接入，等待 Qwen、H3 和 ComfyUI 队列排空，再用旧版脚本停 HTTP。确认锁释放，归档旧 HTTP 管理记录后切换固定检出。回滚时先停止新版前端和 worker，并确认 `lock_owner` 为 `null`，再用原检出、配置和同一数据目录启动。SQLite 和原有任务 ID 可直接沿用。
+- 升级或回滚前先暂停接入，等图片、原生视频、ComfyUI 及启用的 CPU 配音队列排空，并取走需要的 WAV。先用原发行脚本停止 HTTP，再停止独立 worker（若有）。确认 `lock_owner` 为 `null`，归档与检出路径绑定的进程记录后切换固定检出。原 SQLite 与任务 ID 可沿用；回滚到不含 TTS 的版本时暂时不能续查旧配音任务，保留独立 TTS 库和运行目录，恢复支持 TTS 的版本后再处理。[配音回滚](tts.md#上线门槛与回退)
 - `lock_conflict` 表示实际锁持有者与当前部署记录不符。检查原检出、配置路径和持有进程，由其所属部署执行停止。`deployment_mismatch` 表示 worker 的执行配置已改变，待队列收尾后用同一检出重启 worker 并重连前端。`worker_unavailable` 时仍可查询已存任务和结果。
 
 ## 工具契约
+
+下面是四个生图工具。启用 TTS 后，`tools/list` 另含 `tts_submit`、`tts_status`、`tts_result`，两种 MCP 传输共用同一份 [TTS 契约](tts.md#agent-怎么调)。视频任务继续用[原生 HTTP](native-jobs.md)。
 
 | 工具 | 输入 | 输出 |
 | --- | --- | --- |
@@ -93,13 +95,12 @@ ComfyUI 已完成但取图暂时失败时，服务在 `wait_timeout` 内重试�
 
 ### 单次调用等待出图
 
-工具发现列出 `image_generate` 时，即可在当前实例单次调用等待出图。由宿主为每个新任务生成并保存 `request_id`。以下是文生图示例，编辑时附上有序的 `images`。
+工具发现列出 `image_generate` 时，即可在当前实例单次调用等待出图。由宿主为每个新任务生成并保存 `request_id`。以下示例省略 `preset` 以使用部署默认档位。编辑时附上有序的 `images`。宿主不要自动补 `quality` 或 `fast`，否则会改用原版 UNI。
 
 ```json
 {
   "request_id": "4a0c1992-d590-423a-b36b-dae2ec37c60b",
   "prompt": "A blue circle on a white background",
-  "preset": "fast",
   "wait_timeout_seconds": 60
 }
 ```
@@ -144,7 +145,7 @@ uv run --locked --extra mcp python examples/mcp_client.py --state-dir "$(mktemp 
   --stdio-root /opt/comfybridge
 ```
 
-在生成命令中加 `--preset fast --edit` 可验证 fast 的文生图和图生图。省略 `--preset` 可验证服务端默认档位。加 `--model minimax-h3-image` 可验证 H3 文生图和双参考图编辑。
+只读探测会列出当前模型和档位，并检查提交与同步工具的枚举是否一致。用 `--preset chatr` 可只检查该档位是否可选。获准实机验收后用 `--generate --edit --preset chatr` 验证 ChatR 文生图和双参考编辑。改传 `fast` 或 `quality` 验证原版。省略 `--preset` 可验证服务端默认档位。加 `--model minimax-h3-image` 可验证 H3 文生图和双参考图编辑。
 
 [验收脚本](../examples/verify_image_mcp.py) 可从 Mac 或 Ubuntu 运行。先通过各自的管理脚本确认 Comfy MCP 健康、ComfyUI 就绪。在仓库根目录执行，将示例 IP 换成实际内网地址。
 
@@ -157,5 +158,7 @@ uv run --project . --locked --extra mcp python examples/verify_image_mcp.py \
 ```
 
 默认只发现工具并查询一个不存在的任务。加 `--generate` 后提交一次合成文生图，再用新连接重放同一 ID、检查冲突、轮询、重复取图并校验 PNG 与 SHA-256。`--edit` 追加一次使用生成图和仓库合成色板的参考图编辑。每个任务的本地图片和回执存于临时目录，脚本退出时自动清理。服务端任务仍按各自的保留规则管理。`--wait-seconds` 调整每个任务的轮询时间。脚本把原请求 ID 打印到 stderr，超时或连接中断时应按原 ID 续查。连接 Comfy MCP 时可用示例客户端的 `--task-id`。
+
+`verify_image_mcp.py` 只报告图片工具，不能用它判断配音功能是否启用。检查 TTS 时在目标 agent 宿主重连同一 MCP，调用 `tools/list`（宿主可能为工具名加前缀），用新的小写 UUID 调一次 `tts_status`。正常返回 `task_not_found` 即证明查询线路通了，不提交合成；工具已列出也不等同于完成真实合成或附件播放。[验证边界](tts.md#验收边界)
 
 历次结果见[实机验收记录](mcp-rollout.md)。

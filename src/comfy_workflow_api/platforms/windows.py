@@ -70,7 +70,8 @@ class WindowsGenerationRuntime:
     fetching = accepting
 
     def protect_prompt(self, kind, task_id, prompt_id, instance):
-        pass  # Linux thermal watchdog not available on Windows.
+        if not instance or self.instance() != instance:
+            raise BackendUnavailable('ComfyUI listener changed before prompt submission')
 
     def ticket(self, task_id, *, remove=False):
         pass  # Windows sleep policy belongs to the host.

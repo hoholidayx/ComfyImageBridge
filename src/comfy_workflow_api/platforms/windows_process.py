@@ -124,7 +124,8 @@ def portable_server_running(python, timeout):
     """Also see manual startups before bind, and servers bound to the wrong port."""
     script = r"""
 $ErrorActionPreference = 'Stop'
-foreach ($p in Get-CimInstance Win32_Process -Filter "Name = 'python.exe'") {
+$imageName = [IO.Path]::GetFileName($env:COMFY_BRIDGE_PORTABLE_PYTHON)
+foreach ($p in (Get-CimInstance Win32_Process -Filter ('Name = "{0}"' -f $imageName))) {
     if (!$p.ExecutablePath) { exit 11 }
     if ($p.ExecutablePath -eq $env:COMFY_BRIDGE_PORTABLE_PYTHON) {
         if (!$p.CommandLine) { exit 11 }

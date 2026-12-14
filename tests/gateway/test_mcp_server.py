@@ -112,6 +112,9 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(set(tools), {'image_submit', 'image_status', 'image_result', 'image_generate'})
             submit_schema = tools['image_submit'].input_schema
             self.assertNotIn('n', submit_schema['properties'])
+            self.assertEqual(set(submit_schema['properties']['preset']['enum']), {'chatr', 'fast', 'quality'})
+            self.assertNotIn('preset', submit_schema['required'])
+            self.assertNotIn('default', submit_schema['properties']['preset'])
             self.assertFalse(submit_schema['additionalProperties'])
             generate_properties = dict(tools['image_generate'].input_schema['properties'])
             self.assertEqual(generate_properties.pop('wait_timeout_seconds')['default'], 60)
@@ -134,6 +137,17 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(result.content), 1)
             self.assertEqual(result.content[0].mime_type, 'image/png')
             self.assertEqual(base64.b64decode(result.content[0].data), self.jobs.png)
+
+    async def test_chatr_and_omission_reach_queue_without_client_defaults(self):
+        async with self.client() as client:
+            for name in ('image_generate', 'image_submit'):
+                for preset in (None, 'chatr'):
+                    args = {'request_id': str(uuid4()), 'prompt': 'A red circle'}
+                    if preset:
+                        args['preset'] = preset
+                    response = await client.call_tool(name, args)
+                    self.assertFalse(response.is_error)
+                    self.assertEqual(self.jobs.received[-1][2], preset)
 
     async def test_invalid_arguments_and_backend_error_are_structured(self):
         async with self.client() as client:
@@ -234,6 +248,9 @@ class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
                 'images': [base64.b64encode(png).decode('ascii') for png in (ROBOT, PALETTE)]}
         async with app.router.lifespan_context(app), AsyncClient(transport=ASGITransport(app), base_url=base) as http:
             async with Client(streamable_http_client(f'{base}/mcp', http_client=http)) as client:
+                rejected = await client.call_tool('image_submit', text | {'preset': 'chatr'})
+                self.assertTrue(rejected.is_error)
+                self.assertEqual(rejected.structured_content['error_code'], 'invalid_request')
                 for submitted, seed in ((text, 71), (edit, 72)):
                     task_id = submitted['request_id']
                     executions = len(backend.posts) + 1
@@ -310,6 +327,8 @@ class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(waited.structured_content['state'], 'queued')
                 self.assertEqual(len(backend.posts), 1)
 
+                self.assertEqual(backend.posts[0]['prompt']['458']['inputs']['steps'], 8)
+                self.assertEqual(backend.posts[0]['prompt']['496']['class_type'], 'ModelSamplingFlux')
                 backend.complete()
                 generated = await client.call_tool('image_generate', {**original, 'wait_timeout_seconds': 2})
                 self.assertFalse(generated.is_error)

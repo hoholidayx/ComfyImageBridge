@@ -12,6 +12,7 @@
 - 未明确要求时，验证只运行离线测试，不唤醒主机、不重启服务、不提交真实生成任务。
 - 不提交真实配置、SSH 密钥、用户提示词、聊天记录、参考图、生成图、历史任务或回执。示例仅使用合成几何图片和文档示例地址。
 - 修改参数与工具行为时同步中文文档。不要重新开放任意步数、CFG 或负向提示词；默认 chatr 为 ChatR 90K + LoRA/8 步，原版 fast 为 LoRA/6 步，quality 为无 LoRA/40 步，CFG=1。
+- **运维变更必须同步运维文档。** 涉及部署、服务入口、配置、启停、巡检、清理或回滚时，交付前须更新 `/Users/hoholiday/.orca/bots/novia/hoho-person-workspace/my_services/` 下的对应文档。本项目对应 `comfybridge/README.md`。按实测和部署状态记录，区分已推送的源码与已上线的版本。
 
 ## Qwen uni 工作流
 

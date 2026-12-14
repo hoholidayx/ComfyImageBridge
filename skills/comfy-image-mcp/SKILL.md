@@ -1,6 +1,6 @@
 ---
 name: comfy-image-mcp
-description: 用 ComfyImageBridge MCP 的 Qwen UNI 或 MiniMax H3 Image 文生图、按参考图编辑、生成 2K PNG，或在超时和断线后按任务 ID 续查、取图。
+description: 用 ComfyImageBridge MCP 的 Qwen UNI（默认 ChatR 90K）或 MiniMax H3 Image 文生图、按参考图编辑、生成 2K PNG，或在超时和断线后按任务 ID 续查、取图。
 ---
 
 # ComfyImageBridge 生图
@@ -13,9 +13,15 @@ description: 用 ComfyImageBridge MCP 的 Qwen UNI 或 MiniMax H3 Image 文生�
 
 | 用户要做什么 | 模型与说明 |
 | --- | --- |
-| 用 Qwen 出图、编辑，或未指定模型 | 默认 `qwen-image-2.1`。见 [Qwen UNI 的档位、画布与参考图](references/qwen-uni.md)。 |
+| 用 ChatR 90K、Qwen UNI 出图或编辑，或未指定模型 | 默认 `qwen-image-2.1`。见 [Qwen UNI 的档位、画布与参考图](references/qwen-uni.md)。 |
 | 用 MiniMax H3 生成或编辑静态图片 | 显式传 `minimax-h3-image`。见 [H3 Image 的参考图预算、2K 画布与实测速度](references/h3-image.md)。 |
 | 用 H3 Omni 生成视频 | 通过已配置独立 Bearer 凭据的宿主调用原生 `/api/v1/jobs`。见 [视频接口与素材要求](https://github.com/hoholidayx/ComfyImageBridge/blob/main/docs/native-jobs.md)。 |
+
+## 选择档位
+
+- 查看两个提交工具的 `inputSchema.properties.preset.enum`。常规 Qwen 请求省略 `preset`，让服务端选择部署默认档。当前 Windows 默认用 ChatR 90K 8 步。用户点名 ChatR 时显式传 `preset="chatr"`，模型名仍为 `qwen-image-2.1`。工具未列出该档位时先报告不支持。
+- 仅在用户明确要原版时用 `fast` 或 `quality`。这两个值会切换回原版 UNI。H3 Image 不支持 `chatr`，省略档位时用 H3 自己的默认值。
+- 重试保留原 ID、模型、参数和附件顺序。原请求省略的档位继续省略，服务会沿用已受理的档位。改模型或改档位需要新任务。
 
 ## 准备与提交
 
@@ -26,7 +32,7 @@ description: 用 ComfyImageBridge MCP 的 Qwen UNI 或 MiniMax H3 Image 文生�
 
 ## 续查与交付
 
-用户询问进度或宿主跟踪任务时，查看 `image_status` 回执的 `status_detail`。从 `phase`、`queue.scope/ahead`、`progress` 和 `timing` 选取相关事实转述。采样 12/40 步只描述采样。回答还要多久时优先读 `eta.task`，只有 `eta.phase` 时指明阶段。观测陈旧时用“上次确认”的措辞。根据 `next_action` 和 `poll_after_seconds` 安排续查，旧服务沿用原间隔。[字段与示例](https://github.com/hoholidayx/ComfyImageBridge/blob/main/docs/task-status.md)
+用户询问进度或宿主跟踪任务时，查看 `image_status` 回执的 `status_detail`。从 `phase`、`queue.scope/ahead`、`progress` 和 `timing` 选取相关事实转述。采样 3/8 步只描述采样。回答还要多久时优先读 `eta.task`，只有 `eta.phase` 时指明阶段。观测陈旧时用“上次确认”的措辞。根据 `next_action` 和 `poll_after_seconds` 安排续查，旧服务沿用原间隔。[字段与示例](https://github.com/hoholidayx/ComfyImageBridge/blob/main/docs/task-status.md)
 
 - 遇到 `image_wait_timeout` 或断线，使用保存的 UUID 调用 `image_status`。返回 `task_not_found` 且仍需提交时，用原 ID 和相同生图参数重放，包括原始 PNG 字节和顺序。`request_conflict` 时核对保存的请求。用户发起另一项生成时才分配新 ID。
 - `submission_uncertain` 表示后端受理情况待查，按原 ID 在服务查证窗口内轮询，超时后保留 ID 供后续查询。`result_not_ready` 时继续查状态。`queue_full` 或 `image_concurrency_limited` 可稍后按原 ID 重试。
