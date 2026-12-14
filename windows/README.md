@@ -5,9 +5,18 @@ Bridge 用自己的 CPython 3.12 环境连接本机 ComfyUI，默认复用现有
 ## 目录与分工
 
 - 把项目检出/发布到 `E:\ComfyBridge\app`（须含 `src`、`workflows`、`pyproject.toml`、`uv.lock` 和 `windows/`）。
-- `config\windows.toml` 是本机配置；`data\` 保存队列、回执和用于取件的结果；`secrets\local.token` 是原生视频 API 的凭据，不入 Git。服务日志在 `logs\bridge.log`。图片、视频烟测的导出目录可单独指定为 `F:\tmp\comfybridge-smoke`。
+- `config\windows.toml` 是本机配置；`data\` 保存队列、回执和用于取件的结果；`secrets\local.token` 是原生视频 API 的凭据，不入 Git。服务日志在 `logs\bridge.log`。图片、视频烟测的导出目录可单独指定为 `E:\tmp\comfybridge-smoke`。
 - Linux 与 Windows 都调用同一个 Python 包的 `shared.queues`、工作流编译器、版本化快照、SQLite 任务队列、HTTP/MCP 协议和结果验证。从仓库根运行 `git archive --format=zip -o bridge.zip HEAD src workflows examples tests/support pyproject.toml uv.lock windows`，解压到 app。Windows 发布包不含 Linux 部署目录。
 - Linux 运维脚本独立保留。Windows 不提供自动停止或重启 Comfy、热保护、硬件统计、休眠恢复、Breeze CPU TTS、原生 stdio、Omni 音视频参考或 retake。Windows 仍受系统和驱动本身的硬件保护。结果不会因请求中途失联而自动重新提交。
+
+## 后端目录与迁移
+
+保持现有自启策略。后端监听 `127.0.0.1:8188`，已有的 LAN 转发单独保留。确认两套 Bridge 队列及 ComfyUI 队列均为空，停止 Bridge，核对回环监听 PID、创建时间和命令再停后端。备份原任务 XML、启动脚本、YAML 和 TOML。同盘改名为 `E:\ComfyUI`，不移动其他盘内容或重装模型。
+
+- 将原脚本改名为 `Start-ComfyUI.cmd`，ROOT 指向 `E:\ComfyUI`。使用 `runtime\python-rocm102\python.exe`、`--vram-headroom 1` 和 `--output-directory "%ROOT%\output"`。保留 MIOPEN_FIND_MODE=2 并清除全局 COMFYUI_ENABLE_MIOPEN。
+- `runtime\ComfyUI_windows_portable\ComfyUI\extra_model_paths.yaml` 使用 `base_path: E:/ComfyUI/models`。Bridge 的 service 三个路径见 settings.example.toml，不同时配置 windows_args。auto_start 默认关闭。
+- 原任务迁为 `ComfyUI-Local`，沿用主体、触发条件和设置，只保留一个可用入口。工作目录为 `E:\ComfyUI`，cmd.exe 参数为 `/d /c E:\ComfyUI\Start-ComfyUI.cmd 1>E:\ComfyUI\stage\comfy-task.log 2>&1`。用 Start-ScheduledTask 启动，核对回环进程路径、/system_stats 中 0.48.0、2.15.0+rocm10.2.0 和实际 argv，再启动 Bridge。
+- 目录回滚需再次排空并停机，停用新任务，反向改名并恢复四份备份。单独回滚 Bridge 只换 app，保留现配置与数据。
 
 ## 安装、验证与启停
 
@@ -47,9 +56,9 @@ E:\ComfyBridge\.venv\Scripts\python.exe .\test_platform.py -v
 ```powershell
 $py='E:\ComfyBridge\.venv\Scripts\python.exe'
 $app='E:\ComfyBridge\app'
-& $py "$app\windows\smoke.py" --output-dir F:\tmp\comfybridge-smoke
-& $py "$app\windows\smoke.py" --edit "$app\examples\robot.png" --output-dir F:\tmp\comfybridge-smoke
-& $py "$app\windows\smoke.py" --video "$app\examples\robot.png" --token E:\ComfyBridge\secrets\local.token --output-dir F:\tmp\comfybridge-smoke
+& $py "$app\windows\smoke.py" --output-dir E:\tmp\comfybridge-smoke
+& $py "$app\windows\smoke.py" --edit "$app\examples\robot.png" --output-dir E:\tmp\comfybridge-smoke
+& $py "$app\windows\smoke.py" --video "$app\examples\robot.png" --token E:\ComfyBridge\secrets\local.token --output-dir E:\tmp\comfybridge-smoke
 ```
 
 2026-12-10，实际 Windows / RX 7900 XTX，ComfyUI 0.48.0、保留 1 GiB 显存。以下是三次**单次端到端耗时**（提交、轮询、取件与校验），非吞吐基准：
