@@ -1,9 +1,13 @@
 # 变更记录
 
+## 0.18.1 · 统一使用当前图片接口
+
+- 移除按步数选档、旧配置映射、旧队列指纹匹配、历史回执回填及已废弃的 Python 导入入口。重试按实际模型和档位校验。部署和客户端共用[同一份模型和档位说明](docs/configuration.md#uni-模型和档位)。
+
 ## 0.18.0 · ChatR 和原版 UNI 分开选模型
 
 - 文生图与编辑都支持 `chatr-omni-90k` 的 8 步 Turbo 和 35 步非加速版，以及 `qwen-image-2.1` 的 6 步 Pruna 和 40 步原版。MCP、OpenAI Images、SDK 和 CLI 共用模型映射。
-- 移除 `chatr` 档位。新安装默认使用 ChatR fast，显式指定原版时默认使用原版 quality。旧任务保留受理时的执行方式。[调用及配置迁移](docs/configuration.md#升级和回退)
+- 移除 `chatr` 档位。新安装默认使用 ChatR fast，显式指定原版时默认使用原版 quality。
 
 ## 0.17.0 · 任务进度查询
 

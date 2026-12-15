@@ -9,10 +9,10 @@ import uuid
 
 from ...backend import BackendUnavailable
 from ...client import APIError, png_file_size
-from ...compiler import compile_graph
-from ...contract import QWEN
+from ...workflows.qwen_uni.compiler import compile_graph
+from ...workflows.qwen_uni.contract import QWEN
 from .readiness import instance_id, queue_ids, resume_evidence, same_resume
-from ...snapshots import read_snapshot
+from ...workflows.qwen_uni.snapshots import read_snapshot
 from ...storage import is_job_id, now, read_json, write_json
 from ...task_diagnostics import THERMAL_STOP, thermal_interruption
 

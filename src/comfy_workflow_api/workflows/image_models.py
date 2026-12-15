@@ -36,7 +36,7 @@ def prepare_request(workflow, request, settings, *, choose_seed=True, exclusions
 
 
 def compile_graph(workflow, snapshot, request, uploaded=None, prefix='comfy-workflow-api/preview', *, settings=None):
-    build = h3.compile_graph if workflow == h3_image.MODEL else compiler.compile_graph
+    build = h3.compile_graph if workflow == h3_image.MODEL else compiler.compile_prepared
     graph = build(workflow, snapshot, request, uploaded, prefix)
     if edit_encoder_enabled(workflow, settings or {}):
         for node in graph.values():

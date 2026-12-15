@@ -4,7 +4,7 @@ import re
 import tomllib
 import unittest
 
-from comfy_workflow_api.contract import VERSION
+from comfy_workflow_api.version import VERSION
 
 
 ROOT = Path(__file__).resolve().parents[1]

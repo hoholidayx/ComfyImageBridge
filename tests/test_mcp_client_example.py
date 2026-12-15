@@ -45,7 +45,7 @@ class ClientExampleTests(unittest.TestCase):
 
 
 class AcceptanceEntryTests(unittest.IsolatedAsyncioTestCase):
-    async def test_probe_edit_replay_and_cleanup_with_a_backend_without_seed(self):
+    async def test_probe_edit_replay_and_cleanup(self):
         with patch.object(sys, "path", [str(EXAMPLES), *sys.path]):
             verifier = importlib.import_module("verify_image_mcp")
         server = MCPServer("acceptance-fixture")
@@ -60,12 +60,15 @@ class AcceptanceEntryTests(unittest.IsolatedAsyncioTestCase):
             return CallToolResult(content=[], structured_content={"error_code": code}, is_error=True)
 
         @server.tool()
-        def image_submit(request_id: str, prompt: str, preset: str, images: list[str] | None = None,
-                         backend: Literal["comfy", "cloud"] = "cloud"):
-            request = (prompt, preset, tuple(base64.b64decode(image) for image in (images or [])), backend)
+        def image_submit(request_id: str, prompt: str, images: list[str] | None = None,
+                         model: Literal["chatr-omni-90k", "qwen-image-2.1"] = "chatr-omni-90k",
+                         preset: Literal["fast", "quality"] = "fast"):
+            request = (prompt, preset, tuple(base64.b64decode(image) for image in (images or [])), model)
             if requests.setdefault(request_id, request) != request:
                 return conflict("request_conflict")
             return CallToolResult(content=[], structured_content={"state": "pending", "task_id": request_id})
+
+        server.tool(name="image_generate")(image_submit)
 
         @server.tool()
         def image_status(task_id: str):
@@ -87,7 +90,7 @@ class AcceptanceEntryTests(unittest.IsolatedAsyncioTestCase):
 
         with tempfile.TemporaryDirectory() as sandbox:
             with patch.object(verifier, "emit"), patch.object(tempfile, "tempdir", sandbox):
-                args = SimpleNamespace(generate=False, edit=False, size=None, preset=None, backend=None, wait_seconds=5)
+                args = SimpleNamespace(generate=False, edit=False, size=None, preset=None, model=None, wait_seconds=5)
                 await verifier.run(connection, args)
                 args.preset = "chatr"
                 with self.assertRaisesRegex(RuntimeError, "does not advertise the requested preset"):
@@ -95,16 +98,16 @@ class AcceptanceEntryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(requests, {})
                 args.preset = None
                 args.generate = True
-                args.backend = "missing"
+                args.model = "missing"
                 with self.assertRaisesRegex(RuntimeError, "does not advertise"):
                     await verifier.run(connection, args)
                 self.assertEqual(requests, {})
-                args.backend, args.edit, args.preset = "comfy", True, "fast"
+                args.model, args.edit, args.preset = "qwen-image-2.1", True, "fast"
                 await verifier.run(connection, args)
             self.assertEqual(list(Path(sandbox).iterdir()), [])
 
         self.assertEqual(len(sessions), 10)
         self.assertEqual(len(requests), 2)
         self.assertTrue(all(request[1] == "fast" for request in requests.values()))
-        self.assertTrue(all(request[3] == "comfy" for request in requests.values()))
+        self.assertTrue(all(request[3] == "qwen-image-2.1" for request in requests.values()))
         self.assertEqual([request[2] for request in requests.values()], [(), (png, palette)])

@@ -2,7 +2,7 @@
 
 确认提交工具列出 `minimax-h3-image`，并显式传入此 `model`。文生图和编辑的 `fast`、`quality` 均运行同一套原生 6 步 KSampler、Euler/simple、CFG 1、denoise 1，关闭加速 LoRA。两种任务都接受显式 `seed`，省略时每个新任务随机一次。重放原 ID 沿用已保存的值。
 
-MCP 新任务省略 `preset` 时使用 `quality`。Bridge 0.14.2 起，同一任务重放可省略 `preset`，Bridge 会匹配原档位。重放仍用原 `request_id`、`model` 和其他生图参数。接入更早版本时，重试保留首次请求的 `preset`。
+MCP 新任务省略 `preset` 时使用 `quality`。重试保留首次请求的 `request_id`、`model`、`preset` 和其他生图参数。
 
 ## 有序参考图与 2K 输出
 

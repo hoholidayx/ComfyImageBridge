@@ -3,29 +3,11 @@ import json
 import logging
 import os
 from pathlib import Path
-import re
 import shutil
 import stat
 from urllib.parse import urlparse
 
 from ...storage import is_job_id, now, read_json
-from .contract import PRESETS
-
-
-def saved_seed_sources(data):
-    """Yield legacy seeds from saved SDK result receipts under the cleanup lock."""
-    for receipt in (data / 'runs').glob('*/result.json'):
-        try:
-            value = read_json(receipt)
-            if value.get('workflow') not in PRESETS:
-                continue
-            for output in value.get('outputs', []):
-                digest, seed = output.get('sha256'), output.get('seed_used', value.get('seed_used'))
-                if (isinstance(digest, str) and re.fullmatch(r'[0-9a-f]{64}', digest)
-                        and type(seed) is int and 0 <= seed < 2**64):
-                    yield digest, str(seed)
-        except (OSError, ValueError, AttributeError, TypeError):
-            continue
 
 
 def result_pin(directory):
@@ -47,7 +29,7 @@ def record_cleanup(data, entry):
             if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
                 stream.write(json.dumps({'time': now(), **entry}) + '\n')
     except OSError as exc:
-        logging.getLogger('comfy_workflow_api.retention').warning('Unable to append cleanup log: %s', exc)
+        logging.getLogger(__name__).warning('Unable to append cleanup log: %s', exc)
 
 
 def prune_batches(api, limit, removed, dry_run):
@@ -124,21 +106,14 @@ def cleanup_tasks(api, namespaces, *, dry_run=False, protect_task=None):
     for _, task_id, directory in selected:
         paths = [directory, api.data / 'inputs' / task_id, inputs / task_id, output / task_id,
                  api.data / 'task-observations' / (task_id + '.json')]
-        # Compatibility with the previous flat filename prefix. No broad globbing.
         try:
             for name in ('history.json', 'result.json'):
                 path = directory / name
-                if not path.exists():
-                    continue
                 if path.is_symlink():
                     raise ValueError('Linked receipt')
-                value = read_json(path)
-                images = value.get('outputs', {}).get('save', {}).get('images', []) if name == 'history.json' else [o.get('server_file', {}) for o in value.get('outputs', [])]
-                for image in images:
-                    filename = image.get('filename', '')
-                    if isinstance(filename, str) and image.get('subfolder') == 'comfy-workflow-api' and image.get('type') == 'output' and Path(filename).name == filename and filename.startswith(task_id + '_'):
-                        paths.append(output / filename)
-        except (AttributeError, KeyError, OSError, TypeError, ValueError):
+                if path.exists() and not isinstance(read_json(path), dict):
+                    raise ValueError('Invalid receipt')
+        except (ValueError, OSError):
             skipped.append(task_id)
             continue
         if any(path.is_symlink() or (path.exists() and path.resolve() != path.absolute()) for path in paths):

@@ -31,11 +31,9 @@ def accept(db, task, context, grouping, now):
 
 
 def observe(db, task, *, phase=None, reason=None, started=None, observed=None):
-    # Legacy active jobs acquire timestamps from their first real observation.
-    db.execute("""INSERT INTO task_observations(task_id,observed,phase,reason,started) VALUES(?,?,?,?,?)
-                  ON CONFLICT(task_id) DO UPDATE SET observed=max(coalesce(observed,0),excluded.observed),
-                  phase=excluded.phase,reason=excluded.reason,started=coalesce(started,excluded.started)""",
-               (task, time.time() if observed is None else observed, phase, reason, started))
+    db.execute("""UPDATE task_observations SET observed=max(observed,?), phase=?, reason=?,
+                  started=coalesce(started,?) WHERE task_id=?""",
+               (time.time() if observed is None else observed, phase, reason, started, task))
 
 
 def bind(db, task, prompt, instance, client_id, nodes):

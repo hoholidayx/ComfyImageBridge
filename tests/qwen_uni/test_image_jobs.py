@@ -11,9 +11,9 @@ from unittest.mock import Mock, patch
 import uuid
 
 from comfy_workflow_api import APIError, WorkflowAPI
-from comfy_workflow_api.contract import CHATR, QWEN
+from comfy_workflow_api.workflows.qwen_uni.contract import CHATR, QWEN
 from comfy_workflow_api.backend import ExternalGpuBusy
-from comfy_workflow_api.image_jobs import ImageJobError, ImageJobs
+from comfy_workflow_api.workflows.image_jobs.service import ImageJobError, ImageJobs
 from comfy_workflow_api.operations.environment_monitor import EnvironmentView
 from comfy_workflow_api.storage import read_json, write_json
 from comfy_workflow_api.task_status import Observation, Progress, store as observations
@@ -202,14 +202,14 @@ class ImageJobsTest(unittest.TestCase):
             self.jobs.submit(request_id, 'A different cube')
         self.assertEqual(conflict.exception.code, 'request_conflict')
 
-    def test_replay_pins_model_and_profile_across_default_switches(self):
+    def test_dispatch_uses_accepted_model_across_default_switches(self):
         for model, replacement, steps in [(QWEN, CHATR, 40), (CHATR, QWEN, 8)]:
             self.api.settings['qwen_image']['default_model'] = model
             job = self.submit()
             self.api.settings['qwen_image']['default_model'] = replacement
-            self.assertEqual(self.jobs.submit(job, 'A geometric robot')['task_id'], job)
+            self.assertEqual(self.jobs.submit(job, 'A geometric robot', model=model)['task_id'], job)
             with self.assertRaises(ImageJobError) as conflict:
-                self.jobs.submit(job, 'A geometric robot', model=replacement)
+                self.jobs.submit(job, 'A geometric robot')
             self.assertEqual(conflict.exception.code, 'request_conflict')
             self.jobs.tick()
             self.assertEqual(self.client.posts[-1]['prompt']['458']['inputs']['steps'], steps)
@@ -222,25 +222,16 @@ class ImageJobsTest(unittest.TestCase):
                 job = self.submit(model=model, preset=preset)
                 context = self.jobs.status(job)['status_detail']['context']
                 self.assertEqual((context['model'], context['preset']), (model, preset))
-                self.assertEqual(self.jobs.submit(job, 'A geometric robot', model=model)['task_id'], job)
+                self.assertEqual(self.jobs.submit(job, 'A geometric robot', model=model, preset=preset)['task_id'], job)
                 with self.assertRaises(ImageJobError) as conflict:
                     self.jobs.submit(job, 'A geometric robot', model=other, preset=preset)
                 self.assertEqual(conflict.exception.code, 'request_conflict')
 
-    def test_pre_split_queued_requests_keep_original_graph_and_fingerprint(self):
-        for preset, steps in [('chatr', 8), ('fast', 6), ('quality', 40)]:
-            job = str(uuid.uuid4())
-            legacy = {'workflow': 'qwen-image-2.1-t2i', 'prompt': 'cube', 'preset': preset, 'seed': None,
-                      'output_size': {'mode': 'explicit', 'width': 1024, 'height': 1024}, 'image_hashes': []}
-            request = json.dumps(legacy, sort_keys=True)
-            self.jobs.store.accept(job, hashlib.sha256(request.encode()).hexdigest(), request, (), 8)
-            self.assertEqual(self.jobs.submit(job, 'cube')['task_id'], job)
-            self.jobs.tick()
-            self.assertEqual(self.client.posts[-1]['prompt']['458']['inputs']['steps'], steps)
-            self.client.complete()
-            self.jobs.tick()
-
-    def test_omitted_preset_can_resume_a_fast_job(self):
+    def test_omission_always_resolves_to_model_default(self):
+        quality = self.submit(preset='quality')
+        with self.assertRaises(ImageJobError) as conflict:
+            self.jobs.submit(quality, 'A geometric robot')
+        self.assertEqual(conflict.exception.code, 'request_conflict')
         job = self.submit(preset='fast')
         self.assertEqual(self.jobs.submit(job, 'A geometric robot')['task_id'], job)
         with self.assertRaises(ImageJobError):
@@ -331,7 +322,7 @@ class ImageJobsTest(unittest.TestCase):
         self.jobs.tick()
         self.assertEqual(self.jobs.result(t2i)[0]['seed_used'], str(2**64 - 1))
         self.submit(images=(PALETTE, ROBOT), seed=str(2**64 - 1))
-        with patch('comfy_workflow_api.seed_policy.secrets.randbits', return_value=123):
+        with patch('comfy_workflow_api.workflows.qwen_uni.seed_policy.secrets.randbits', return_value=123):
             self.jobs.tick()
         self.assertEqual(self.client.uploads, [PALETTE, ROBOT])
         graph = self.client.posts[-1]['prompt']
@@ -436,7 +427,7 @@ class ImageJobsTest(unittest.TestCase):
         self.assertIsNone(self.jobs.store.result(task_id)['png'])
         self.assertEqual(len(self.client.posts), 1)
 
-    def test_legacy_archive_is_rechecked_without_replacing_bytes_or_request_identity(self):
+    def test_damaged_archive_is_rechecked_without_replacing_bytes_or_request_identity(self):
         task_id = self.submit()
         damaged = grayscale_png(64, 64, pixels=b'\0')
         metadata = {'task_id': task_id, 'width': 64, 'height': 64, 'seed_used': '0',

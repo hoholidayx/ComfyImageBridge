@@ -13,32 +13,15 @@ def parameters(workflow):
     return (parent, definitions[parent['type']], defaults)
 
 def validate_request(request):
-    allowed = {'images', 'prompt', 'reference_resolution', 'output_size', 'seed', 'steps', 'cfg', 'negative_prompt', 'use_lora', 'preset', 'model'}
-    if set(request) - allowed:
-        raise ValueError(f'Unknown request parameters: {set(request) - allowed}')
     images = request.get('images')
     if not isinstance(images, list) or not 0 <= len(images) <= 10:
         raise ValueError('images must contain 0..10 PNG paths, in reference order')
-    if type(request.get('use_lora', True)) is not bool:
-        raise ValueError('use_lora must be a boolean')
-    if not isinstance(request.get('negative_prompt', ''), str):
-        raise ValueError('negative_prompt must be a string')
-    if not isinstance(request.get('prompt'), str) or not request['prompt'].strip():
-        raise ValueError('A nonempty prompt is required')
     for path in images:
         if not Path(path).is_file():
             raise ValueError(f'Input file does not exist: {path}')
     resolution = request.get('reference_resolution', 1024)
     if type(resolution) is not int or not 0 <= resolution <= 4096 or resolution % 32:
         raise ValueError('reference_resolution must be 0..4096, divisible by 32')
-    if type(request.get('steps', 6)) is not int or not 1 <= request.get('steps', 6) <= 100:
-        raise ValueError('steps must be an integer from 1 to 100')
-    cfg = request.get('cfg', 1)
-    if isinstance(cfg, bool) or not isinstance(cfg, (int, float)) or (not math.isfinite(cfg)) or (not 0 <= cfg <= 20):
-        raise ValueError('cfg must be a finite number from 0 to 20')
-    seed = request.get('seed', 0)
-    if type(seed) is not int or not 0 <= seed < 2 ** 64:
-        raise ValueError('seed must be an unsigned 64-bit integer')
     size = request.get('output_size', {'mode': 'follow_image'})
     if not isinstance(size, dict):
         raise ValueError('output_size must be an object')
@@ -67,7 +50,9 @@ def validate_request(request):
 def build_prompt(workflow, uploaded_images, request, prefix):
     """Flatten this workflow's subgraph using named widgets and graph links."""
     _, subgraph, values = parameters(workflow)
-    values.update(prompt=request['prompt'], negative_prompt=request.get('negative_prompt', ''), use_lora=request.get('use_lora', True), resolution=request.get('reference_resolution', 1024), seed=request.get('seed', 0), steps=request.get('steps', values['steps']), cfg=request.get('cfg', values['cfg']))
+    values.update(prompt=request['prompt'], negative_prompt='', use_lora=request['use_lora'],
+                  resolution=request.get('reference_resolution', 1024), seed=request['seed'],
+                  steps=request['steps'], cfg=request['cfg'])
     size = request.get('output_size', {'mode': 'follow_image'})
     mode = size.get('mode', 'follow_image')
     values['switch'] = mode != 'follow_image'

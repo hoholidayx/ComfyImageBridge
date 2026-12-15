@@ -1,6 +1,6 @@
 # 任务状态查询
 
-从 Bridge 0.17.0 起，`image_status`、`tts_status` 和视频的 `GET /api/v1/jobs/{id}` 在原回执中增加 `status_detail`。调用方保存原任务 ID，按需查询。HTTP MCP 与 stdio 的 `structuredContent` 和 JSON 文本块承载同一份回执。宿主按顶层 `state` 处理结果，从详情中选取用户当前关心的信息。旧服务只返回原回执时，继续按原轮询策略查询。
+从 Bridge 0.17.0 起，`image_status`、`tts_status` 和视频的 `GET /api/v1/jobs/{id}` 在原回执中增加 `status_detail`。调用方保存原任务 ID，按需查询。HTTP MCP 与 stdio 的 `structuredContent` 和 JSON 文本块承载同一份回执。宿主按顶层 `state` 处理结果，从详情中选取用户当前关心的信息。
 
 下例为合成数据。采样已经走到第 12 步，近期步速足以估算采样剩余时间。整张图片还要解码、取回并校验，当前没有足够的整单样本。
 
@@ -31,7 +31,7 @@
 | `phase` | 常见阶段依次有 `queued`、`preparing`、`loading_model`、`encoding_inputs`、`sampling`、`decoding`、`saving`、`collecting`、`verifying` 和 `ready`。视频可能有 `encoding_video`，CPU 配音有 `synthesizing`。只能确认在运行时为 `running`。等待环境为 `waiting_backend`，正在查证提交或执行为 `reconciling`。按实际观测显示，缓存和节点能力会影响能看到的阶段。 |
 | `reason_code` | 当前可确认的原因，例如 `thermal_cooldown`、`external_gpu_busy` 或 `backend_unavailable`。结合原 `state`、`error_code` 和 `environment_error` 区分暂时等待与任务失败。 |
 | `observed_at`、`freshness` | 最近一次确认状态的 UTC 时间。活动观测在 15 秒内为 `fresh`，超出为 `stale`，缺少时间为 `unknown`，终态为 `final`。反复查询不会刷新观测。进度计数另有自己的 `observed_at`。 |
-| `timing` | 单位为秒。总耗时从受理算到当前或终态。排队耗时从受理算到首次确认执行，包含执行前的准备。执行耗时从确认执行算到当前或产物校验结束。失联时执行计时停在最近确认处。旧记录缺少证据的耗时为 `null`。 |
+| `timing` | 单位为秒。总耗时从受理算到当前或终态。排队耗时从受理算到首次确认执行，包含执行前的准备。执行耗时从确认执行算到当前或产物校验结束。失联时执行计时停在最近确认处。无法确认的耗时为 `null`。 |
 | `queue` | `ahead` 是同一范围内前方的任务数。CPU 队列 `cpu` 包含正在合成的任务。共享派发队列 `bridge_gpu` 包含前方图片、视频和仍占用派发环节的任务。进入 `comfyui` 后按后端实际优先级计算。云端适配器可用 `provider` 转交供应商报告的位置。只有数量对外可见。已确认队首为 `0`，位置未知为 `null`。 |
 | `progress` | 带作用范围、单位和观测时间的实测计数。采样 `12/40 step` 对应当前节点。其他节点报告通用计数时单位为 `unit`。进入新节点或失去有效观测后撤下旧计数。CPU 合成的计数为 `null`。 |
 | `eta.phase`、`eta.task` | 当前阶段和距 Bridge 产物可取的剩余秒数区间。来源与样本量用于判断是否适合转述。任何一项均可独立为 `null`。 |

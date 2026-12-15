@@ -14,13 +14,13 @@ import uuid
 
 from comfy_workflow_api import WorkflowAPI
 from comfy_workflow_api import cli
-from comfy_workflow_api.image_jobs import ImageJobs
+from comfy_workflow_api.workflows.image_jobs.service import ImageJobs
 from comfy_workflow_api.storage import read_json
 from support.fixtures import FakeComfyUI, ROBOT, ROOT
 
 EDIT = 'qwen-image-2.1-edit'
 T2I = 'qwen-image-2.1-t2i'
-RNG = 'comfy_workflow_api.seed_policy.secrets.randbits'
+RNG = 'comfy_workflow_api.workflows.qwen_uni.seed_policy.secrets.randbits'
 
 
 class OfflineRuntime:

@@ -134,8 +134,8 @@ class ServiceControl:
         self.state_file = self.directory/'state.json'
         self.log = self.directory/'mcp.log'
 
-    def command(self, host, port, *, module='comfy_workflow_api.server'):
-        return [str(self.root/'.venv/bin/python'), '-m', module,
+    def command(self, host, port):
+        return [str(self.root/'.venv/bin/python'), '-m', 'comfy_workflow_api.server',
                 '--root', str(self.root), '--host', host, '--port', str(port)]
 
     def lock(self):
@@ -149,14 +149,12 @@ class ServiceControl:
         try:
             process = value['process']
             host, port = mcp_listen({'mcp': {'host': value['host'], 'port': value['port']}})
-            commands = (self.command(host, port),
-                        self.command(host, port, module='comfy_workflow_api.mcp_server'))
             valid = (host != 'lan' and value['phase'] in ('starting', 'running', 'stopped') and
                      type(process['pid']) is int and process['pid'] > 1 and
                      type(process['uid']) is int and process['uid'] == os.getuid() and
                      isinstance(process['start_ticks'], str) and process['start_ticks'].isdigit() and
                      isinstance(process['boot_id'], str) and bool(process['boot_id']) and
-                     process['command'] in commands)
+                     process['command'] == self.command(host, port))
         except (KeyError, TypeError, ValueError):
             valid = False
         if not valid:

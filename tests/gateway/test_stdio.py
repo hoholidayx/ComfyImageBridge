@@ -29,7 +29,7 @@ if find_spec('mcp'):
     from mcp.client.streamable_http import streamable_http_client
     from PIL import Image, PngImagePlugin
     from comfy_workflow_api.gateway.protocols.mcp_slots import CallSlots
-    from comfy_workflow_api.mcp_server import MAX_HTTP_BODY
+    from comfy_workflow_api.gateway.protocols.mcp import MAX_HTTP_BODY
 
 
 TOOLS = {'image_generate', 'image_submit', 'image_status', 'image_result'}

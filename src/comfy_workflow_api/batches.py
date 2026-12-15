@@ -22,7 +22,7 @@ def submit(api, alias, request, count=1):
     if first_seed is not None and first_seed + count - 1 >= 2**64:
         raise ValueError('seed + count - 1 exceeds unsigned 64-bit range')
     # A seedless H3 batch validates the graph without consuming a child's random seed.
-    api.compile(alias, effective if effective['seed'] is not None else {**effective, 'seed': 0})
+    api.compile(alias, request if effective['seed'] is not None else {**request, 'seed': 0})
     task_id = str(uuid.uuid4())
     folder = directory(api, task_id)
     folder.mkdir(parents=True)
@@ -32,7 +32,7 @@ def submit(api, alias, request, count=1):
              'metadata': backend_metadata()}
     write_json(folder/'batch.json', batch, create_parent=False)
     for index in range(count):
-        child_request = copy.deepcopy(effective)
+        child_request = copy.deepcopy(request)
         if first_seed is not None:
             child_request['seed'] = first_seed + index
         try:

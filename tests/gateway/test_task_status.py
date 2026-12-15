@@ -43,7 +43,7 @@ class StatusTests(unittest.TestCase):
             row = self.store._find(db, task)
             return status_detail(db, row, 'image', self.data, environment=environment, now=at)
 
-    def test_legacy_missing_times_and_final_result_precedence(self):
+    def test_missing_times_and_final_result_precedence(self):
         task = self.image()
         with self.store.transaction() as db:
             db.execute('DELETE FROM task_observations WHERE task_id=?', (task,))
@@ -55,26 +55,17 @@ class StatusTests(unittest.TestCase):
         with self.store.transaction() as db:
             self.assertFalse(observations.publish(db, task, Observation('sampling', 112), executing=True))
 
-    def test_store_opens_an_old_database_and_reconciliation_does_not_extend_running_time(self):
-        home = self.data/'legacy-image-jobs'
-        home.mkdir()
-        with patch.object(observations, 'install'):
-            old = ImageJobStore(home)
-        task = uuid()
-        with old.transaction() as db:
-            db.execute("INSERT INTO jobs(task_id,fingerprint,state,created,prompt_id) VALUES(?,?,'running',?,?)",
-                       (task, 'old-key', 100, uuid()))
-        upgraded = ImageJobStore(home)
-        with upgraded.transaction() as db:
+    def test_reconciliation_does_not_extend_running_time(self):
+        task = self.image()
+        with self.store.transaction() as db:
+            db.execute("UPDATE jobs SET state='running', prompt_id=? WHERE task_id=?", (uuid(), task))
             def detail(now):
-                return status_detail(db, upgraded._find(db, task), 'image', self.data, now=now)
-            self.assertEqual(detail(120)['freshness'], 'unknown')
+                return status_detail(db, self.store._find(db, task), 'image', self.data, now=now)
             observations.observe(db, task, started=105, observed=110)
-            upgraded.mark_observed(db, task, 'submission_uncertain', 'backend_status_unavailable', 115, None)
+            self.store.mark_observed(db, task, 'submission_uncertain', 'backend_status_unavailable', 115, None)
             last = detail(140)
             self.assertEqual(last['timing']['running_seconds'], 5)
             self.assertEqual((last['freshness'], last['next_action']), ('stale', 'inspect'))
-            self.assertEqual(upgraded._find(db, task)['fingerprint'], 'old-key')
 
     def test_history_learns_once_from_verified_result_and_discards_invalidated_result(self):
         speech = SpeechStore(self.data/'tts-jobs')

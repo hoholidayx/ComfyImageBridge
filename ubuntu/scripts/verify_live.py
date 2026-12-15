@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from comfy_workflow_api import WorkflowAPI
 from comfy_workflow_api.client import png_size
-from comfy_workflow_api.compiler import digest, WORKFLOWS
+from comfy_workflow_api.workflows.qwen_uni.compiler import digest, WORKFLOWS
 from comfy_workflow_api.storage import now, read_json, write_json
 
 root = Path(__file__).resolve().parents[2]

@@ -15,7 +15,7 @@ from uuid import uuid4
 
 from comfy_workflow_api import WorkflowAPI
 from comfy_workflow_api.backend import BackendUnavailable, ExternalGpuBusy, GenerationRuntime
-from comfy_workflow_api.image_jobs import ImageJobs
+from comfy_workflow_api.workflows.image_jobs.service import ImageJobs
 from comfy_workflow_api.operations.power.gate import admission_epoch, resume_offset
 from comfy_workflow_api.storage import now, write_json
 from support.fixtures import FakeComfyUI, ROBOT, ROOT

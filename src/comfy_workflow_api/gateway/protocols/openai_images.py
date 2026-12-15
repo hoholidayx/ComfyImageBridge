@@ -18,7 +18,7 @@ from starlette.routing import Route
 from ...backend import ExternalGpuBusy
 from ...task_diagnostics import THERMAL_STOP
 from ...workflows import h3_image
-from ...contract import CHATR, QWEN, MAX_PROMPT_LENGTH
+from ...workflows.qwen_uni.contract import CHATR, QWEN, MAX_PROMPT_LENGTH
 from ...workflows.image_jobs import ACTIVE
 from ...workflows.image_jobs.request import (
     ImageJobError, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, MAX_IMAGE_TOTAL_BYTES,

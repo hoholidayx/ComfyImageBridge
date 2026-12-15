@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from comfy_workflow_api import WorkflowAPI
-from comfy_workflow_api.image_jobs import ImageJobError, ImageJobs
+from comfy_workflow_api.workflows.image_jobs.service import ImageJobError, ImageJobs
 from comfy_workflow_api.workflows import h3_image
 from comfy_workflow_api.workflows.h3_image import backend
 from support.fixtures import FakeComfyUI, ROBOT, ROOT

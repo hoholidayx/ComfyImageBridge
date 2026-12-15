@@ -4,7 +4,6 @@ import json
 import sqlite3
 import time
 
-from ...storage import cleanup_lock
 from ...task_status import store as observations
 from . import ACTIVE
 from .request import ImageJobError
@@ -34,7 +33,6 @@ class ImageJobStore:
                 CREATE TABLE IF NOT EXISTS image_seeds (
                     sha256 TEXT NOT NULL, seed TEXT NOT NULL, PRIMARY KEY (sha256, seed)
                 );
-                CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY);
             ''')
             observations.install(db)
 
@@ -45,17 +43,6 @@ class ImageJobStore:
             if immediate:
                 db.execute('BEGIN IMMEDIATE')
             yield db
-
-    def backfill(self, sources):
-        with self.transaction() as db:
-            if db.execute("SELECT 1 FROM settings WHERE name='seed_backfill_v1'").fetchone():
-                return
-        # Match the worker's lock ordering: output cleanup, then image jobs DB.
-        with cleanup_lock(self.home.parent), self.transaction(immediate=True) as db:
-            if db.execute("SELECT 1 FROM settings WHERE name='seed_backfill_v1'").fetchone():
-                return
-            db.executemany('INSERT OR IGNORE INTO image_seeds VALUES (?, ?)', sources)
-            db.execute("INSERT INTO settings VALUES ('seed_backfill_v1')")
 
     @staticmethod
     def _find(db, task_id):

@@ -25,7 +25,7 @@ from PIL import Image
 from mcp_client import call, record_completion
 
 
-TOOLS = {"image_submit", "image_status", "image_result"}
+TOOLS = {"image_generate", "image_submit", "image_status", "image_result"}
 TERMINAL_ERRORS = {"failed", "expired", "submission_uncertain"}
 PROMPT = "A red cube and a blue sphere on a clean white background, simple geometric study."
 EDIT_PROMPT = "Keep the original composition and shapes from <image1>. Apply the color palette in <image2>."
@@ -59,17 +59,19 @@ async def expect_error(client, tool, arguments, code):
 async def inventory(connection):
     async with connection() as client:
         tools = {tool.name: tool.input_schema for tool in (await client.list_tools()).tools}
-        require(TOOLS <= tools.keys(), "The server does not expose all three image tools")
+        require(TOOLS <= tools.keys(), "The server does not expose all four image tools")
         properties = tools["image_submit"]["properties"]
         require("n" not in properties, "The submit tool exposes an image count")
         await expect_error(client, "image_status", {"task_id": str(uuid4())}, "task_not_found")
-        if "image_generate" in tools:
-            sync = tools["image_generate"]["properties"]
-            for key in ("model", "preset"):
-                require(set(sync.get(key, {}).get("enum", [])) == set(properties.get(key, {}).get("enum", [])),
-                        f"image_generate and image_submit advertise different {key} choices")
-        emit(tools=sorted((TOOLS | {"image_generate"}) & tools.keys()), unknown_task="task_not_found",
-             models=properties.get("model", {}).get("enum"), presets=properties.get("preset", {}).get("enum"))
+        sync = tools["image_generate"]["properties"]
+        models = properties["model"]["enum"]
+        presets = properties["preset"]["enum"]
+        require({"chatr-omni-90k", "qwen-image-2.1"} <= set(models), "Missing Qwen model")
+        require(set(presets) == {"fast", "quality"}, "Unexpected preset list")
+        for key in ("model", "preset"):
+            require(set(sync[key]["enum"]) == set(properties[key]["enum"]),
+                    f"image_generate and image_submit advertise different {key} choices")
+        emit(tools=sorted(TOOLS), unknown_task="task_not_found", models=models, presets=presets)
         return tools["image_submit"]
 
 
@@ -134,21 +136,13 @@ async def verify_job(connection, directory, request, *, label, size, wait_second
 async def run(connection, args):
     schema = await inventory(connection)
     properties = schema["properties"]
-    options = {"preset": "quality"} if "preset" in schema.get("required", []) else {}
-    model = getattr(args, "model", None)
-    if model is not None:
-        require(model in properties.get("model", {}).get("enum", []), "This endpoint does not advertise the requested model")
-        options["model"] = model
-    if args.backend is not None:
-        selector = properties.get("backend", {})
-        require(args.backend in selector.get("enum", []), "The gateway does not advertise the requested backend")
-        options["backend"] = args.backend
-    if args.preset is not None:
-        require("preset" in properties, "This endpoint does not support preset selection")
-        presets = properties["preset"].get("enum")
-        require(args.preset in (presets if presets is not None else ("fast", "quality")),
-                "This endpoint does not advertise the requested preset")
-        options["preset"] = args.preset
+    options = {}
+    model = args.model
+    for key in ("model", "preset"):
+        value = getattr(args, key)
+        if value is not None:
+            require(value in properties[key]["enum"], f"This endpoint does not advertise the requested {key}")
+            options[key] = value
     if not args.generate:
         return
     require(not args.edit or "images" in properties, "This endpoint does not support reference images")
@@ -181,7 +175,6 @@ def main():
     transport.add_argument("--stdio-root", type=Path, help="Launch native stdio from this Ubuntu deployment")
     parser.add_argument("--token-env", help="Read the MCP bearer token from this environment variable")
     parser.add_argument("--model", help="Select an image model advertised by the Bridge")
-    parser.add_argument("--backend", help="Select an advertised gateway backend, for example comfy")
     parser.add_argument("--generate", action="store_true", help="Submit a real synthetic generation request")
     parser.add_argument("--edit", action="store_true", help="Additionally submit a real two-reference edit")
     parser.add_argument("--preset", choices=("fast", "quality"), help="Request this sampling preset")

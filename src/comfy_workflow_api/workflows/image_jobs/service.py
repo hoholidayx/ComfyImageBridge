@@ -21,9 +21,8 @@ from ...task_status.view import status_detail
 from .. import h3_image
 from ..h3_image.backend import H3ImageUnavailable
 from ..image_models import enabled_models
-from ..qwen_uni.contract import CHATR, QWEN, default_model
-from ..qwen_uni.retention import saved_seed_sources
-from .request import MAX_IMAGES, ImageJobError, canonical_task_id, normalize_request, replay_candidates
+from ..qwen_uni.contract import default_model
+from .request import MAX_IMAGES, ImageJobError, canonical_task_id, normalize_request
 from .store import ImageJobStore
 
 
@@ -54,7 +53,6 @@ class ImageJobs:
         self.poll_interval = api.settings['poll_interval']
         self.reconcile_seconds = api.settings['wait_timeout']
         self.store = ImageJobStore(self.home)
-        self.store.backfill(saved_seed_sources(self.api.data))
 
     @property
     def models(self):
@@ -72,8 +70,8 @@ class ImageJobs:
         return result
 
     @staticmethod
-    def _existing(row, fingerprints):
-        if row['fingerprint'] not in fingerprints:
+    def _existing(row, fingerprint):
+        if row['fingerprint'] != fingerprint:
             raise ImageJobError('request_conflict', 'Request ID was used with different image parameters')
         return ImageJobs._public(row)
 
@@ -89,21 +87,16 @@ class ImageJobs:
     def submit(self, request_id, prompt, preset=None, size='auto', seed=None, images=(), *, model=None, idempotency_context=None):
         task_id = canonical_task_id(request_id)
         images = tuple(images)
-        requested_model = model
         if model is None:
             model = default_model(self.api.settings)
         payload = normalize_request(prompt, preset, size, seed, images, model)
         request = json.dumps(payload, sort_keys=True)
 
-        def fingerprint_for(fields):
-            identity = fields if idempotency_context is None else [fields, idempotency_context]
-            return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
-
-        fingerprint = fingerprint_for(payload)
-        fingerprints = {fingerprint_for(fields) for fields in replay_candidates(payload, requested_model, preset)}
+        identity = payload if idempotency_context is None else [payload, idempotency_context]
+        fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         row = self.store.find(task_id)
         if row is not None:
-            return self._existing(row, fingerprints)
+            return self._existing(row, fingerprint)
         try:
             if model not in self.models:
                 raise ImageJobError('model_not_found', f'Image model {model} is disabled')
@@ -130,12 +123,12 @@ class ImageJobs:
         except (ImageJobError, BackendUnavailable) as exc:
             row = self.store.find(task_id)
             if row is not None:
-                return self._existing(row, fingerprints)
+                return self._existing(row, fingerprint)
             if isinstance(exc, BackendUnavailable):
                 raise ImageJobError(getattr(exc, 'code', 'backend_unavailable'), str(exc)) from exc
             raise
         if row is not None:
-            return self._existing(row, fingerprints)
+            return self._existing(row, fingerprint)
         return {'task_id': task_id, 'state': 'pending'}
 
     def status(self, task_id):
@@ -216,12 +209,7 @@ class ImageJobs:
         workflow = request['workflow']
         effective = {key: request[key] for key in ('prompt', 'preset', 'output_size')}
         if workflow != h3_image.MODEL:
-            if 'model' in request:
-                effective['model'] = request['model']
-            elif request['preset'] == 'chatr':
-                effective.update(model=CHATR, preset='fast')
-            else:
-                effective['model'] = QWEN
+            effective['model'] = request['model']
         effective['seed'] = seed
         options = {}
         if self.progress_feed is not None:
@@ -301,7 +289,7 @@ class ImageJobs:
                 if (image['width'], image['height']) != (canvas['width'], canvas['height']):
                     raise ValueError('H3 Image returned an unexpected PNG canvas')
                 result['model'] = h3_image.MODEL
-            elif 'model' in receipt.get('request_used', {}):
+            else:
                 result.update(model=receipt['request_used']['model'], preset=receipt['request_used']['preset'])
             self._verify_output(png, result)
             self._finish(task_id, 'completed', result=result, png=png)

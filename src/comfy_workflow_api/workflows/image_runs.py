@@ -374,16 +374,10 @@ class WorkflowRuns(BackendContext):
         elapsed = (datetime.fromisoformat(state["completed_at"]) - datetime.fromisoformat(state["submitted_at"])).total_seconds()
         result = {"task_id": task_id, "prompt_id": state["prompt_id"], "workflow": state["workflow"],
                   "elapsed_seconds": round(elapsed, 3), "snapshot": state["snapshot"], "outputs": outputs}
-        effective = state.get('request_used')
-        if effective is None:
-            graph = read_json(directory/'prompt.json')
-            inputs = graph['458']['inputs']
-            sampling = ({'seed': inputs['noise_seed'], 'steps': len(graph['pruna_sigmas']['inputs']['nodes'].split(',')), 'cfg': inputs['cfg']}
-                        if graph['458']['class_type'] == 'SamplerCustom' else {key: inputs[key] for key in ('seed', 'steps', 'cfg')})
-            effective = {**read_json(directory/'request.json'), **sampling}
-        result.update(request_used=effective, seed_used=effective['seed'], metadata=backend_metadata(), model_config=state.get('model_config'))
-        result['seed_policy'] = state.get('seed_policy', 'fixed')
-        result['sampling_config'] = state.get('sampling_config')
+        effective = state['request_used']
+        result.update(request_used=effective, seed_used=effective['seed'], metadata=backend_metadata(), model_config=state['model_config'])
+        result['seed_policy'] = state['seed_policy']
+        result['sampling_config'] = state['sampling_config']
         for output in outputs:
             output['seed_used'] = effective['seed']
         write_json(directory / "result.json", result)

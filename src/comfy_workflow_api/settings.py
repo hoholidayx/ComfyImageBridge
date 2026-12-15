@@ -78,9 +78,7 @@ def load_settings(root):
     image_jobs = settings.setdefault('image_jobs', {})
     if not isinstance(image_jobs, dict):
         raise ValueError('image_jobs must be a configuration table')
-    mcp = settings.get('mcp')
-    legacy_limit = mcp.get('max_pending_tasks', 8) if isinstance(mcp, dict) else 8
-    max_pending = image_jobs.setdefault('max_pending_tasks', legacy_limit)
+    max_pending = image_jobs.setdefault('max_pending_tasks', 8)
     if type(max_pending) is not int or max_pending < 1:
         raise ValueError('image_jobs.max_pending_tasks must be a positive integer')
     openai_images = settings.setdefault('openai_images', {})

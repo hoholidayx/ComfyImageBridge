@@ -6,9 +6,9 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 from comfy_workflow_api import WorkflowAPI
-from comfy_workflow_api.contract import CHATR, QWEN
-from comfy_workflow_api.compiler import compile_graph, topology
-from comfy_workflow_api._edit import parameters
+from comfy_workflow_api.workflows.qwen_uni.contract import CHATR, QWEN
+from comfy_workflow_api.workflows.qwen_uni.compiler import compile_graph, topology
+from comfy_workflow_api.workflows.qwen_uni._edit import parameters
 from comfy_workflow_api.storage import read_json, write_json
 
 from support.fixtures import FakeClient, ROOT
@@ -40,9 +40,8 @@ class WorkflowsTest(unittest.TestCase):
                 with self.subTest(alias=alias, model=model, preset=preset):
                     def compile_with(enabled):
                         self.api.settings['qwen_image']['scoped_edit_miopen'] = enabled
-                        with patch('comfy_workflow_api.seed_policy.secrets.randbits', return_value=99):
+                        with patch('comfy_workflow_api.workflows.qwen_uni.seed_policy.secrets.randbits', return_value=99):
                             request = {**self.request(example), 'model': model, 'preset': preset}
-                            request.pop('steps', None)
                             return self.api.compile(alias, request, ROOT/'examples')['prompt']
                     stock, scoped = compile_with(False), compile_with(True)
                     if alias.endswith('-edit'):
@@ -88,7 +87,7 @@ class WorkflowsTest(unittest.TestCase):
 
     def test_t2i_uses_edit_graph_and_injects_parameters(self):
         request = self.request("t2i.json")
-        request.update(model=QWEN, prompt="NEW PROMPT", seed=123, preset='quality', steps=40)
+        request.update(model=QWEN, prompt="NEW PROMPT", seed=123, preset='quality')
         graph = self.api.compile("qwen-image-2.1-t2i", request)["prompt"]
         self.assertFalse(any(n["class_type"] in ("LoadImage", "TextGenerate") for n in graph.values()))
         self.assertEqual(graph["474"]["inputs"]["prompt"], "NEW PROMPT")
@@ -98,7 +97,6 @@ class WorkflowsTest(unittest.TestCase):
 
     def test_shared_loaders_and_stable_lora_branch(self):
         request = self.request('t2i.json') | {'model': QWEN}
-        request.pop('steps', None)
         fast = self.api.compile('qwen-image-2.1-t2i', request)['prompt']
         plain = self.api.compile('qwen-image-2.1-t2i', {**request, 'preset': 'quality'})['prompt']
         edit = self.api.compile('qwen-image-2.1-edit', self.request('edit-single.json') | {'model': QWEN}, ROOT/'examples')['prompt']
@@ -117,7 +115,7 @@ class WorkflowsTest(unittest.TestCase):
             for mode in modes + ([{'mode': 'follow_image'}] if alias.endswith('edit') else []):
                 with self.subTest(alias=alias, mode=mode):
                     request = {**self.request(example), 'seed': 42, 'output_size': mode, 'model': QWEN}
-                    with patch('comfy_workflow_api.seed_policy.secrets.randbits', return_value=99):
+                    with patch('comfy_workflow_api.workflows.qwen_uni.seed_policy.secrets.randbits', return_value=99):
                         fast, quality = [self.api.compile(alias, {**request, 'preset': preset}, ROOT/'examples')['prompt']
                                          for preset in ('fast', 'quality')]
                     for graph, steps, use_lora in [(fast, 6, True), (quality, 40, False)]:
@@ -129,15 +127,12 @@ class WorkflowsTest(unittest.TestCase):
                         self.assertIs(graph['485']['inputs'].pop('switch'), use_lora)
                     self.assertEqual(fast, quality)
 
-    def test_fast_receipt_records_native_sampler_and_recovers_request(self):
+    def test_fast_receipt_records_native_sampler_and_request(self):
         task = self.api.submit('qwen-image-2.1-t2i', self.request('t2i.json') | {'model': QWEN})
         directory = self.api._directory(task['task_id'])
         config = read_json(directory/'sampling.json')
         self.assertEqual((config['sampler_class'], config['scheduler'], config['steps'], config['use_lora']),
                          ('KSampler', 'simple', 6, True))
-        state = read_json(directory/'task.json')
-        state.pop('request_used')
-        write_json(directory/'task.json', state)
         self.client.complete = True
         result = self.api.fetch(task['task_id'])
         self.assertEqual(result['request_used']['steps'], 6)
@@ -151,13 +146,11 @@ class WorkflowsTest(unittest.TestCase):
             compile_graph('qwen-image-2.1-t2i', snapshot, self.request('t2i.json') | {'model': QWEN})
 
     def test_sync_keeps_one_uni_graph_for_both_aliases(self):
-        self.api.settings['qwen_image']['default_preset'] = 'quality'
+        self.api.settings['qwen_image']['default_model'] = QWEN
         snapshot, entry = self.api._snapshot('qwen-image-2.1-edit')
         parent, _, defaults = parameters(snapshot)
         self.assertEqual((defaults['steps'], defaults['use_lora']), (40, False))
         previous = self.root / entry['path']
-        legacy = self.root / 'workflows/snapshots/qwen-image-2.1-edit' / (entry['sha256'] + '.json')
-        write_json(legacy, snapshot)
         parent['title'] = 'Updated uni'
         calls = []
         def workflow(name):
@@ -171,14 +164,13 @@ class WorkflowsTest(unittest.TestCase):
                 self.assertEqual(self.api._snapshot(alias)[0], snapshot)
         self.assertEqual(calls, ['qwen-image-2.1-unified.json'] * 2)
         self.assertFalse(previous.exists())
-        self.assertFalse(legacy.exists())
         self.assertEqual(self.api.sync_workflows(), manifest)
         current = self.root / manifest['qwen-image-2.1-edit']['path']
         self.assertEqual(list((self.root/'workflows/snapshots').rglob('*.json')), [current])
 
     def test_quality_edit_batch_preserves_40_in_children_and_receipts(self):
         request={**self.request('edit-single.json'),'model':QWEN,'preset':'quality','seed':0}
-        with patch('comfy_workflow_api.seed_policy.secrets.randbits', side_effect=[500, 501, 502]):
+        with patch('comfy_workflow_api.workflows.qwen_uni.seed_policy.secrets.randbits', side_effect=[500, 501, 502]):
             batch=self.api.submit_batch('qwen-image-2.1-edit',request,count=2,request_dir=ROOT/'examples')
         self.assertEqual(batch['request_used']['steps'],40)
         for index, child in enumerate(batch['children']):
@@ -268,7 +260,7 @@ class WorkflowsTest(unittest.TestCase):
     def test_both_chatr_profiles_use_same_90k_weights_and_separate_cache_paths(self):
         for alias, example in [('qwen-image-2.1-t2i', 't2i.json'), ('qwen-image-2.1-edit', 'edit-single.json')]:
             request = self.request(example) | {'model': CHATR, 'seed': 42}
-            with patch('comfy_workflow_api.seed_policy.secrets.randbits', return_value=99):
+            with patch('comfy_workflow_api.workflows.qwen_uni.seed_policy.secrets.randbits', return_value=99):
                 fast, quality = [self.api.compile(alias, request | {'preset': p}, ROOT/'examples')
                                  for p in ('fast', 'quality')]
             self.assertEqual(fast['snapshot'], quality['snapshot'])
@@ -302,7 +294,7 @@ class WorkflowsTest(unittest.TestCase):
         write_json(self.root/entry['path'], snapshot)
         with self.assertRaisesRegex(ValueError, 'integrity'):
             self.api.compile(alias, {'prompt': 'cube'})
-        self.api.settings['qwen_image']['default_preset'] = 'quality'
+        self.api.settings['qwen_image']['default_model'] = QWEN
         self.assertEqual(self.api.compile(alias, {'prompt': 'cube'})['request_used']['steps'], 40)
 
     def test_corrupt_snapshot_rejected(self):

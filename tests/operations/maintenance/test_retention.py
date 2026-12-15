@@ -27,28 +27,28 @@ class RetentionTest(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def task(self, age, state='completed', flat=False):
+    def task(self, age, state='completed'):
         task_id = str(uuid.uuid4())
         run = self.api._directory(task_id)
         run.mkdir(parents=True)
         write_json(run / 'task.json', {'task_id': task_id, 'state': state,
             'base_url': self.api.client.base_url, 'prompt_id': str(uuid.uuid4()),
             'created_at': f'2026-01-{age:02d}T00:00:00+00:00'})
-        filename = task_id + '_00001.png' if flat else 'image_00001.png'
-        subfolder = 'comfy-workflow-api' if flat else 'comfy-workflow-api/' + task_id
+        filename = 'image_00001.png'
+        subfolder = 'comfy-workflow-api/' + task_id
         image = {'filename': filename, 'subfolder': subfolder, 'type': 'output'}
         write_json(run / 'result.json', {'outputs': [{'server_file': image}]})
         write_json(run / 'history.json', {'outputs': {'save': {'images': [image]}}})
         for base in (self.api.data / 'inputs', self.inputs):
             (base / task_id).mkdir(parents=True)
             (base / task_id / '1.png').write_bytes(b'test')
-        destination = self.output / filename if flat else self.output / task_id / filename
+        destination = self.output / task_id / filename
         destination.parent.mkdir(exist_ok=True)
         destination.write_bytes(b'test')
         return task_id, destination
 
     def test_count_cleanup_removes_only_old_owned_tasks(self):
-        old, flat = self.task(1, flat=True)
+        old, first = self.task(1)
         second, nested = self.task(2)
         third, _ = self.task(3)
         fourth, _ = self.task(4)
@@ -59,10 +59,10 @@ class RetentionTest(unittest.TestCase):
         foreign.write_bytes(b'keep')
         preview = self.api.cleanup(dry_run=True)
         self.assertEqual(preview['task_ids'], [old, second])
-        self.assertTrue(flat.exists())
+        self.assertTrue(first.exists())
         result = self.api.cleanup()
         self.assertEqual(result['task_ids'], [old, second])
-        self.assertFalse(flat.exists())
+        self.assertFalse(first.exists())
         self.assertFalse(nested.exists())
         for task_id in (old, second):
             self.assertFalse(self.api._directory(task_id).exists())
@@ -193,7 +193,7 @@ class RetentionTest(unittest.TestCase):
         target = self.root/'foreign.log'
         target.write_text('original')
         (self.api.data/'cleanup.log').symlink_to(target)
-        with self.assertLogs('comfy_workflow_api.retention', level='WARNING'):
+        with self.assertLogs('comfy_workflow_api.workflows.qwen_uni.retention', level='WARNING'):
             result = self.api.cleanup()
         self.assertIn(broken, result['skipped_task_ids'])
         self.assertIn(other, result['task_ids'])

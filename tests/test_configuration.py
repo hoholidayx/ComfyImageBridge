@@ -10,7 +10,7 @@ from unittest.mock import patch
 from comfy_workflow_api.operations.bridge import listener as mcp_listener
 from comfy_workflow_api.settings import load_settings, mcp_listen, module_root, service_paths
 from comfy_workflow_api.workflows.qwen_uni.retention import _safe_root
-from comfy_workflow_api._edit import parameters
+from comfy_workflow_api.workflows.qwen_uni._edit import parameters
 
 
 class ConfigurationTest(unittest.TestCase):
@@ -35,13 +35,11 @@ class ConfigurationTest(unittest.TestCase):
             self.assertEqual(module_root(), self.root)
             self.assertEqual(module_root(self.root/'other'), self.root/'other')
 
-    def test_image_job_limit_preserves_legacy_config_and_prefers_the_queue_table(self):
+    def test_image_job_limit(self):
         path = self.root/'config/settings.toml'
         for config, limit in (
             ('', 8),
-            ('[mcp]\nmax_pending_tasks = 3\n', 3),
             ('[image_jobs]\nmax_pending_tasks = 2\n', 2),
-            ('[mcp]\nmax_pending_tasks = 3\n[image_jobs]\nmax_pending_tasks = 2\n', 2),
         ):
             with self.subTest(config=config):
                 path.write_text(config)

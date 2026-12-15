@@ -65,11 +65,7 @@ def _retire_snapshots(current):
     for directory in current.parent.parent.iterdir():
         if directory.is_symlink() or not directory.is_dir() or directory == current.parent:
             continue
-        if directory.name in WORKFLOWS:
-            for legacy in directory.glob('*.json'):
-                if re.fullmatch('[0-9a-f]{64}', legacy.stem):
-                    legacy.unlink()
-        elif re.fullmatch('[0-9a-f]{64}', directory.name):
+        if re.fullmatch('[0-9a-f]{64}', directory.name):
             (directory / current.name).unlink(missing_ok=True)
         else:
             continue

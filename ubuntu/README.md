@@ -73,7 +73,7 @@ uv run comfy-workflow sync-workflows
 | `chatr-omni-90k` | 8 步 Turbo，CFG 1（默认） | 35 步，关闭 Turbo，CFG 5 |
 | `qwen-image-2.1` | 6 步 Pruna，CFG 1 | 40 步，关闭 Pruna，CFG 1（默认） |
 
-文生图与编辑均在请求中传 `model` 和 `preset`。新安装默认 ChatR fast。每种模型共用一份快照，ChatR 两档均走 ModelSamplingFlux。回执 `sampling_config` 记录模型、档位和实际采样配置。四种组合固定使用 KSampler、Euler/simple、denoise 1，负向提示词为空。详见[旧配置与客户端迁移](../docs/configuration.md#升级和回退)。
+文生图与编辑均在请求中传 `model` 和 `preset`。默认 ChatR fast。每种模型共用一份快照，ChatR 两档均走 ModelSamplingFlux。回执 `sampling_config` 记录模型、档位和实际采样配置。四种组合固定使用 KSampler、Euler/simple、denoise 1，负向提示词为空。详见[模型和档位](../docs/configuration.md#uni-模型和档位)。
 
 `prompt` 必填，最多 8000 字符，超限报错；`seed` 的输入范围为无符号 64 位整数。UNI 文生图保留调用者指定 seed，省略时固定为 0。UNI edit / image-to-image 在 SDK、CLI 和 MCP 的公共提交入口统一强制选取随机 64 位 seed，即使调用者传入固定 seed 也会替换；合法输入仍会校验。多图编辑按数组顺序连接 `<image1>`、`<image2>` 等入口。
 
@@ -157,7 +157,7 @@ bash ubuntu/scripts/comfyui-service.sh recover
 bash ubuntu/scripts/sleep-guard.sh status
 ```
 
-`status` 只读。`start` 和 `ensure_ready` 可能启动原脚本并执行真实 64×64 原版 UNI quality 烟测，队列忙时报告当前状态。就绪依赖 HTTP 健康、监听及进程归属、当前实例与恢复纪元的成功烟测，以及后续失效记录。旧烟测回执继续可读，新回执省去源码指纹。回滚到仍检查源码指纹的版本时，使用旧版 `ensure_ready` 刷新就绪记录。
+`status` 只读。`start` 和 `ensure_ready` 可能启动原脚本并执行真实 64×64 原版 UNI quality 烟测，队列忙时报告当前状态。就绪依赖 HTTP 健康、监听及进程归属、当前实例与恢复纪元的成功烟测，以及后续失效记录。
 
 后台运行通过独立会话、nohup、`/dev/null` 输入和日志重定向脱离 SSH；记录 PID、启动标识、命令与日志。停止前验证归属、启动标识和进程组，遇到外来监听进程拒绝误杀；端口检测只认 LISTEN。普通停止保护活动生成，SIGINT 最多等待 120 秒，再自动升级 TERM/KILL；显式 recover 在确认异常与归属后按恢复策略处理，不再要求手动确认命令。SIGKILL 后仍不退出时报告可能的驱动等待，不反复重启或擅自重启主机。
 

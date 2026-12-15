@@ -9,7 +9,7 @@
 | `qwen-image-2.1` | `fast` | 原版 UNI + Pruna LoRA，6 步，CFG 1 |
 | `qwen-image-2.1` | `quality` 或省略 | 原版 UNI，关闭加速，40 步，CFG 1 |
 
-四种组合都使用原生 KSampler、Euler/simple 和 denoise 1。MCP 不传 steps、cfg、negative_prompt 或权重文件名。用户要 ChatR 多步版时，传 `"model":"chatr-omni-90k","preset":"quality"`。旧服务只列出 `chatr` 档位时没有 ChatR 35 步版。新任务可以从 `image_status` 的 `status_detail.context` 核对模型和档位。
+四种组合都使用原生 KSampler、Euler/simple 和 denoise 1。MCP 不传 steps、cfg、negative_prompt 或权重文件名。用户要 ChatR 多步版时，传 `"model":"chatr-omni-90k","preset":"quality"`。新任务可以从 `image_status` 的 `status_detail.context` 核对模型和档位。
 
 ## 参考图与 2K 输出
 

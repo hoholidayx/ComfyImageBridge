@@ -9,7 +9,7 @@ description: 用 ComfyImageBridge MCP 的 ChatR Omni 90K、原版 Qwen Image 2.1
 
 在宿主已配置的 MCP 连接上调用 `tools/list`，查找 `image_generate`、`image_submit`、`image_status` 和 `image_result`。宿主可能为工具名添加服务前缀。HTTP 与 Ubuntu stdio 连接到同一部署时共用任务 ID。
 
-Pi 中工具名前缀通常为 `mcp__comfybridge__`。先核对两个提交工具的 `inputSchema.properties.model.enum` 和 `preset.enum`。新版按下表选模型。旧版映射见下文。用户指定的组合不可用时，说明限制，不擅自更换模型。
+Pi 中工具名前缀通常为 `mcp__comfybridge__`。先核对两个提交工具的 `inputSchema.properties.model.enum` 和 `preset.enum`。用户指定的组合不可用时，说明限制，不擅自更换模型。
 
 | 用户要做什么 | 模型与说明 |
 | --- | --- |
@@ -20,9 +20,8 @@ Pi 中工具名前缀通常为 `mcp__comfybridge__`。先核对两个提交工�
 
 ## 选择档位
 
-- 查看两个提交工具的 `model` 和 `preset` 枚举。新版按模型选档。ChatR 的 `fast` 为 8 步 Turbo，`quality` 为 35 步非加速。原版 UNI 的 `fast` 为 6 步，`quality` 为 40 步。省略档位时 ChatR 走 fast，原版与 H3 Image 走 quality。
-- 若模型列表没有 `chatr-omni-90k`，但列出 `qwen-image-2.1` 且档位仍有 `chatr`，使用旧版契约。ChatR 8 步传 `model="qwen-image-2.1", preset="chatr"`。原版 UNI 显式传 `fast` 或 `quality`，原版未指定档位时传 `quality`。旧版不支持 ChatR 35 步，切勿用原版代替。
-- 重试保留原 ID、模型、参数和附件顺序。原请求省略的档位继续省略，服务会沿用已受理的档位。改模型或改档位需要新任务。
+- ChatR 的 `fast` 为 8 步 Turbo，`quality` 为 35 步非加速。原版 UNI 的 `fast` 为 6 步，`quality` 为 40 步。省略档位时 ChatR 走 fast，原版与 H3 Image 走 quality。
+- 重试保留原 ID、模型、参数和附件顺序。省略模型或档位均按服务默认值解析。改模型或改档位需要新任务。
 
 ## 准备与提交
 
@@ -33,7 +32,7 @@ Pi 中工具名前缀通常为 `mcp__comfybridge__`。先核对两个提交工�
 
 ## 续查与交付
 
-用户询问进度或宿主跟踪任务时，查看 `image_status` 回执的 `status_detail`。从 `phase`、`queue.scope/ahead`、`progress` 和 `timing` 选取相关事实转述。采样 3/8 步只描述采样。回答还要多久时优先读 `eta.task`，只有 `eta.phase` 时指明阶段。观测陈旧时用“上次确认”的措辞。根据 `next_action` 和 `poll_after_seconds` 安排续查，旧服务沿用原间隔。[字段与示例](https://github.com/hoholidayx/ComfyImageBridge/blob/main/docs/task-status.md)
+用户询问进度或宿主跟踪任务时，查看 `image_status` 回执的 `status_detail`。从 `phase`、`queue.scope/ahead`、`progress` 和 `timing` 选取相关事实转述。采样 3/8 步只描述采样。回答还要多久时优先读 `eta.task`，只有 `eta.phase` 时指明阶段。观测陈旧时用“上次确认”的措辞。根据 `next_action` 和 `poll_after_seconds` 安排续查。[字段与示例](https://github.com/hoholidayx/ComfyImageBridge/blob/main/docs/task-status.md)
 
 - 遇到 `image_wait_timeout` 或断线，使用保存的 UUID 调用 `image_status`。返回 `task_not_found` 且仍需提交时，用原 ID 和相同生图参数重放，包括原始 PNG 字节和顺序。`request_conflict` 时核对保存的请求。用户发起另一项生成时才分配新 ID。
 - `submission_uncertain` 表示后端受理情况待查，按原 ID 在服务查证窗口内轮询，超时后保留 ID 供后续查询。`result_not_ready` 时继续查状态。`queue_full` 或 `image_concurrency_limited` 可稍后按原 ID 重试。

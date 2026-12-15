@@ -1,4 +1,3 @@
-import copy
 import hashlib
 import json
 from . import _edit
@@ -44,7 +43,10 @@ def topology(workflow):
 
 
 def compile_graph(alias, workflow, request, uploaded=None, prefix="comfy-workflow-api/preview"):
-    request = normalize(request, alias)
+    return compile_prepared(alias, workflow, normalize(request, alias), uploaded, prefix)
+
+
+def compile_prepared(alias, workflow, request, uploaded, prefix):
     if alias not in WORKFLOWS:
         raise ValueError(f"Unknown workflow: {alias}")
     if alias == "qwen-image-2.1-t2i":
@@ -53,11 +55,9 @@ def compile_graph(alias, workflow, request, uploaded=None, prefix="comfy-workflo
         request.setdefault('images', [])
     elif not request.get('images'):
         raise ValueError('Edit alias requires 1..10 images')
-    if alias in WORKFLOWS:
-        _edit.validate_request(request)
-        if uploaded is None:
-            uploaded = [f"unsubmitted/{i}.png" for i in range(1, len(request["images"]) + 1)]
-        if len(uploaded) != len(request["images"]):
-            raise ValueError("Uploaded image count differs from requested images")
-        return _edit.build_prompt(workflow, uploaded, request, prefix)
-    raise ValueError(f"Unknown workflow: {alias}")
+    _edit.validate_request(request)
+    if uploaded is None:
+        uploaded = [f"unsubmitted/{i}.png" for i in range(1, len(request["images"]) + 1)]
+    if len(uploaded) != len(request["images"]):
+        raise ValueError("Uploaded image count differs from requested images")
+    return _edit.build_prompt(workflow, uploaded, request, prefix)

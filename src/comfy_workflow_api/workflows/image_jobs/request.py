@@ -88,34 +88,6 @@ def normalize_request(prompt, preset, size, seed, images, model=CHATR):
                              or int(seed) >= UINT64):
         raise ImageJobError('invalid_request', 'Seed must be a decimal unsigned 64-bit integer string')
     maximum = h3_image.MAX_REFERENCES if model == h3_image.MODEL else MAX_IMAGES
-    payload = {'workflow': workflow, 'prompt': prompt, 'preset': preset,
-               'output_size': _output_size(size, bool(images)),
-               'seed': str(int(seed)) if seed is not None else None, 'image_hashes': _image_hashes(images, maximum)}
-    # H3 already encodes its model in the workflow. Preserve its existing replay fingerprints.
-    if model != h3_image.MODEL:
-        payload['model'] = model
-    return payload
-
-
-def replay_candidates(payload, model, preset):
-    """Match omitted selectors across defaults without changing a saved job's execution."""
-    # OpenAI's original quality is also hashed separately, so auto cannot match low/high.
-    tiers = ('fast', 'quality') if preset is None else (preset,)
-    if payload['workflow'] == h3_image.MODEL:
-        for tier in tiers:
-            yield {**payload, 'preset': tier}
-        return
-
-    models = (model,) if model is not None else DEFAULT_PRESETS
-    for candidate in models:
-        for tier in tiers:
-            yield {**payload, 'model': candidate, 'preset': tier}
-
-    # Before model selection, Qwen fingerprints contained only the preset. An old
-    # request with an explicit Qwen ID but no preset could also have run ChatR.
-    legacy = {k: v for k, v in payload.items() if k != 'model'}
-    if QWEN in models:
-        for tier in tiers:
-            yield {**legacy, 'preset': tier}
-    if preset is None or (model == CHATR and preset == 'fast'):
-        yield {**legacy, 'preset': 'chatr'}
+    return {'workflow': workflow, 'model': model, 'prompt': prompt, 'preset': preset,
+            'output_size': _output_size(size, bool(images)),
+            'seed': str(int(seed)) if seed is not None else None, 'image_hashes': _image_hashes(images, maximum)}

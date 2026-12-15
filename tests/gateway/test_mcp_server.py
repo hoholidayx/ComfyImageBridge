@@ -26,8 +26,8 @@ if MCP_INSTALLED:
     from comfy_workflow_api import WorkflowAPI
     from comfy_workflow_api.backend import GenerationRuntime
     from comfy_workflow_api.gateway.protocols.mcp import create_mcp_app
-    from comfy_workflow_api.image_jobs import ImageJobError, ImageJobs
-    from comfy_workflow_api.mcp_server import MAX_HTTP_BODY
+    from comfy_workflow_api.workflows.image_jobs.service import ImageJobError, ImageJobs
+    from comfy_workflow_api.gateway.protocols.mcp import MAX_HTTP_BODY
     from comfy_workflow_api.server import create_app
     from comfy_workflow_api.gateway.worker import run_worker
     from comfy_workflow_api.workflows.h3_image import MODEL as H3_IMAGE
@@ -160,8 +160,6 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
                 result = await client.call_tool('image_submit', arguments | bad)
                 self.assertTrue(result.is_error)
                 self.assertEqual(result.structured_content['error_code'], 'invalid_request')
-                if bad.get('preset') == 'chatr':
-                    self.assertIn('chatr-omni-90k', result.structured_content['message'])
             self.jobs.error = ImageJobError('backend_unavailable', 'ComfyUI is unavailable')
             result = await client.call_tool('image_submit', arguments)
             self.assertTrue(result.is_error)
@@ -223,7 +221,7 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
 
 @unittest.skipUnless(MCP_INSTALLED, 'requires the optional mcp extra')
 class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
-    async def test_h3_fast_replay_with_omitted_preset(self):
+    async def test_h3_fast_replay_with_same_parameters(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         shutil.copytree(ROOT/'config', root/'config')
         backend = FakeComfyUI()
@@ -247,8 +245,8 @@ class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
                              hosts=['127.0.0.1:*'], origins=[])
         base = 'http://127.0.0.1:8787'
         common = {'model': H3_IMAGE, 'prompt': 'Draw a blue circle', 'size': '64x96'}
-        text = {**common, 'request_id': str(uuid4())}
-        edit = {**common, 'request_id': str(uuid4()),
+        text = {**common, 'preset': 'fast', 'request_id': str(uuid4())}
+        edit = {**common, 'preset': 'fast', 'request_id': str(uuid4()),
                 'images': [base64.b64encode(png).decode('ascii') for png in (ROBOT, PALETTE)]}
         async with app.router.lifespan_context(app), AsyncClient(transport=ASGITransport(app), base_url=base) as http:
             async with Client(streamable_http_client(f'{base}/mcp', http_client=http)) as client:
@@ -259,7 +257,7 @@ class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
                     task_id = submitted['request_id']
                     executions = len(backend.posts) + 1
                     expected = {'task_id': task_id, 'state': 'pending'}
-                    initial = await client.call_tool('image_submit', submitted | {'preset': 'fast'})
+                    initial = await client.call_tool('image_submit', submitted)
                     self.assertEqual(initial.structured_content, expected)
                     replay = await client.call_tool('image_submit', submitted)
                     self.assertEqual(replay.structured_content, expected)

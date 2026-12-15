@@ -3,7 +3,7 @@ import tempfile
 import unittest
 import uuid
 from pathlib import Path
-from comfy_workflow_api.contract import CHATR, QWEN, default_model, normalize
+from comfy_workflow_api.workflows.qwen_uni.contract import CHATR, QWEN, default_model, normalize
 from comfy_workflow_api import batches
 
 
@@ -46,30 +46,14 @@ class PresetTest(unittest.TestCase):
             result = normalize(request)
             self.assertEqual((result['steps'], result['use_lora'], result['cfg'], result['negative_prompt']),
                              (steps, lora, cfg, ''))
-            self.assertEqual(normalize(result), result)
-            for override in ({'steps': 7}, {'steps': 25}, {'cfg': 2}, {'cfg': True},
-                             {'negative_prompt': 'bad hands'}, {'use_lora': not lora},
+            for override in ({'steps': steps}, {'cfg': cfg}, {'negative_prompt': ''}, {'use_lora': lora},
                              {'preset': 'chatr'}, {'model': 'unknown'}):
                 with self.assertRaises(ValueError):
                     normalize(request | override)
 
-    def test_legacy_controls_never_switch_models(self):
-        for model, fast, quality in ((CHATR, 8, 35), (QWEN, 6, 40)):
-            for args, preset in [({'steps': fast}, 'fast'), ({'steps': quality}, 'quality'),
-                                 ({'use_lora': True}, 'fast'), ({'use_lora': False}, 'quality')]:
-                result = normalize({'prompt': 'cube', 'model': model, **args})
-                self.assertEqual((result['model'], result['preset']), (model, preset))
-            for steps in {6, 8, 35, 40} - {fast, quality}:
-                with self.assertRaises(ValueError):
-                    normalize({'prompt': 'cube', 'model': model, 'steps': steps})
-        for args in ({'steps': 35.0}, {'cfg': 1}, {'use_lora': True}):
-            with self.assertRaises(ValueError):
-                normalize({'prompt': 'cube', 'model': CHATR, 'preset': 'quality', **args})
-
-    def test_legacy_deployment_config_and_default_model(self):
+    def test_default_model(self):
         self.assertEqual(default_model({}), CHATR)
-        for legacy, model in (('chatr', CHATR), ('quality', QWEN)):
-            self.assertEqual(default_model({'qwen_image': {'default_preset': legacy}}), model)
+        for model in (CHATR, QWEN):
             self.assertEqual(default_model({'qwen_image': {'default_model': model}}), model)
         for config in ({'default_model': 'chatr'}, {'default_model': QWEN, 'default_preset': 'chatr'}):
             with self.assertRaises(ValueError):
@@ -80,16 +64,10 @@ class PresetTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             normalize({'prompt': '字'*8001})
 
-    def test_original_uni_quality_is_fixed_at_forty(self):
-        for alias, steps in (('qwen-image-2.1-t2i',40),('qwen-image-2.1-edit',40)):
-            quality=normalize({'prompt':'x','model':QWEN,'preset':'quality'},alias)
-            self.assertEqual((quality['steps'],quality['use_lora']),(steps,False))
-            self.assertEqual(normalize(quality,alias),quality)
-            self.assertEqual(normalize({'prompt':'x'},alias)['steps'],8)
-            wrong=25
-            with self.assertRaisesRegex(ValueError,f'{steps} steps'):
-                normalize({'prompt':'x','model':QWEN,'preset':'quality','steps':wrong},alias)
-        self.assertEqual(normalize({'prompt':'x','model':QWEN,'preset':'quality','images':['reference.png']})['steps'],40)
+    def test_model_defaults_apply_on_both_workflows(self):
+        for alias in ('qwen-image-2.1-t2i', 'qwen-image-2.1-edit'):
+            self.assertEqual(normalize({'prompt': 'x', 'model': QWEN}, alias)['steps'], 40)
+            self.assertEqual(normalize({'prompt': 'x'}, alias)['steps'], 8)
 
     def test_count_seeds_partial_failure_and_no_resubmission(self):
         with tempfile.TemporaryDirectory() as tmp:

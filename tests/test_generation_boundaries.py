@@ -12,7 +12,7 @@ import uuid
 
 from comfy_workflow_api import WorkflowAPI
 from comfy_workflow_api.backend import GenerationRuntime
-from comfy_workflow_api.image_jobs import ImageJobs
+from comfy_workflow_api.workflows.image_jobs.service import ImageJobs
 from support.fixtures import FakeComfyUI, ROBOT, ROOT
 
 
