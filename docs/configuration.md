@@ -46,17 +46,23 @@ ComfyUI 的 uv 环境与本模块 `.venv` 相互独立。管理脚本会检查�
 
 ## UNI 默认模型与回退
 
-两个别名 `qwen-image-2.1-t2i`、`qwen-image-2.1-edit` 和公开模型 `qwen-image-2.1` 保持不变。默认文生图和编辑使用同一份 ChatR 90K 工作流。编辑接回 1–10 张有序 PNG，auto 使用编码器的 latent，显式画布和比例选择沿用原逻辑。文生图保留 seed，编辑每次新任务独立抽取。三个档位固定 KSampler、Euler/simple、CFG 1、denoise 1，负向提示词为空。
+`model` 决定加载哪套权重。`preset` 只控制所选模型的采样方式。文生图和编辑的 SDK / CLI 入口仍为 `qwen-image-2.1-t2i` 和 `qwen-image-2.1-edit`，调用 `comfy-workflow list-workflows` 可查看 `default_model` 和 `qwen_models` 中各档的步数、CFG 和 LoRA 开关。在请求 JSON 中传 `model`。例如 `{"model":"chatr-omni-90k","preset":"quality","prompt":"A blue cube"}`。
 
-| SDK / MCP preset | OpenAI Images quality | 实际执行 |
-| --- | --- | --- |
-| 省略 | 省略或 auto | 取部署默认值，新安装为 chatr |
-| chatr | 使用默认 chatr 时选 auto | 90K + Turbo LoRA 1.0，8 步，ModelSamplingFlux |
-| fast | low | 原版 UNI + Pruna LoRA，6 步 |
-| quality | medium 或 high | 原版 UNI，无加速 LoRA，40 步 |
+| 模型 ID | SDK / MCP 档位 | OpenAI Images 的 quality | 加速 LoRA | 步数 | CFG |
+| --- | --- | --- | --- | --- | --- |
+| `chatr-omni-90k` | `fast` 或省略 | `low`、`auto` 或省略 | Turbo 1.0 | 8 | 1 |
+| `chatr-omni-90k` | `quality` | `medium`、`high` | 关闭 | 35 | 5 |
+| `qwen-image-2.1` | `fast` | `low` | Pruna | 6 | 1 |
+| `qwen-image-2.1` | `quality` 或省略 | `medium`、`high`、`auto` 或省略 | 关闭 | 40 | 1 |
 
-SDK 兼容旧请求。省略 preset 时，显式 steps 仅能是 6、8、40，分别选择 fast、chatr、quality。只给 use_lora 时 true 选 fast，false 选 quality。冲突组合、非 1 CFG、非空负向和其他步数拒绝。MCP 和 OpenAI Images 不开放底层参数。H3 Image 仍默认 quality，两档均为 6 步。
+四种组合都使用原生 KSampler、Euler/simple、denoise 1。ChatR 两档都经过 ModelSamplingFlux 和 KV cache。35 步直接使用融合了 Omni 的 90K 权重，跳过额外的 Turbo LoRA，保留编码器的负向条件连接。负向提示词固定为空。此配置跟随 ChatR 发布的 [35 步文生图和编辑示例](https://huggingface.co/chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized/tree/main/ComfyUI_workflows)。[模型卡的通用推荐](https://huggingface.co/chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized#recommended-settings) 同样使用 35 步、CFG 5，但推荐 `er_sde/simple` 和一个空格的负向提示词。Bridge 沿用现有 INT8 ConvRot 权重。35 步组合仅做过离线验证，尚无目标机出图结论。
 
-ChatR 需要 `qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors`、`chatrlabs-omni-turbo-8step-fp32.safetensors`，复用 `qwen3vl_8b_int8_convrot.safetensors` 和 `qwen_image_2.1_vae_bf16.safetensors`。快照基于 `ChatR-Omni-90K-8step-test.json`，独立保存在 `workflows/chatr/`。原版在 `workflows/`。各有 manifest、规范 JSON SHA-256 和 supported 拓扑。显式同步只更新所选默认模型。校验或加载失败时不自动换模型。
+编辑接受 1–10 张有序 PNG，auto 使用编码器的 latent。文生图保留 seed，编辑每次新任务独立抽取。SDK 兼容与当前模型匹配的固定 `steps` 或 `use_lora`，冲突参数直接拒绝。MCP 和 OpenAI Images 不开放底层参数。H3 Image 仍默认 quality，两档均为 6 步。
 
-模型回退只需在现有配置的 `[qwen_image]` 写入 `default_preset = "quality"`，排空后重启 Bridge。恢复用 `"chatr"`。不改 ComfyUI 路径、计划任务、权重或 MIOpen 开关。显式档位优先，队列保存受理时的档位。重放原 ID 取回原任务，验收新默认值须用新 ID。
+ChatR 使用 `qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors`、`chatrlabs-omni-turbo-8step-fp32.safetensors`，与原版共用 `qwen3vl_8b_int8_convrot.safetensors` 和 `qwen_image_2.1_vae_bf16.safetensors`。两档共用 `workflows/chatr/` 下的 `ChatR-Omni-90K-8step-test.json`。文件名来自 UI 导出，步数由编译器按档位注入。原版快照在 `workflows/`。两套快照分别校验清单、SHA-256 和拓扑。显式同步只更新默认模型，发布前校验两个分支。校验失败不会自动换模型。
+
+### 升级和回退
+
+- 新安装省略 `model` 时选择 `chatr-omni-90k`。在 `[qwen_image]` 使用 `default_model = "qwen-image-2.1"` 可切回原版，恢复用 `"chatr-omni-90k"`。旧配置 `default_preset = "chatr"` 和 `"quality"` 分别对应 ChatR 和原版。新旧键只保留一个。显式传入模型时不受此设置影响。
+- 原先用 `preset="chatr"` 的客户端改用 `model="chatr-omni-90k"` 和 `preset="fast"`。旧客户端如果固定发送 `model="qwen-image-2.1"` 且不传档位，升级后将使用原版 40 步。想继续用原版 6 步或 40 步的客户端须显式传原版模型名。
+- 切换版本前排空队列，备份配置和应用目录。重启 Bridge 并刷新客户端工具列表，无需重启 ComfyUI。新任务保存受理时的模型和档位，旧待派发记录按原规则解释。原 ID 优先续查或取图，旧 ChatR 重放可省略档位。验证新映射使用新 ID。回滚旧程序前先排空并取回新结果，恢复旧配置和配套客户端，旧程序无法识别新增的模型选择。

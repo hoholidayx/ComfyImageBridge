@@ -26,13 +26,13 @@ max_total_pixels = 12582912
 
 | 方法和路径 | 行为 |
 | --- | --- |
-| `GET /v1/models` | 返回 `qwen-image-2.1`，启用 H3 Image 时也返回 `minimax-h3-image`。 |
+| `GET /v1/models` | 返回 `chatr-omni-90k` 和 `qwen-image-2.1`，启用 H3 Image 时也返回 `minimax-h3-image`。 |
 | `POST /v1/images/generations` | JSON 请求，返回一张 PNG。 |
 | `POST /v1/images/edits` | multipart 请求，使用 `image` 或重复的 `image[]` 上传有序参考图。Qwen 上限 10，H3 取实例配置。 |
 
-- `prompt` 必填，最多 8000 字符。`model` 默认 `qwen-image-2.1`，`n` 默认且仅支持 `1`。
+- `prompt` 必填，最多 8000 字符。`model` 省略时使用部署默认值，新安装为 `chatr-omni-90k`，`n` 默认且仅支持 `1`。
 - `size` 默认 `auto`。文生图使用 1024×1024，Qwen 编辑跟随编码器处理后的首图。H3 编辑取首图比例，长边超过 2048 时等比缩小，然后按 32 对齐，输出每边至少 64。支持 `宽x高`，每边为 64–2048 且为 32 的倍数，也支持 `1:1`、`2:3`、`3:2`、`3:4`、`4:3`、`9:16`、`16:9`、`21:9`。
-- Qwen 的 `quality=low` 使用 6 步加速 LoRA。省略 `quality` 或传 `auto` 使用部署默认值（ChatR 90K，8 步 LoRA），`medium`、`high` 使用原版 40 步基础模型。三档均使用 Euler/simple，CFG 固定为 1。
+- `low` 选 fast，`medium` 或 `high` 选 quality。省略或 `auto` 按所选模型取默认档。`chatr-omni-90k` 为 8 步 Turbo（默认）或 35 步 CFG 5。`qwen-image-2.1` 为原版 6 步 Pruna 或 40 步 CFG 1（默认）。切档保留模型。[四种组合与迁移](configuration.md#uni-默认模型与回退)
 - H3 Image 接受 `auto`、`low`、`medium` 和 `high`，都使用原生 KSampler 6 步、Euler/simple、CFG 1、denoise 1。编辑提示词用 `<Picture 1>`、`<Picture 2>` 指代上传顺序。Qwen 使用 `<image1>`、`<image2>`。
 - 编辑接收单帧 PNG、JPEG、WebP。请求体最多 48 MiB，单张参考图最多 20 MiB，参考图合计最多 32 MiB，每边最多 8192 像素且面积最多 3200 万像素。JPEG 和 WebP 转为 PNG 后再次校验字节数。
 - 成功响应中 `created` 是任务完成时的 Unix 秒，`data[0].b64_json` 是 PNG 的 base64。可显式传入 `output_format=png`、`response_format=b64_json`、`stream=false` 或 `partial_images=0`。遮罩、远程参考图链接和其他未支持参数返回 `400`。[文生图格式](https://developers.openai.com/api/reference/resources/images/methods/generate) · [编辑格式](https://developers.openai.com/api/reference/resources/images/methods/edit)

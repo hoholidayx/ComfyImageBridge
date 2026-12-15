@@ -8,11 +8,16 @@ Bridge 使用独立 Python 3.12 环境和根目录 `uv.lock`。MCP 是可选依�
 
 Windows 原生最小部署放在 E 盘，复用同一套工作流并连接现有 ComfyUI；不安装第二套 GPU 环境。见 [Windows 安装、接口及实测](windows/README.md)。
 
-Qwen UNI 默认使用 ChatR 90K 的 8 步图。原模型和两个入口别名保留，显式 fast、quality 分别使用原版 6、40 步。[档位映射与回退](docs/configuration.md#uni-默认模型与回退)
+用 `model` 选权重，用 `preset` 选档位。文生图与编辑都支持下面四种组合。省略两项时默认使用 ChatR 90K 快速档。[档位映射与旧客户端迁移](docs/configuration.md#uni-默认模型与回退)
+
+| 模型 | `fast` | `quality` |
+| --- | --- | --- |
+| `chatr-omni-90k` | Turbo 8 步（默认） | 35 步，CFG 5 |
+| `qwen-image-2.1`（原版 UNI） | Pruna 6 步 | 40 步，CFG 1（默认） |
 
 ## 接入
 
-内网客户端连接 `http://<Bridge 内网地址>:<端口>/mcp`。Ubuntu 上的宿主也可用 `comfy-image-mcp --transport stdio --root <部署目录>` 启动原生 stdio。两种传输共用后台 worker 和任务 ID。用 `image_generate` 在一次调用中取回 PNG，或用 `image_submit` 提交，再用 `image_status` 和 `image_result` 续查。两种方式均支持文生图和有序参考图编辑。省略 `model` 使用 `qwen-image-2.1`，最多 10 张参考图。启用 `minimax-h3-image` 后可显式选择，参考图数量和编码像素受实例配置限制。OpenAI SDK 可通过 `GET /v1/models` 发现模型，MCP 可查看提交工具的 `model` 枚举。
+内网客户端连接 `http://<Bridge 内网地址>:<端口>/mcp`。Ubuntu 上的宿主也可用 `comfy-image-mcp --transport stdio --root <部署目录>` 启动原生 stdio。两种传输共用后台 worker 和任务 ID。用 `image_generate` 在一次调用中取回 PNG，或用 `image_submit` 提交，再用 `image_status` 和 `image_result` 续查。两种方式均支持文生图和有序参考图编辑。ChatR 和原版 UNI 均支持最多 10 张参考图。启用 `minimax-h3-image` 后可显式选择，参考图数量和编码像素受实例配置限制。OpenAI SDK 可通过 `GET /v1/models` 发现模型，MCP 可查看提交工具的 `model` 枚举。
 
 框架保存完整附件和任务记录，按需向模型提供简短回执或附件引用。Linux 共享 worker 的 Monitor 管理 ComfyUI 派发前检查、任务温控和按需启动，人工启停和睡眠恢复沿用同一运维逻辑。按需启动默认关闭。[环境监控与按需启动](ubuntu/README.md#共享-worker-环境监控与按需启动)
 

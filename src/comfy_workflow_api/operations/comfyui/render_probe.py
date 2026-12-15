@@ -10,6 +10,7 @@ import uuid
 from ...backend import BackendUnavailable
 from ...client import APIError, png_file_size
 from ...compiler import compile_graph
+from ...contract import QWEN
 from .readiness import instance_id, queue_ids, resume_evidence, same_resume
 from ...snapshots import read_snapshot
 from ...storage import is_job_id, now, read_json, write_json
@@ -77,13 +78,13 @@ def run_probe(*, root, data, comfy_dir, client, status, cold=False, protect=None
         return {**current, 'busy': True, 'message': 'Queue is busy; no smoke job was enqueued'}
     if queue_ids(current) is None:
         return {**current, 'ready': False, 'healthy': False, 'message': 'Queue is unknown; smoke was not submitted'}
-    snapshot, manifest = read_snapshot(root, data.parent, 'qwen-image-2.1-t2i', 'quality')
+    snapshot, manifest = read_snapshot(root, data.parent, 'qwen-image-2.1-t2i', QWEN)
     probe_id = str(uuid.uuid4())
     seed = secrets.randbits(64)
     folder = data/'health'/probe_id
     folder.mkdir(parents=True)
     request = {'prompt': 'A red cube and a blue sphere on a white background. Diagnostic '+probe_id,
-               'preset':'quality', 'seed':seed, 'output_size':{'mode':'explicit','width':64,'height':64}}
+               'model': QWEN, 'preset':'quality', 'seed':seed, 'output_size':{'mode':'explicit','width':64,'height':64}}
     prefix = 'comfy-workflow-api/health/'+probe_id+'/image'
     graph = compile_graph('qwen-image-2.1-t2i', snapshot, request, prefix=prefix)
     prompt_id = str(uuid.uuid4())

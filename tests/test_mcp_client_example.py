@@ -31,7 +31,8 @@ class ClientExampleTests(unittest.TestCase):
             command = [sys.executable, str(EXAMPLES / "mcp_client.py"), "--state-dir", temporary]
             for identity in ("--request-id", "--task-id"):
                 result = subprocess.run(
-                    [*command, identity, identifier], capture_output=True, text=True, check=True, timeout=10,
+                    [*command, identity, identifier, "--model", "chatr-omni-90k", "--preset", "quality"],
+                    capture_output=True, text=True, check=True, timeout=10,
                 )
                 self.assertEqual(json.loads(result.stdout), {
                     "state": "completed", "attachment_id": identifier + ".png",

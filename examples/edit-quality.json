@@ -4,5 +4,6 @@
   "reference_resolution": 320,
   "seed": 0,
   "output_size": {"mode": "follow_image"},
+  "model": "chatr-omni-90k",
   "preset": "quality"
 }

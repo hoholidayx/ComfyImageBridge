@@ -55,7 +55,7 @@ E:\ComfyBridge\.venv\Scripts\python.exe -B -m unittest discover -s . -p "test_*.
 
 ## UNI 模型切换
 
-两种入口省略档位默认使用 ChatR 90K 8 步。仅切回原版时，在现有 `[qwen_image]` 下设 `default_preset = "quality"`，排空队列后用 `bridge.ps1 restart`，不重启 ComfyUI。恢复时设为 `"chatr"`。显式 fast/quality 仍选原版。保留 scoped_edit_miopen，仅在 Windows 安装专用节点后启用。两套权重与快照见仓库 docs/configuration.md。
+新安装默认 `chatr-omni-90k`，`fast` 8 步，`quality` 35 步。原版用 `qwen-image-2.1`，`fast` 6 步，`quality` 40 步。省略档位时 ChatR 用 fast，原版用 quality。只切换部署默认模型时，在现有 `[qwen_image]` 下使用 `default_model = "qwen-image-2.1"`，恢复用 `"chatr-omni-90k"`。配置仍有旧 `default_preset` 时按[迁移说明](../docs/configuration.md#升级和回退)替换该键，保留 `scoped_edit_miopen`。排空后用 `bridge.ps1 restart`，重连 MCP。无需重启 ComfyUI。
 
 计划任务继承交互登录限制。没有已登录的桌面时，手工运行该任务可能不启动进程。确认没有监听或正在加载的后端，再通过 Win32_Process.Create 从 E:\ComfyUI 执行 `cmd.exe /d /c "E:\ComfyUI\Start-ComfyUI.cmd <NUL > E:\ComfyUI\stage\comfy-task.log 2>&1"`。独立会话复查进程、端口和系统信息，不要重复启动。
 
@@ -73,7 +73,7 @@ $app='E:\ComfyBridge\app'
 & $py "$app\windows\smoke.py" --video "$app\examples\robot.png" --token E:\ComfyBridge\secrets\local.token --url http://<Windows-LAN-IP>:8787 --output-dir E:\tmp\comfybridge-smoke
 ```
 
-可传 `--edit robot.png palette.png` 验双图，`--preset fast` 或 `--preset quality` 验原版。
+用 `--model chatr-omni-90k` 或 `--model qwen-image-2.1` 选模型，分别加 `--preset fast` 或 `--preset quality`。可传 `--edit robot.png palette.png` 验双图。省略模型和档位使用部署默认值。
 
 2026-12-10，实际 Windows / RX 7900 XTX，ComfyUI 0.48.0、保留 1 GiB 显存。以下是三次**单次端到端耗时**（提交、轮询、取件与校验），非吞吐基准：
 

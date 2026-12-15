@@ -148,7 +148,6 @@ async def run(connection, args):
         presets = properties["preset"].get("enum")
         require(args.preset in (presets if presets is not None else ("fast", "quality")),
                 "This endpoint does not advertise the requested preset")
-        require(model != "minimax-h3-image" or args.preset != "chatr", "ChatR is a Qwen UNI preset only")
         options["preset"] = args.preset
     if not args.generate:
         return
@@ -185,7 +184,7 @@ def main():
     parser.add_argument("--backend", help="Select an advertised gateway backend, for example comfy")
     parser.add_argument("--generate", action="store_true", help="Submit a real synthetic generation request")
     parser.add_argument("--edit", action="store_true", help="Additionally submit a real two-reference edit")
-    parser.add_argument("--preset", choices=("chatr", "fast", "quality"), help="Request this sampling preset")
+    parser.add_argument("--preset", choices=("fast", "quality"), help="Request this sampling preset")
     parser.add_argument("--size", help="Optional explicit WIDTHxHEIGHT")
     parser.add_argument("--wait-seconds", type=int, default=240, help="Maximum polling time per job")
     args = parser.parse_args()

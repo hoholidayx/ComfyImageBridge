@@ -42,7 +42,10 @@ uv run python scripts/check.py
 
 Qwen 的两个公开别名按档位共用已校验的工作流结构：`qwen-image-2.1-t2i` 和 `qwen-image-2.1-edit`。文生图移除参考图入口，编辑保留按顺序连接的 1–10 张 PNG；共享模型加载与 LoRA 分支，尽量复用 ComfyUI 缓存。显存常驻仍受 ComfyUI 内存策略和 GPU 状态影响。
 
-快照位于 [`workflows/manifest.json`](../workflows/manifest.json) 引用的位置，只有当前版本，没有历史工作流。默认提示词和图片名已替换成几何机器人示例，拓扑未变。模型文件名仍保留原有配置：
+[ChatR 快照](../workflows/chatr/manifest.json) 和 [原版快照](../workflows/manifest.json) 独立校验。默认提示词和图片名已替换成几何机器人示例。所用权重包括
+
+- `qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors`
+- `chatrlabs-omni-turbo-8step-fp32.safetensors`
 
 - `qwen_image_2.1_int8_convrot.safetensors`
 - `qwen3vl_8b_int8_convrot.safetensors`
@@ -51,13 +54,13 @@ Qwen 的两个公开别名按档位共用已校验的工作流结构：`qwen-ima
 
 ComfyUI 还需具备快照使用的 `TextEncodeQwenImage21`、`QwenImage21Cache`、`ResolutionSelector`、`ComfySwitchNode` 和 `SaveImageAdvanced` 等节点。本仓库不会安装节点或下载模型。更换模型、LoRA 或节点拓扑后须更新适配器并验证，不能只替换文件名假定兼容。
 
-编译和生成使用本地快照，不依赖 ComfyUI UI 中的默认提示词。若需显式从 UI 同步，先将快照导入 ComfyUI 并保存为 `qwen-image-2.1-unified.json`，再执行：
+编译和生成使用本地快照，不依赖 ComfyUI UI 中的默认提示词。若需显式从 UI 同步，先确认部署默认模型与 UI 文件对应，ChatR 用 `ChatR-Omni-90K-8step-test.json`，原版用 `qwen-image-2.1-unified.json`。保存后执行：
 
 ```bash
 uv run comfy-workflow sync-workflows
 ```
 
-同步只读取一次 uni。两个别名指向同一文件，新版本发布后清理上一份快照。拓扑不受支持时保留现有快照。每个任务保存快照版本与 SHA256；不会自动跟随上游模板更新。
+同步只读取默认模型的一份快照并校验两个档位。两个别名指向同一文件，新版本发布后清理上一份快照。拓扑不受支持时保留现有快照。每个任务保存快照版本与 SHA256；不会自动跟随上游模板更新。
 
 ## MiniMax H3 Image
 
@@ -65,13 +68,12 @@ uv run comfy-workflow sync-workflows
 
 ## Qwen UNI 生图参数
 
-| preset | 步数 / LoRA | 采样行为 |
+| `model` | `fast` | `quality` |
 | --- | --- | --- |
-| `fast` | 6 步，启用 LoRA | 原生 KSampler，Euler / simple |
-| `chatr`（默认） | ChatR 90K，8 步 LoRA，ModelSamplingFlux | 原生 KSampler，Euler / simple |
-| `quality` | 40 步，不启用 LoRA | 原生 KSampler，Euler / simple |
+| `chatr-omni-90k` | 8 步 Turbo，CFG 1（默认） | 35 步，关闭 Turbo，CFG 5 |
+| `qwen-image-2.1` | 6 步 Pruna，CFG 1 | 40 步，关闭 Pruna，CFG 1（默认） |
 
-两个入口使用同一份 uni 文件，档位只改变步数和加速 LoRA 开关。回执的 `sampling_config` 记录实际提交的采样配置。CFG 固定为 1、负向提示词必须为空，其他组合因既有实测不稳定而拒绝。步数由 preset 固定，不能任意指定。
+文生图与编辑均在请求中传 `model` 和 `preset`。新安装默认 ChatR fast。每种模型共用一份快照，ChatR 两档均走 ModelSamplingFlux。回执 `sampling_config` 记录模型、档位和实际采样配置。四种组合固定使用 KSampler、Euler/simple、denoise 1，负向提示词为空。详见[旧配置与客户端迁移](../docs/configuration.md#升级和回退)。
 
 `prompt` 必填，最多 8000 字符，超限报错；`seed` 的输入范围为无符号 64 位整数。UNI 文生图保留调用者指定 seed，省略时固定为 0。UNI edit / image-to-image 在 SDK、CLI 和 MCP 的公共提交入口统一强制选取随机 64 位 seed，即使调用者传入固定 seed 也会替换；合法输入仍会校验。多图编辑按数组顺序连接 `<image1>`、`<image2>` 等入口。
 
@@ -128,7 +130,7 @@ from comfy_workflow_api import batches
 api = WorkflowAPI(root="/path/to/comfy-workflow-api")
 task = api.submit("qwen-image-2.1-t2i", {
     "prompt": "A blue geometric robot beside colorful blocks, white background.",
-    "preset": "fast", "seed": 0,
+    "model": "chatr-omni-90k", "preset": "fast", "seed": 0,
     "output_size": {"mode": "explicit", "width": 512, "height": 512},
 })
 api.wait(task["task_id"], timeout=1200)
@@ -155,7 +157,7 @@ bash ubuntu/scripts/comfyui-service.sh recover
 bash ubuntu/scripts/sleep-guard.sh status
 ```
 
-`status` 只读。`start` 和 `ensure_ready` 可能启动原脚本并执行真实 64×64 quality 烟测，队列忙时报告当前状态。就绪依赖 HTTP 健康、监听及进程归属、当前实例与恢复纪元的成功烟测，以及后续失效记录。旧烟测回执继续可读，新回执省去源码指纹。回滚到仍检查源码指纹的版本时，使用旧版 `ensure_ready` 刷新就绪记录。
+`status` 只读。`start` 和 `ensure_ready` 可能启动原脚本并执行真实 64×64 原版 UNI quality 烟测，队列忙时报告当前状态。就绪依赖 HTTP 健康、监听及进程归属、当前实例与恢复纪元的成功烟测，以及后续失效记录。旧烟测回执继续可读，新回执省去源码指纹。回滚到仍检查源码指纹的版本时，使用旧版 `ensure_ready` 刷新就绪记录。
 
 后台运行通过独立会话、nohup、`/dev/null` 输入和日志重定向脱离 SSH；记录 PID、启动标识、命令与日志。停止前验证归属、启动标识和进程组，遇到外来监听进程拒绝误杀；端口检测只认 LISTEN。普通停止保护活动生成，SIGINT 最多等待 120 秒，再自动升级 TERM/KILL；显式 recover 在确认异常与归属后按恢复策略处理，不再要求手动确认命令。SIGKILL 后仍不退出时报告可能的驱动等待，不反复重启或擅自重启主机。
 

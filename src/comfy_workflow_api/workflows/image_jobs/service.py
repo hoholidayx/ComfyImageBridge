@@ -20,10 +20,10 @@ from ...task_status.comfy import register
 from ...task_status.view import status_detail
 from .. import h3_image
 from ..h3_image.backend import H3ImageUnavailable
-from ..image_models import QWEN, enabled_models
-from ..qwen_uni.contract import default_preset
+from ..image_models import enabled_models
+from ..qwen_uni.contract import CHATR, QWEN, default_model
 from ..qwen_uni.retention import saved_seed_sources
-from .request import MAX_IMAGES, ImageJobError, canonical_task_id, normalize_request
+from .request import MAX_IMAGES, ImageJobError, canonical_task_id, normalize_request, replay_candidates
 from .store import ImageJobStore
 
 
@@ -86,27 +86,21 @@ class ImageJobs:
     def _admission_ready(self, instance_id):
         return self.api.runtime.admission_ready(instance_id, self.readiness)
 
-    def submit(self, request_id, prompt, preset=None, size='auto', seed=None, images=(), *, model=QWEN, idempotency_context=None):
+    def submit(self, request_id, prompt, preset=None, size='auto', seed=None, images=(), *, model=None, idempotency_context=None):
         task_id = canonical_task_id(request_id)
         images = tuple(images)
-        default = default_preset(self.api.settings) if model == QWEN else 'quality'
-        payload = normalize_request(prompt, default if preset is None else preset, size, seed, images, model)
+        requested_model = model
+        if model is None:
+            model = default_model(self.api.settings)
+        payload = normalize_request(prompt, preset, size, seed, images, model)
         request = json.dumps(payload, sort_keys=True)
 
-        def fingerprint_for(profile):
-            fields = {**payload, 'preset': profile}
+        def fingerprint_for(fields):
             identity = fields if idempotency_context is None else [fields, idempotency_context]
             return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
-        fingerprint = fingerprint_for(payload['preset'])
-        fingerprints = {fingerprint}
-        if preset is None:
-            # An omitted MCP preset can replay any original profile. OpenAI auto keeps its context.
-            fingerprints.add(fingerprint_for('quality'))
-            if model == QWEN:
-                fingerprints.add(fingerprint_for('chatr'))
-            if idempotency_context is None:
-                fingerprints.add(fingerprint_for('fast'))
+        fingerprint = fingerprint_for(payload)
+        fingerprints = {fingerprint_for(fields) for fields in replay_candidates(payload, requested_model, preset)}
         row = self.store.find(task_id)
         if row is not None:
             return self._existing(row, fingerprints)
@@ -221,6 +215,13 @@ class ImageJobs:
         excluded = self.store.begin_submission(task_id, backend_id, seed, request['image_hashes'])
         workflow = request['workflow']
         effective = {key: request[key] for key in ('prompt', 'preset', 'output_size')}
+        if workflow != h3_image.MODEL:
+            if 'model' in request:
+                effective['model'] = request['model']
+            elif request['preset'] == 'chatr':
+                effective.update(model=CHATR, preset='fast')
+            else:
+                effective['model'] = QWEN
         effective['seed'] = seed
         options = {}
         if self.progress_feed is not None:
@@ -300,6 +301,8 @@ class ImageJobs:
                 if (image['width'], image['height']) != (canvas['width'], canvas['height']):
                     raise ValueError('H3 Image returned an unexpected PNG canvas')
                 result['model'] = h3_image.MODEL
+            elif 'model' in receipt.get('request_used', {}):
+                result.update(model=receipt['request_used']['model'], preset=receipt['request_used']['preset'])
             self._verify_output(png, result)
             self._finish(task_id, 'completed', result=result, png=png)
 

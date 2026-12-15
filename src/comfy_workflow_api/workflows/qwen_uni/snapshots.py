@@ -1,39 +1,47 @@
 """Publish and read the validated uni workflow used by jobs and render probes."""
+from copy import deepcopy
 import re
 from pathlib import Path
 
 from .compiler import CHATR_WORKFLOW, UNIFIED_WORKFLOW, WORKFLOWS, digest, topology
-from .contract import DEFAULT_PRESET, default_preset
+from .contract import CHATR, QWEN, DEFAULT_PRESETS, SAMPLING, default_model
 from ...metadata import backend_metadata
 from ...storage import cleanup_lock, now, read_json, write_json
 
 
-def _profile(preset):
-    if preset == 'chatr':
+def _profile(model):
+    if model == CHATR:
         return Path('workflows/chatr'), CHATR_WORKFLOW
-    return Path('workflows'), UNIFIED_WORKFLOW
+    if model == QWEN:
+        return Path('workflows'), UNIFIED_WORKFLOW
+    raise ValueError(f'Unknown image model: {model}')
 
 
-def list_workflows(root, preset=DEFAULT_PRESET):
-    folder, source = _profile(preset)
+def list_workflows(root, model=CHATR):
+    folder, source = _profile(model)
     manifest = root / folder / 'manifest.json'
+    models = {name: {'source': _profile(name)[1], 'default_preset': DEFAULT_PRESETS[name],
+                     'presets': deepcopy(presets)} for name, presets in SAMPLING.items()}
     return {"registered": dict.fromkeys(WORKFLOWS, source),
+            "default_model": model, "qwen_models": models,
             "snapshots": read_json(manifest) if manifest.exists() else {}, 'metadata': backend_metadata()}
 
 
 def sync_workflows(backend):
     """Fetch explicitly; only accept the topology verified with these adapters."""
-    folder, source = _profile(default_preset(backend.settings))
+    model = default_model(backend.settings)
+    folder, source = _profile(model)
     supported = read_json(backend.root / folder / "supported.json")
     snapshot = backend.client.workflow(source)
     signature = topology(snapshot)
     if any(signature != supported[alias] for alias in WORKFLOWS):
         raise ValueError("Unsupported uni topology; existing snapshot retained")
-    if source == CHATR_WORKFLOW:
-        # Topology ignores literal weights and widget values. Reject a changed profile before publication.
-        from .compiler import compile_graph
+    # Topology ignores literal weights and widget values. Check both branches before publication.
+    from .compiler import compile_graph
+    for preset in ('fast', 'quality'):
         compile_graph('qwen-image-2.1-t2i', snapshot, {
-            'prompt': 'cube', 'preset': 'chatr', 'output_size': {'mode': 'explicit', 'width': 1024, 'height': 1024}})
+            'prompt': 'cube', 'model': model, 'preset': preset,
+            'output_size': {'mode': 'explicit', 'width': 1024, 'height': 1024}})
     sha = digest(snapshot)
     relative = folder / "snapshots" / sha / source
     manifest_path = backend.root / folder / "manifest.json"
@@ -69,8 +77,8 @@ def _retire_snapshots(current):
             directory.rmdir()
 
 
-def read_snapshot(root, data, alias, preset=DEFAULT_PRESET):
-    folder, source = _profile(preset)
+def read_snapshot(root, data, alias, model=CHATR):
+    folder, source = _profile(model)
     if alias not in WORKFLOWS:
         raise ValueError(f"Unknown workflow: {alias}")
 

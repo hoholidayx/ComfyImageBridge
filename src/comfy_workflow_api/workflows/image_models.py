@@ -4,9 +4,7 @@ from . import h3_image
 from .h3_image import backend as h3
 from .qwen_uni import compiler, contract, sampling
 from .qwen_uni import seed_policy as qwen_seeds
-
-QWEN = 'qwen-image-2.1'
-
+from .qwen_uni.contract import CHATR, QWEN
 
 
 def edit_encoder_enabled(workflow, settings):
@@ -15,7 +13,8 @@ def edit_encoder_enabled(workflow, settings):
 
 
 def enabled_models(settings):
-    return (QWEN, h3_image.MODEL) if settings['h3_image']['enabled'] else (QWEN,)
+    models = (CHATR, QWEN) if contract.default_model(settings) == CHATR else (QWEN, CHATR)
+    return (*models, h3_image.MODEL) if settings['h3_image']['enabled'] else models
 
 
 def seed_policy(workflow):
@@ -25,7 +24,7 @@ def seed_policy(workflow):
 def prepare_request(workflow, request, settings, *, choose_seed=True, exclusions=()):
     if workflow == h3_image.MODEL:
         return h3.prepare(request, settings['h3_image'], choose_seed=choose_seed)
-    request = {**request, 'preset': contract.select_preset(request, contract.default_preset(settings))}
+    request = {'model': contract.default_model(settings), **request}
     effective = (qwen_seeds.prepare_request(request, workflow, exclude_seeds=exclusions)
                  if choose_seed else contract.normalize(request, workflow))
     if workflow == qwen_seeds.EDIT_WORKFLOW:

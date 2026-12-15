@@ -171,7 +171,7 @@ class OpenAIImagesTest(unittest.IsolatedAsyncioTestCase):
         async with AsyncClient(transport=ASGITransport(self.app()), base_url=BASE) as http:
             models = (await http.get(MODELS)).json()
             self.assertEqual(models['object'], 'list')
-            self.assertEqual([(model['id'], model['object']) for model in models['data']], [('qwen-image-2.1', 'model')])
+            self.assertEqual([(model['id'], model['object']) for model in models['data']], [('chatr-omni-90k', 'model'), ('qwen-image-2.1', 'model')])
             self.assertEqual((await http.get(MODELS, headers={'Host': 'untrusted.test'})).status_code, 421)
             self.assertEqual((await http.get(MODELS, headers={'Origin': 'null'})).status_code, 403)
             self.check_error(await http.post(GENERATE, json={'prompt': PROMPT}), 503, 'worker_unavailable')
@@ -181,18 +181,23 @@ class OpenAIImagesTest(unittest.IsolatedAsyncioTestCase):
         jpeg = image_bytes('JPEG', 'green')
         webp = image_bytes('WEBP', 'blue')
         async with self.serve() as (_, http):
-            for quality, steps, lora in ((None, 8, True), ('auto', 8, True), ('medium', 40, False),
-                                         ('high', 40, False), ('low', 6, True)):
-                with self.subTest(quality=quality):
+            for model, quality, steps, lora in (
+                    (None, None, 8, True), (None, 'auto', 8, True), (None, 'medium', 35, False),
+                    ('chatr-omni-90k', 'high', 35, False), ('chatr-omni-90k', 'low', 8, True),
+                    ('qwen-image-2.1', 'low', 6, True), ('qwen-image-2.1', 'auto', 40, False),
+                    ('qwen-image-2.1', 'high', 40, False)):
+                with self.subTest(model=model, quality=quality):
                     request = {'prompt': PROMPT, 'n': 1, 'response_format': 'b64_json', 'output_format': 'png',
                                'stream': False, 'partial_images': 0}
+                    if model is not None:
+                        request['model'] = model
                     if quality is not None:
                         request['quality'] = quality
                     response = await http.post(GENERATE, json=request, headers={'Authorization': 'Bearer local'})
                     self.check_image(response)
                     graph = self.backend.posts[-1]['prompt']
                     self.assertEqual(graph['458']['inputs']['steps'], steps)
-                    self.assertEqual(graph['458']['inputs']['cfg'], 1)
+                    self.assertEqual(graph['458']['inputs']['cfg'], 5 if steps == 35 else 1)
                     self.assertIs(graph['485']['inputs']['switch'], lora)
             response = await http.post(EDIT, data={'prompt': PROMPT, 'n': '1', 'stream': 'false', 'partial_images': '0'},
                                        files=[('image[]', ('first.png', png)), ('image', ('second.jpg', jpeg)),
@@ -237,7 +242,7 @@ class OpenAIImagesTest(unittest.IsolatedAsyncioTestCase):
         fields = dict(prompt=PROMPT, model=MODEL, size='64x96', quality='high')
         refs = [('image[]', ('a.png', ROBOT)), ('image[]', ('b.png', png))]
         async with self.serve() as (_, http):
-            self.assertEqual([m['id'] for m in (await http.get(MODELS)).json()['data']], ['qwen-image-2.1', MODEL])
+            self.assertEqual([m['id'] for m in (await http.get(MODELS)).json()['data']], ['chatr-omni-90k', 'qwen-image-2.1', MODEL])
             response = await http.post(EDIT, data=fields, files=refs, headers=headers)
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(base64.b64decode(response.json()['data'][0]['b64_json']), png)

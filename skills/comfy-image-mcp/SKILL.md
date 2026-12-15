@@ -1,6 +1,6 @@
 ---
 name: comfy-image-mcp
-description: 用 ComfyImageBridge MCP 的 Qwen UNI（默认 ChatR 90K）或 MiniMax H3 Image 文生图、按参考图编辑、生成 2K PNG，或在超时和断线后按任务 ID 续查、取图。
+description: 用 ComfyImageBridge MCP 的 ChatR Omni 90K、原版 Qwen Image 2.1 UNI 或 MiniMax H3 Image 文生图、按参考图编辑、生成 2K PNG，或在超时和断线后按任务 ID 续查、取图。
 ---
 
 # ComfyImageBridge 生图
@@ -9,18 +9,19 @@ description: 用 ComfyImageBridge MCP 的 Qwen UNI（默认 ChatR 90K）或 Mini
 
 在宿主已配置的 MCP 连接上调用 `tools/list`，查找 `image_generate`、`image_submit`、`image_status` 和 `image_result`。宿主可能为工具名添加服务前缀。HTTP 与 Ubuntu stdio 连接到同一部署时共用任务 ID。
 
-从实际提交工具的 `inputSchema.properties.model.enum` 确认模型。按下表读取所选工作流的说明，再组织请求。用户指定的模型未列出时，告知当前可用模型，让用户决定是否换用。
+Pi 中工具名前缀通常为 `mcp__comfybridge__`。先核对两个提交工具的 `inputSchema.properties.model.enum` 和 `preset.enum`。新版按下表选模型。旧版映射见下文。用户指定的组合不可用时，说明限制，不擅自更换模型。
 
 | 用户要做什么 | 模型与说明 |
 | --- | --- |
-| 用 ChatR 90K、Qwen UNI 出图或编辑，或未指定模型 | 默认 `qwen-image-2.1`。见 [Qwen UNI 的档位、画布与参考图](references/qwen-uni.md)。 |
+| ChatR 90K 或未指定模型 | `chatr-omni-90k`，未指定时可跟随服务端默认值。见[采样和参考图说明](references/qwen-uni.md)。 |
+| 原版 Qwen UNI | `qwen-image-2.1`。见[采样和参考图说明](references/qwen-uni.md)。 |
 | 用 MiniMax H3 生成或编辑静态图片 | 显式传 `minimax-h3-image`。见 [H3 Image 的参考图预算、2K 画布与实测速度](references/h3-image.md)。 |
 | 用 H3 Omni 生成视频 | 通过已配置独立 Bearer 凭据的宿主调用原生 `/api/v1/jobs`。见 [视频接口与素材要求](https://github.com/hoholidayx/ComfyImageBridge/blob/main/docs/native-jobs.md)。 |
 
 ## 选择档位
 
-- 查看两个提交工具的 `inputSchema.properties.preset.enum`。常规 Qwen 请求省略 `preset`，让服务端选择部署默认档。当前 Windows 默认用 ChatR 90K 8 步。用户点名 ChatR 时显式传 `preset="chatr"`，模型名仍为 `qwen-image-2.1`。工具未列出该档位时先报告不支持。
-- 仅在用户明确要原版时用 `fast` 或 `quality`。这两个值会切换回原版 UNI。H3 Image 不支持 `chatr`，省略档位时用 H3 自己的默认值。
+- 查看两个提交工具的 `model` 和 `preset` 枚举。新版按模型选档。ChatR 的 `fast` 为 8 步 Turbo，`quality` 为 35 步非加速。原版 UNI 的 `fast` 为 6 步，`quality` 为 40 步。省略档位时 ChatR 走 fast，原版与 H3 Image 走 quality。
+- 若模型列表没有 `chatr-omni-90k`，但列出 `qwen-image-2.1` 且档位仍有 `chatr`，使用旧版契约。ChatR 8 步传 `model="qwen-image-2.1", preset="chatr"`。原版 UNI 显式传 `fast` 或 `quality`，原版未指定档位时传 `quality`。旧版不支持 ChatR 35 步，切勿用原版代替。
 - 重试保留原 ID、模型、参数和附件顺序。原请求省略的档位继续省略，服务会沿用已受理的档位。改模型或改档位需要新任务。
 
 ## 准备与提交

@@ -1,5 +1,10 @@
 # 变更记录
 
+## 0.18.0 · ChatR 和原版 UNI 分开选模型
+
+- 文生图与编辑都支持 `chatr-omni-90k` 的 8 步 Turbo 和 35 步非加速版，以及 `qwen-image-2.1` 的 6 步 Pruna 和 40 步原版。MCP、OpenAI Images、SDK 和 CLI 共用模型映射。
+- 移除 `chatr` 档位。新安装默认使用 ChatR fast，显式指定原版时默认使用原版 quality。旧任务保留受理时的执行方式。[调用及配置迁移](docs/configuration.md#升级和回退)
+
 ## 0.17.0 · 任务进度查询
 
 - 图片与配音 MCP、原生视频单任务回执新增 `status_detail`，包括阶段、队列范围、实测进度、耗时和可用的剩余时间区间。共享 worker 接收 ComfyUI 事件，CPU 配音独立观测。更新宿主示例和两份 Skill。[字段与估时策略](docs/task-status.md)

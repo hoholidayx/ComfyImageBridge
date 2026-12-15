@@ -13,8 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ...backend import ExternalGpuBusy
 from ...workflows import h3_image
-from ...workflows.image_models import QWEN
-from ...contract import DEFAULT_PRESET, MAX_PROMPT_LENGTH
+from ...contract import CHATR, MAX_PROMPT_LENGTH
 from ...workflows.image_jobs import ACTIVE
 from ...workflows.image_jobs.request import (
     ImageJobError, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, MAX_IMAGE_TOTAL_BYTES,
@@ -31,7 +30,7 @@ MAX_HTTP_BODY = 48 * 1024**2
 UUID_PATTERN = r'^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
 _POLL_SECONDS = 0.5
 SERVER_INSTRUCTIONS = (
-    'Use image_generate to submit and wait for one image (default Qwen UNI) or edit in a single call. '
+    'Use image_generate to submit and wait for one image (ChatR Omni 90K or original Qwen UNI) or edit in a single call. '
     'Use image_submit, image_status and image_result for background work or to resume after a wait timeout. '
     'Keep the host-generated request_id for submission retries. It is also the task_id. '
     'Status tools include status_detail with measured phase progress, separate phase and result-ready ETA ranges, '
@@ -48,10 +47,11 @@ class _Arguments(BaseModel):
 class _SubmitArguments(_Arguments):
     request_id: str = Field(pattern=UUID_PATTERN, description='Stable UUID assigned by the host.')
     prompt: str = Field(min_length=1, max_length=MAX_PROMPT_LENGTH)
-    model: str = Field(default=QWEN, description='Image model ID. Defaults to Qwen UNI.')
-    preset: Literal['chatr', 'fast', 'quality'] = Field(
-        default=DEFAULT_PRESET,
-        description='Omit for the configured UNI default or H3 quality. UNI chatr: 8 steps. Original UNI fast: 6, quality: 40. Omit on replay.',
+    model: str = Field(default=CHATR, description='Choose chatr-omni-90k for ChatR or qwen-image-2.1 for original UNI.')
+    preset: Literal['fast', 'quality'] = Field(
+        default='fast',
+        description='ChatR fast (default) 8 steps, quality 35. Original UNI fast 6, quality (default) 40. '
+                    'H3 defaults to quality. Omit to replay the original preset.',
     )
     size: str = Field(default='auto', max_length=16, description='auto, WxH or a supported aspect ratio.')
     seed: str | None = Field(default=None, pattern=r'^[0-9]{1,20}$', description='Optional uint64 decimal text. Qwen edits select a fresh seed. H3 uses the supplied seed or selects one per task.')
@@ -93,7 +93,8 @@ def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None):
             raise ImageJobError('invalid_request', str(exc)) from exc
         return jobs.submit(request.request_id, request.prompt,
                            request.preset if 'preset' in request.model_fields_set else None,
-                           request.size, request.seed, images, model=request.model)
+                           request.size, request.seed, images,
+                           model=request.model if 'model' in request.model_fields_set else None)
 
     async def accept(request):
         while True:
@@ -153,7 +154,7 @@ def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None):
                 return _error(exc.code, str(exc), job=job)
 
     models = jobs.models
-    submit_description = 'Submit one image. Omit model for Qwen UNI. Use ordered reference PNGs to edit.'
+    submit_description = f'Submit one image. Default model is {models[0]}. Use ordered reference PNGs to edit.'
     instructions = SERVER_INSTRUCTIONS
     if h3_image.MODEL in models:
         limit = jobs.api.settings['h3_image']['max_images']
@@ -166,7 +167,7 @@ def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None):
         schema = arguments.model_json_schema()
         # A single schema covers models with different defaults. Let the queue resolve omission.
         schema['properties']['preset'].pop('default', None)
-        schema['properties']['model']['enum'] = list(models)
+        schema['properties']['model'].update(enum=list(models), default=models[0])
         schema['properties']['images']['maxItems'] = jobs.max_images
         return schema
 
@@ -207,6 +208,8 @@ def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None):
         except (ImageJobError, TTSError) as exc:
             return _error(exc.code, str(exc))
         except ValidationError:
+            if params.name in ('image_submit', 'image_generate') and (params.arguments or {}).get('preset') == 'chatr':
+                return _error('invalid_request', f'Use model={CHATR} with preset=fast for ChatR Turbo or quality for 35 steps')
             return _error('invalid_request', 'Arguments do not match the tool schema')
 
     return Server(name, version=VERSION, instructions=instructions,

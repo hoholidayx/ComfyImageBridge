@@ -121,7 +121,7 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(probe.returncode, 0, (self.root/'stderr.log').read_text())
             self.assertEqual(json.loads(output), {
                 'tools': sorted(TOOLS), 'unknown_task': 'task_not_found',
-                'models': ['qwen-image-2.1'], 'presets': ['chatr', 'fast', 'quality'],
+                'models': ['chatr-omni-90k', 'qwen-image-2.1'], 'presets': ['fast', 'quality'],
             })
         self.assertFalse(self.control.state_file.exists())
 

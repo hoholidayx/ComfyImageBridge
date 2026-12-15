@@ -23,7 +23,8 @@ async def image_test(args):
         print('MCP: ' + ', '.join(t.name for t in listing.tools), flush=True)
         resp = await client.call_tool('image_submit', {'request_id': task, 'prompt':
               ('Make the geometric robot orange' if inputs else 'A red cube and blue circle on a plain white background'),
-              'size': '512x512', 'seed':'37', 'images':inputs, **({'preset':args.preset} if args.preset else {})})
+              'size': '512x512', 'seed':'37', 'images':inputs,
+              **({'model':args.model} if args.model else {}), **({'preset':args.preset} if args.preset else {})})
         if resp.is_error:
             raise RuntimeError(resp.structured_content)
         print(json.dumps(resp.structured_content), flush=True)
@@ -91,7 +92,8 @@ if __name__ == '__main__':
     p.add_argument('--url',default='http://127.0.0.1:8787')
     p.add_argument('--output-dir',type=Path,required=True)
     modes=p.add_mutually_exclusive_group()
-    p.add_argument('--preset',choices=('chatr','fast','quality'))
+    p.add_argument('--model',choices=('chatr-omni-90k','qwen-image-2.1'))
+    p.add_argument('--preset',choices=('fast','quality'))
     modes.add_argument('--edit',type=Path,nargs='+')
     modes.add_argument('--video',type=Path)
     p.add_argument('--token',type=Path)

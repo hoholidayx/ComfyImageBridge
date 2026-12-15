@@ -24,7 +24,8 @@ def offline_server():
     width, height = struct.unpack(">II", png[16:24])
 
     @server.tool(structured_output=True)
-    def image_submit(request_id: str, prompt: str, images: list[str]) -> dict[str, str]:
+    def image_submit(request_id: str, prompt: str, images: list[str],
+                     model: str | None = None, preset: str | None = None) -> dict[str, str]:
         return {"task_id": request_id, "state": "pending"}
 
     @server.tool(structured_output=True)
@@ -95,6 +96,7 @@ async def run(args):
         async with Client(endpoint) as client:
             submitted = await call(client, "image_submit", {
                 "request_id": request_id, "prompt": args.prompt, "images": images,
+                **{k: v for k, v in (("model", args.model), ("preset", args.preset)) if v is not None},
             })
             task_id = str(UUID(submitted.structured_content["task_id"]))
         print(f"task_id={task_id}", file=sys.stderr)
@@ -123,6 +125,8 @@ def main():
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--conversation", default="synthetic-example")
     parser.add_argument("--prompt", default="A robot made of colorful geometric blocks")
+    parser.add_argument("--model", help="Image model ID advertised by the Bridge")
+    parser.add_argument("--preset", choices=("fast", "quality"))
     parser.add_argument("--image", type=Path, action="append", default=[])
     identity = parser.add_mutually_exclusive_group()
     identity.add_argument("--request-id", type=lambda value: str(UUID(value)))

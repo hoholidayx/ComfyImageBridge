@@ -52,7 +52,7 @@ Windows 发行包在 app 目录用独立环境运行 `python -B -m unittest disc
 ## 发布步骤
 
 1. 从目标 Comfy 主机检出固定提交并按[部署步骤](native-jobs.md)构建。保持 Python 3.12 和独立 uv 环境。SDK 基础安装使用标准库，MCP 依赖放在 `mcp` 可选组。
-2. 更新公共包版本和必要文档，运行根检查脚本与 `git diff --check`。获准实机验收时，Qwen 通过 MCP 跑默认 ChatR 和原版两档文生图和编辑，H3 通过原生 API 核对本次涉及的尺寸、素材接线和 MP4。记录实际部署版本和验收结果。[MCP 验收](mcp.md#独立验收) · [H3 部署与验收](native-jobs.md#在目标-comfy-主机部署) · [实机验收记录](mcp-rollout.md)
+2. 更新公共包版本和必要文档，运行根检查脚本与 `git diff --check`。获准实机验收时，Qwen 通过 MCP 分别跑 ChatR 和原版各自的 fast、quality 文生图和编辑，H3 通过原生 API 核对本次涉及的尺寸、素材接线和 MP4。记录实际部署版本和验收结果。[MCP 验收](mcp.md#独立验收) · [H3 部署与验收](native-jobs.md#在目标-comfy-主机部署) · [实机验收记录](mcp-rollout.md)
 3. 发布前核对内容只包含源码、文档和合成示例，排除用户实际配置、图片、任务、模型及密钥。
 
 工作流修改通过显式同步产生新快照；同步前先从 ComfyUI 保存工作流，再在测试环境校验新拓扑与采样通路。分发前去掉用户默认提示词和参考图名，并更新内容 hash。更换拓扑不能只复制旧 allowlist。

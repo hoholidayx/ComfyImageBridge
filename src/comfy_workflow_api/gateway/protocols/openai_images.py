@@ -18,8 +18,7 @@ from starlette.routing import Route
 from ...backend import ExternalGpuBusy
 from ...task_diagnostics import THERMAL_STOP
 from ...workflows import h3_image
-from ...workflows.image_models import QWEN
-from ...contract import MAX_PROMPT_LENGTH
+from ...contract import CHATR, QWEN, MAX_PROMPT_LENGTH
 from ...workflows.image_jobs import ACTIVE
 from ...workflows.image_jobs.request import (
     ImageJobError, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, MAX_IMAGE_TOTAL_BYTES,
@@ -27,7 +26,7 @@ from ...workflows.image_jobs.request import (
 from ...media_input import MediaLimitError, normalize_reference
 
 
-MODEL_ID = QWEN
+MODEL_ID = CHATR
 MAX_EDIT_BODY = 48 * 1024**2
 MAX_GENERATION_BODY = 128 * 1024
 _IDEMPOTENCY_KEY = re.compile(r'[A-Za-z0-9._-]{1,128}')
@@ -94,7 +93,7 @@ def _parameters(fields):
         raise _ImagesError(400, 'invalid_request', error['msg'], param) from exc
     if params.stream:
         raise _ImagesError(400, 'invalid_request', 'Only stream=false is supported', 'stream')
-    if params.model not in (MODEL_ID, h3_image.MODEL):
+    if params.model not in (MODEL_ID, QWEN, h3_image.MODEL):
         raise _ImagesError(404, 'model_not_found', 'Unknown image model', 'model')
     return params
 
@@ -200,7 +199,7 @@ def _admit(jobs, task_id, key, params, images):
                    'source_sha256': [hashlib.sha256(image).hexdigest() for image in images]}
     preset = {'auto': None, 'low': 'fast', 'medium': 'quality', 'high': 'quality'}[params.quality]
     return jobs.submit(task_id, params.prompt, preset, params.size, images=_normalize_images(images),
-                       model=params.model, idempotency_context=context)
+                       model=params.model if 'model' in params.model_fields_set else None, idempotency_context=context)
 
 
 def _completed_response(jobs, task_id):

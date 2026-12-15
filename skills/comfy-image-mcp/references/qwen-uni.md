@@ -1,15 +1,15 @@
-# Qwen UNI 图片工作流
+# ChatR 90K 和原版 Qwen UNI
 
-`model="qwen-image-2.1"`，省略模型也会选择 Qwen。文生图和参考图编辑使用同一组档位。默认请求不传 `preset`，这样运维切回原版后也会跟随部署设置。
+文生图与编辑用同一张表。新安装省略两项时使用 ChatR fast。要固定模型就显式传 `model`。
 
-| `preset` | 工作流执行方式 |
-| --- | --- |
-| 省略 | 使用部署默认值，当前为 ChatR 90K |
-| `chatr` | 固定 ChatR 90K，8 步 Turbo LoRA 1.0，ModelSamplingFlux |
-| `quality` | 原版 UNI，40 步，关闭加速 LoRA |
-| `fast` | 原版 UNI，6 步，启用 Pruna 加速 LoRA |
+| `model` | `preset` | 实际执行 |
+| --- | --- | --- |
+| `chatr-omni-90k` | `fast` 或省略 | 90K + Turbo LoRA 1.0，8 步，CFG 1 |
+| `chatr-omni-90k` | `quality` | 90K，关闭 Turbo，35 步，CFG 5 |
+| `qwen-image-2.1` | `fast` | 原版 UNI + Pruna LoRA，6 步，CFG 1 |
+| `qwen-image-2.1` | `quality` 或省略 | 原版 UNI，关闭加速，40 步，CFG 1 |
 
-三个档位均使用原生 KSampler、Euler/simple、CFG 1 和 denoise 1。MCP 不传 steps、cfg、negative_prompt 或权重文件名。编辑时只传有序参考图，不需要切换模型名或手动启用 MIOpen。
+四种组合都使用原生 KSampler、Euler/simple 和 denoise 1。MCP 不传 steps、cfg、negative_prompt 或权重文件名。用户要 ChatR 多步版时，传 `"model":"chatr-omni-90k","preset":"quality"`。旧服务只列出 `chatr` 档位时没有 ChatR 35 步版。新任务可以从 `image_status` 的 `status_detail.context` 核对模型和档位。
 
 ## 参考图与 2K 输出
 

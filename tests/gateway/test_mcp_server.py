@@ -41,7 +41,7 @@ def png_bytes(color):
 
 
 class FakeImageJobs:
-    models = ('qwen-image-2.1',)
+    models = ('chatr-omni-90k', 'qwen-image-2.1')
     max_images = 10
     def __init__(self):
         self.received = []
@@ -112,7 +112,9 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(set(tools), {'image_submit', 'image_status', 'image_result', 'image_generate'})
             submit_schema = tools['image_submit'].input_schema
             self.assertNotIn('n', submit_schema['properties'])
-            self.assertEqual(set(submit_schema['properties']['preset']['enum']), {'chatr', 'fast', 'quality'})
+            self.assertEqual(submit_schema['properties']['model']['enum'], list(self.jobs.models))
+            self.assertEqual(submit_schema['properties']['model']['default'], 'chatr-omni-90k')
+            self.assertEqual(set(submit_schema['properties']['preset']['enum']), {'fast', 'quality'})
             self.assertNotIn('preset', submit_schema['required'])
             self.assertNotIn('default', submit_schema['properties']['preset'])
             self.assertFalse(submit_schema['additionalProperties'])
@@ -138,10 +140,10 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.content[0].mime_type, 'image/png')
             self.assertEqual(base64.b64decode(result.content[0].data), self.jobs.png)
 
-    async def test_chatr_and_omission_reach_queue_without_client_defaults(self):
+    async def test_both_tiers_and_omission_reach_queue_without_client_defaults(self):
         async with self.client() as client:
             for name in ('image_generate', 'image_submit'):
-                for preset in (None, 'chatr'):
+                for preset in (None, 'fast', 'quality'):
                     args = {'request_id': str(uuid4()), 'prompt': 'A red circle'}
                     if preset:
                         args['preset'] = preset
@@ -152,12 +154,14 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_arguments_and_backend_error_are_structured(self):
         async with self.client() as client:
             arguments = {'request_id': str(uuid4()), 'prompt': 'Geometric shapes'}
-            for bad in ({'n': 4}, {'images': ['%%%']}, {'seed': 42},
+            for bad in ({'preset': 'chatr'}, {'n': 4}, {'images': ['%%%']}, {'seed': 42},
                         {'images': [base64.b64encode(b'not a PNG').decode('ascii')]},
                         {'images': [base64.b64encode(png_bytes('black')[:32]).decode('ascii')]}):
                 result = await client.call_tool('image_submit', arguments | bad)
                 self.assertTrue(result.is_error)
                 self.assertEqual(result.structured_content['error_code'], 'invalid_request')
+                if bad.get('preset') == 'chatr':
+                    self.assertIn('chatr-omni-90k', result.structured_content['message'])
             self.jobs.error = ImageJobError('backend_unavailable', 'ComfyUI is unavailable')
             result = await client.call_tool('image_submit', arguments)
             self.assertTrue(result.is_error)
@@ -299,6 +303,40 @@ class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(backend.uploads, [ROBOT, PALETTE])
                 self.assertEqual(len(backend.posts), 2)
 
+    async def test_qwen_models_dispatch_both_tiers_for_text_and_reference_images(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for directory in ('config', 'workflows'):
+            shutil.copytree(ROOT/directory, root/directory)
+        backend = FakeComfyUI()
+        api = WorkflowAPI(root, client=backend)
+        api.settings['poll_interval'] = 0
+        jobs = ImageJobs(api, readiness=lambda: True)
+        app = create_mcp_app(jobs, name='model-routing', worker_ready=lambda: True,
+                             hosts=['127.0.0.1:*'], origins=[])
+        base = 'http://127.0.0.1:8787'
+        async with app.router.lifespan_context(app), AsyncClient(transport=ASGITransport(app), base_url=base) as http:
+            async with Client(streamable_http_client(f'{base}/mcp', http_client=http)) as client:
+                for model, preset, steps, cfg in (
+                        ('chatr-omni-90k', 'fast', 8, 1), ('chatr-omni-90k', 'quality', 35, 5),
+                        ('qwen-image-2.1', 'fast', 6, 1), ('qwen-image-2.1', 'quality', 40, 1)):
+                    for images in ([], [base64.b64encode(ROBOT).decode('ascii')]):
+                        args = {'request_id': str(uuid4()), 'prompt': 'A blue circle', 'model': model,
+                                'preset': preset, 'images': images}
+                        response = await client.call_tool('image_submit', args)
+                        self.assertFalse(response.is_error)
+                        self.assertTrue(jobs.tick())
+                        graph = backend.posts[-1]['prompt']
+                        sampler = graph['458']['inputs']
+                        self.assertEqual((sampler['steps'], sampler['cfg']), (steps, cfg))
+                        self.assertEqual('step90000' in graph['451']['inputs']['unet_name'], model == 'chatr-omni-90k')
+                        self.assertIs(graph['485']['inputs']['switch'], preset == 'fast')
+                        self.assertEqual('input_1' in graph, bool(images))
+                        backend.complete()
+                        self.assertTrue(jobs.tick())
+                        result = await client.call_tool('image_result', {'task_id': args['request_id']})
+                        self.assertEqual((result.structured_content['model'], result.structured_content['preset']),
+                                         (model, preset))
+
     async def test_synchronous_timeout_and_edit_reuse_the_durable_async_queue(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         for directory in ('config', 'workflows'):
@@ -349,6 +387,8 @@ class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
                 result = edited.result()
                 self.assertFalse(result.is_error)
                 self.assertEqual(result.structured_content['task_id'], edit['request_id'])
+                self.assertEqual((result.structured_content['model'], result.structured_content['preset']),
+                                 ('chatr-omni-90k', 'fast'))
                 self.assertEqual(result.content[0].mime_type, 'image/png')
                 self.assertEqual(base64.b64decode(result.content[0].data), ROBOT)
         self.assertEqual(backend.uploads, [ROBOT, PALETTE])
