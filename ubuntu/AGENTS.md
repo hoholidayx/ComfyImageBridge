@@ -20,7 +20,7 @@
 
 ## MiniMax H3 Image 工作流
 
-- `workflows/h3_image/` 维护静态图片执行图、参考图编码预算和派发前的节点检查。`minimax-h3-image` 走 OpenAI Images、HTTP MCP 和 stdio 的共享任务队列。两个档位都采用 6 步 Euler/simple、CFG 1。
+- `workflows/h3_image/` 维护静态图片执行图、参考图编码预算和派发前的节点检查。`minimax-h3-image` 走 HTTP MCP 和 stdio 的共享任务队列。两个档位都采用 6 步 Euler/simple、CFG 1。
 - 目标机通过 `h3_image.max_images` 和编码像素预算限定日常编辑。调整上限时对照同一硬件、画布、参考图规模和单张端到端耗时。当前正式机的配置见[实机验收记录](../docs/mcp-rollout.md)。
 
 ## Qwen uni 工作流

@@ -37,10 +37,6 @@ default_model = "chatr-omni-90k"
 # Enable only after installing the scoped encoding node.
 scoped_edit_miopen = false
 
-[openai_images]
-enabled = true
-wait_timeout_seconds = 120
-
 [retention]
 # Existing host owns output cleanup. Bridge's result DB is bounded by max_tasks.
 auto_cleanup = false

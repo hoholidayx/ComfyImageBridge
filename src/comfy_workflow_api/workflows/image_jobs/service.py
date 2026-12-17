@@ -151,7 +151,7 @@ class ImageJobs:
                                                     include_peer=self.api.settings.get('omni', {}).get('enabled', False))
         return result
 
-    def result(self, task_id, *, include_created=False):
+    def result(self, task_id):
         row = self.store.result(canonical_task_id(task_id))
         if row is None:
             raise ImageJobError('task_not_found', 'Image task was not found')
@@ -169,8 +169,6 @@ class ImageJobs:
         except (KeyError, TypeError, ValueError) as exc:
             self.store.invalidate_result(task_id)
             raise ImageJobError('output_invalid', 'Stored image failed verification') from exc
-        if include_created:
-            metadata['created'] = int(row['ended'])
         return metadata, row['png']
 
     def _before_prompt(self, task_id, backend_id, prompt_id):

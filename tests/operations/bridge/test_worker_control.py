@@ -64,6 +64,6 @@ class WorkerOwnershipTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'deployment_mismatch'):
             self.control._start()
 
-    def test_http_listener_and_images_route_settings_can_change_independently(self):
-        self.control.config.write_text('data_dir="data"\n[mcp]\nport=23456\n[openai_images]\nenabled=true\n')
+    def test_http_listener_can_change_independently(self):
+        self.control.config.write_text('data_dir="data"\n[mcp]\nport=23456\n')
         self.assertTrue(module.WorkerControl(self.root).ready())

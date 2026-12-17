@@ -34,9 +34,7 @@ def build(root):
             runner.progress_feed = feed
     tick = partial(dispatch_tick, images, native)
     run = partial(images.run, worker_lifespan=feed.running, tick=tick)
-    opt = settings['openai_images']
-    return create_app(images, host=host, port=port, run_worker=run, native_jobs=native,
-                      clients=clients, openai_images_wait=opt['wait_timeout_seconds'] if opt['enabled'] else None)
+    return create_app(images, host=host, port=port, run_worker=run, native_jobs=native, clients=clients)
 
 
 def create_managed_app(root, base_url, *, host, port):

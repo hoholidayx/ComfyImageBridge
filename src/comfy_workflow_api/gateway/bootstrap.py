@@ -19,10 +19,8 @@ def create_managed_app(root, base_url, *, host, port):
         raise ValueError('The HTTP frontend and its shared worker require the same configured ComfyUI URL')
     native = native_queue(api)
     clients = gateway_clients(root, api.settings) if native is not None else None
-    images = api.settings['openai_images']
     return create_app(image_queue(api), host=host, port=port, shared_worker=WorkerControl(root, api.settings),
-                      native_jobs=native, clients=clients, tts=create_lane(api),
-                      openai_images_wait=images['wait_timeout_seconds'] if images['enabled'] else None)
+                      native_jobs=native, clients=clients, tts=create_lane(api))
 
 
 async def serve_stdio(root, base_url):

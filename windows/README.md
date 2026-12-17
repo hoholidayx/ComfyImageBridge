@@ -47,11 +47,14 @@ E:\ComfyBridge\.venv\Scripts\python.exe -B -m unittest discover -s . -p "test_*.
 | 调用方 | 接口 |
 | --- | --- |
 | 图片工具 | MCP `/mcp`：`image_generate` 或 `image_submit` → `image_status` → `image_result`；通过 `images` 提交参考图。 |
-| OpenAI Images 兼容接入 | 配置 `openai_images.enabled = true` 后使用 `/v1/`。本次真实烟测通过 MCP，不代表已验证每一种客户端。 |
 | H3 Omni 视频 | [原生任务 API](../docs/native-jobs.md)：Bearer + Idempotency-Key 提交 `POST /api/v1/jobs`，在 `GET /api/v1/jobs/<id>` 查状态，完成后从 `.../result` 取 MP4。**不通过图片 MCP 工具**。 |
 | Mac / LAN | 直接访问 `http://<Windows-LAN-IP>:8787/mcp`，用启动脚本打印的地址。Bridge 不改 Windows 防火墙；若系统防火墙拦截，检查可信局域网网络配置。 |
 
 原生视频凭据仅放在获准客户端，**不要**抄到文档或聊天。图像/视频 MCP 返回任务应从对应接口取回；`data` 下原始回执不是客户端 API。开启多图或其它模型前另做验证。
+
+### 从 0.18.x 升级
+
+升级前把图片客户端切换到 `/mcp`，用 `tools/list` 获取模型。确认两个任务库与 ComfyUI 队列空闲。旧版先将 `[openai_images]` 的 `enabled` 设为 `false`，仅重启 Bridge，验证图片工具能提交、重新连接、续查和取图。升级到 0.19.0 后从私有配置移除整个旧表，保留 `[mcp]`、`[gateway.client_tokens]` 及模型配置。使用同一数据目录，已有任务继续按原 ID 查询。验证健康检查、视频接口认证和 MCP 回图。回退时排空并停止 Bridge，恢复上一版 app 及对应配置，再启动 Bridge。
 
 ## UNI 模型切换
 

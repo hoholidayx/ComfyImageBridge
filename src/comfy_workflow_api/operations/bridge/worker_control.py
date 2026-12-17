@@ -49,7 +49,7 @@ class WorkerControl:
         self.command = [str(self.root/'.venv/bin/python'), '-m', 'comfy_workflow_api.gateway.worker',
                         '--root', str(self.root), '--config', str(self.config)]
         # The listener and synchronous HTTP route settings belong to the frontend.
-        worker_settings = {key: value for key, value in settings.items() if key not in ('mcp', 'openai_images', 'tts')}
+        worker_settings = {key: value for key, value in settings.items() if key not in ('mcp', 'tts')}
         # A broken/changed optional speech config must not take healthy GPU protocols offline.
         raw_tts = json.dumps(settings.get('tts'), sort_keys=True, default=str).encode()
         self.tts_hash = hashlib.sha256(raw_tts).hexdigest()

@@ -1,6 +1,6 @@
 # MCP 部署与接入
 
-Streamable HTTP 的 `/mcp` 与 Ubuntu 原生 stdio 提供同一组生图工具，可选择 Qwen UNI 和实例启用的 MiniMax H3 Image，支持单次调用等待出图、后台提交和有序参考图编辑。使用 OpenAI SDK 可连接启用后的 `/v1`，所有生图入口共用同一个队列。[OpenAI Images 接入](openai-images.md)
+Streamable HTTP 的 `/mcp` 与 Ubuntu 原生 stdio 提供同一组生图工具，可选择 Qwen UNI 和实例启用的 MiniMax H3 Image，支持单次调用等待出图、后台提交和有序参考图编辑。两个 MCP 传输共用图片队列。模型和档位从 `tools/list` 中的提交工具获取。
 
 H3 Omni 视频使用同一 Bridge 的 `/api/v1/jobs`。调用方需要独立的 Bearer 凭据，提交时保存 `Idempotency-Key`，断线后按原任务 ID 或 `request_key` 续查。图片、音频、视频参考的可用范围取决于该实例的版本与配置。[H3 原生任务接口](native-jobs.md)
 
@@ -12,7 +12,9 @@ H3 Omni 视频使用同一 Bridge 的 `/api/v1/jobs`。调用方需要独立的 
 
 ## Pi 客户端
 
-把仓库 `skills/comfy-image-mcp/` 连同 `references/` 安装到 Pi 用户目录 `~/.pi/agent/skills/comfy-image-mcp/`。将以下条目合并到 `~/.pi/agent/mcp.json` 的 `mcpServers`，用正式服务地址替换示例地址。保留其他服务的配置。超时留出超过 `image_generate` 最长等待 120 秒的传输余量。
+使用 pi-image-generation 时，配置 `mcpServers.comfybridge.url` 指向 `/mcp`。扩展把 Pi 的 `image_generate` 和 `image_edit` 转成 `image_submit`、`image_status`、`image_result`。编辑按顺序上传 PNG。直连其他供应商的 Images 接口由 Pi 扩展单独配置。
+
+直接使用 Pi 原生 MCP 工具时，把仓库 `skills/comfy-image-mcp/` 连同 `references/` 安装到 Pi 用户目录 `~/.pi/agent/skills/comfy-image-mcp/`。将以下条目合并到 `~/.pi/agent/mcp.json` 的 `mcpServers`，用正式服务地址替换示例地址。保留其他服务的配置。超时留出超过 `image_generate` 最长等待 120 秒的传输余量。
 
 ```json
 {
@@ -92,7 +94,7 @@ stdio 输入每行是一条 UTF-8 JSON-RPC 消息，最大 48 MiB。超限会关
 - `image_submit` 和 `image_generate` 的 `model` 枚举列出已启用的模型，`default` 给出部署默认值。默认 `chatr-omni-90k`。指定 `qwen-image-2.1` 固定使用原版 UNI。`minimax-h3-image` 仍需单独启用并显式指定，默认 `quality`，两个档位均为 6 步。
 - `prompt` 最多 8000 字符。`preset` 只接受 `fast`、`quality`。ChatR 为 8 步 Turbo（默认）和 35 步无加速 CFG 5。原版为 6 步 Pruna 和 40 步无加速 CFG 1（默认）。新任务可从 `status_detail.context` 和图片结果回执确认实际模型和档位。[模型和档位](configuration.md#uni-模型和档位)
 - `size=auto` 时，文生图使用 1024×1024，Qwen 编辑跟随首图经编码后的尺寸。H3 编辑跟随首图，长边上限 2048，宽高按 32 对齐。也支持 `宽x高`，每边为 64 至 2048 且为 32 的倍数，以及比例 `1:1`、`2:3`、`3:2`、`3:4`、`4:3`、`9:16`、`16:9`、`21:9`。
-- 省略 `images` 或传空数组即文生图。编辑接收有序的 PNG Base64 字符串。Qwen 上限 10 张。H3 默认上限 2 张，部署可按实测设至 16 张，实际张数和编码像素预算均须满足。每张最多 20 MiB、每边最多 8192 像素、面积最多 3200 万像素。Base64 解码后的 PNG 文件合计最多 32 MiB，HTTP 请求体上限 48 MiB。参考图由框架发送原始字节。Qwen 用 `<image1>`、`<image2>`，H3 用 `<Picture 1>`、`<Picture 2>` 指代相应位置。[H3 编码预算](openai-images.md#h3-image-参考图预算)
+- 省略 `images` 或传空数组即文生图。编辑接收有序的 PNG Base64 字符串。Qwen 上限 10 张。H3 默认上限 2 张，部署可按实测设至 16 张，实际张数和编码像素预算均须满足。每张最多 20 MiB、每边最多 8192 像素、面积最多 3200 万像素。Base64 解码后的 PNG 文件合计最多 32 MiB，HTTP 请求体上限 48 MiB。参考图由框架发送原始字节。Qwen 用 `<image1>`、`<image2>`，H3 用 `<Picture 1>`、`<Picture 2>` 指代相应位置。[H3 编码预算](#h3-image-参考图预算)
 - `seed` 和 `seed_used` 使用无符号 64 位整数的十进制字符串。H3 文生图和编辑都采用显式 seed，省略时在受理新任务时随机一次，重试或重连沿用已保存值。Qwen 文生图保留显式 seed，省略时默认 `0`。每个新 UNI 编辑由公共运行时强制选择随机 seed；合法显式 seed 仍会校验，但不会用于执行。MCP 继续通过 SHA-256 来源索引排除参考图的已知生成 seed。原请求 ID 的重放、状态和结果查询不会重抽 seed，`seed_used` 始终是实际执行值。
 
 任务状态为 `pending`、`submitting`、`queued`、`running`、`completed`、`failed`、`submission_uncertain` 或 `expired`。`completed` 时取图。提交应答丢失或已提交任务的后端状态无法查证时，进入 `submission_uncertain`，框架使用原任务 ID 续查。服务在 `wait_timeout` 窗口内自动查证，超时后保留待诊断状态并释放队列名额，框架可停止轮询。已结束任务按 `retention.max_tasks` 保留，过期任务的请求 ID 仍用于防止重提。
@@ -108,6 +110,12 @@ ComfyUI 已完成但取图暂时失败时，服务在 `wait_timeout` 内重试�
 状态工具在 `tools/list` 公布 `outputSchema`。例如 `phase=sampling`、`progress.current=12`、`progress.total=40` 表示采样已走到第 12 步。回答“何时能取图”时读 `eta.task`，只有 `eta.phase` 时可说明本阶段预计还要多久。[状态详情与完整回执示例](task-status.md)
 
 同一宿主跟踪多个任务时，按各自的 `poll_after_seconds` 错开查询。HTTP 部署的 Uvicorn 并发上限为 8，连接也计入限额。遇到暂时的 HTTP 503 或 MCP 传输错误，可退避后重查原任务 ID。正式验收中，图片和配音同时密集轮询曾触及该限额，减少并行请求后成功续查并取件。[正式机验收](mcp-rollout.md)
+
+### H3 Image 参考图预算
+
+每个槽位分别计算视觉和 VAE 编码尺寸。视觉将短边缩放到 1024，VAE 将短边限制在 1024–2048，两者均保持比例并将宽高按 32 对齐。即使上传一张 256×256 的 PNG，它仍占两份 1024×1024 的编码面积。原图很窄或多次上传同一文件也会消耗预算。超过张数、单路径或总像素上限时，服务在 GPU 派发前返回 `invalid_request`，错误信息列出超限项和配置值。
+
+例如一张 1365×2048 底图加一张 256×256 色板，`size=auto` 输出 1376×2048。可显式指定同样的尺寸复现画布。目标机和参考图数量的验证结果见[实机验收记录](mcp-rollout.md)。
 
 ### 单次调用等待出图
 

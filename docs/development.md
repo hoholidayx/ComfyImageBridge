@@ -23,7 +23,7 @@ Windows 发行包在 app 目录用独立环境运行 `python -B -m unittest disc
 | 修改目标 | 位置 |
 | --- | --- |
 | HTTP/stdio 装配、独立 worker 与 GPU 派发 | `gateway/bootstrap.py`、`gateway/worker.py`、`gateway/dispatch.py` |
-| MCP、OpenAI Images 与原生 HTTP 适配 | `gateway/protocols/` |
+| MCP 与原生 HTTP 适配 | `gateway/protocols/` |
 | 原生任务服务与 SQLite | `gateway/native/jobs.py`、`gateway/native/store.py` |
 | 生图任务与 SQLite | `workflows/image_jobs/` |
 | 公共图片执行与模型选择 | `workflows/image_runs.py`、`workflows/image_models.py` |

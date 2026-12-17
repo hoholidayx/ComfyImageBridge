@@ -189,6 +189,20 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(two.result().is_error)
         self.assertEqual(len(self.jobs.received), 3)
 
+    async def test_image_routes_are_mcp_only_with_native_video_enabled(self):
+        video = Mock()
+        video.list.return_value = {"tasks": []}
+        app = create_app(self.jobs, host='127.0.0.1', port=8787, native_jobs=video, clients={'local': 'fixture'})
+        async with AsyncClient(transport=ASGITransport(app), base_url=self.base) as http:
+            self.assertEqual((await http.get('/v1/models')).status_code, 404)
+            for path in ('/v1/images/generations', '/v1/images/edits'):
+                self.assertEqual((await http.post(path)).status_code, 404)
+            self.assertEqual(self.jobs.received, [])
+            self.assertEqual((await http.get('/api/v1/jobs')).status_code, 401)
+            response = await http.get('/api/v1/jobs', headers={'Authorization': 'Bearer fixture'})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), video.list.return_value)
+
     async def test_health_origin_host_and_body_limits(self):
         healthy = await self.http.get('/healthz')
         self.assertEqual(healthy.status_code, 200)

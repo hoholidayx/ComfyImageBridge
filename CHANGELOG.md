@@ -1,5 +1,10 @@
 # 变更记录
 
+## 0.19.0 · 图片客户端统一使用原生 MCP
+
+- 移除 `/v1/models`、`/v1/images/generations`、`/v1/images/edits` 和旧的 `openai_images` 配置。迁移步骤见 [Windows 升级](windows/README.md#从-018x-升级)。
+- 图片模型从 MCP 工具发现，参考图由客户端准备为有序 PNG。现有任务 ID、结果库、原生视频接口和 Ubuntu 配音工具保持可用。
+
 ## 0.18.1 · 统一使用当前图片接口
 
 - 移除按步数选档、旧配置映射、旧队列指纹匹配、历史回执回填及已废弃的 Python 导入入口。重试按实际模型和档位校验。部署和客户端共用[同一份模型和档位说明](docs/configuration.md#uni-模型和档位)。

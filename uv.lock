@@ -67,7 +67,7 @@ wheels = [
 
 [[package]]
 name = "comfy-workflow-api"
-version = "0.18.1"
+version = "0.19.0"
 source = { editable = "." }
 
 [package.optional-dependencies]
@@ -75,7 +75,6 @@ mcp = [
     { name = "mcp" },
     { name = "pillow" },
     { name = "pydantic" },
-    { name = "python-multipart" },
     { name = "starlette" },
     { name = "uvicorn" },
     { name = "websockets" },
@@ -86,7 +85,6 @@ requires-dist = [
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.3,<3" },
     { name = "pillow", marker = "extra == 'mcp'", specifier = ">=11.3" },
     { name = "pydantic", marker = "extra == 'mcp'", specifier = ">=2.12" },
-    { name = "python-multipart", marker = "extra == 'mcp'", specifier = ">=0.0.33" },
     { name = "starlette", marker = "extra == 'mcp'", specifier = ">=1.10.0" },
     { name = "uvicorn", marker = "extra == 'mcp'", specifier = ">=0.31.1" },
     { name = "websockets", marker = "extra == 'mcp'", specifier = ">=15,<18" },

@@ -74,7 +74,7 @@ class ImageJobStore:
 
     def result(self, task_id):
         with self.transaction() as db:
-            return db.execute('SELECT state, error_code, result, png, ended FROM jobs WHERE task_id=?', (task_id,)).fetchone()
+            return db.execute('SELECT state, error_code, result, png FROM jobs WHERE task_id=?', (task_id,)).fetchone()
 
     def invalidate_result(self, task_id):
         with self.transaction() as db:

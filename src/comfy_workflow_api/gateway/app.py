@@ -35,7 +35,7 @@ class _CheckHTTPHeaders:
 
 
 def create_app(jobs, *, host, port, run_worker=None, shared_worker=None, native_jobs=None, clients=None,
-               openai_images_wait=None, tts=None):
+               tts=None):
     """Managed deployments attach to the same worker as the stdio frontends."""
     hosts = [f'{host}:{port}']
     if port == 80:
@@ -80,9 +80,6 @@ def create_app(jobs, *, host, port, run_worker=None, shared_worker=None, native_
         Route('/healthz', health, methods=['GET']),
         Route(MCP_PATH, mcp_app),
     ]
-    if openai_images_wait is not None:
-        from .protocols.openai_images import routes as openai_images_routes
-        routes.extend(openai_images_routes(jobs, worker_ready, wait_timeout=openai_images_wait))
     if native_jobs is not None:
         from .protocols.native_http import routes as native_routes
         routes.extend(native_routes(native_jobs, clients, worker_ready))

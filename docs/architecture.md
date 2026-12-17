@@ -4,7 +4,7 @@
 
 公共包位于根目录 `src/comfy_workflow_api/`。Windows 通过 `platforms/windows_gateway.py` 装配 HTTP 服务，图片与视频共用进程内派发器。平台适配负责服务路径、进程识别、凭据访问、GPU 资源观察、视频 worker 和参考图编码节点。Windows 使用持锁线程运行 H3，调用本机 ffprobe 验收，不加载 Linux 运维模块。下文的独立进程、温控与睡眠门禁属于 Linux 部署。
 
-Ubuntu 的 Bridge HTTP 应用与每个 stdio 子进程分别装配协议。HTTP MCP 和 stdio 共用同一份 MCP Server 定义。两者与 OpenAI Images 通过 `workflows/image_jobs/` 访问同一 SQLite 队列，H3 原生任务由 `gateway/native/` 受理。独立的 `gateway/worker.py` 持有数据目录的 worker 锁，恢复任务、协调两套队列并向 ComfyUI 的 `/prompt` 提交执行图。
+Ubuntu 的 Bridge HTTP 应用与每个 stdio 子进程分别装配协议。HTTP MCP 和 stdio 共用同一份 MCP Server 定义。两者通过 `workflows/image_jobs/` 访问同一 SQLite 队列，H3 原生任务由 `gateway/native/` 受理。独立的 `gateway/worker.py` 持有数据目录的 worker 锁，恢复任务、协调两套队列并向 ComfyUI 的 `/prompt` 提交执行图。
 
 `workflows/image_jobs/` 保存公共请求、幂等指纹和 PNG。`workflows/image_runs.py` 负责提交、续查和取图，按模型选择 `workflows/qwen_uni/` 的 UNI 编译器或 `workflows/h3_image/` 的静态图、编码预算和本机节点校验。执行器从已保存的有效请求提供实际 seed。生图队列在提交前记录 prompt ID、固定结果，并用原 ID 续查。Qwen 快照位于 `workflows/`。
 
@@ -44,10 +44,6 @@ Ubuntu 的 Bridge HTTP 应用与每个 stdio 子进程分别装配协议。HTTP 
 运维烟测读取并校验当前快照，使用独立的 prompt ID、输出目录和回执。就绪检查读取当前进程与监听归属、恢复纪元、成功烟测及后续失效记录。受保护的 ComfyUI 启动脚本和依赖文件仍在启动前后核对。
 
 任务取图时的清理在结果保护锁内进行。持有单实例锁的 worker 负责周期清理，停止 worker 时会等待清理线程结束。完整清理协调任务保留、批次回收、退役回执和日志轮转。
-
-## OpenAI Images 兼容入口
-
-启用 `openai_images.enabled` 后，网关注册模型列表、文生图和编辑路由。兼容层复用 MCP 的 `ImageJobs`、SQLite、队列上限和 worker，在 HTTP 请求内有界等待 PNG。文生图和编辑的 HTTP 请求合计最多两个，为 MCP 提交和查询留出处理容量。HTTP 超时和断线后，已受理任务继续执行。相同幂等键和输入可用来续等或取回原结果。[OpenAI Images 接入](openai-images.md)
 
 ## 参数与快照
 
