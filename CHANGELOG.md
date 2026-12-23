@@ -1,5 +1,9 @@
 # 变更记录
 
+## 0.23.0 · ChatR 后端切换
+
+- 从 Git `afc8e17` 恢复 90K 工作流。部署项 `[qwen_image].chatr_backend` 默认 `"90k"`，可切回 `"v0.2"`。任务受理时固定后端，两个版本共用 `chatr-omni` 及原有两档。MCP 参数不变，OpenAI Images 保持关闭。
+
 ## 0.22.0 · ChatR 公开模型名
 
 - ChatR Omni v0.2 的唯一模型 ID 为 `chatr-omni`。升级时同步修改部署配置和显式指定模型的调用方。省略模型继续走部署默认值，档位和工作流不变。

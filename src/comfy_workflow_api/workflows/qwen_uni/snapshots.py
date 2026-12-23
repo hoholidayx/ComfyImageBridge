@@ -3,24 +3,28 @@ from copy import deepcopy
 import re
 from pathlib import Path
 
-from .compiler import CHATR_WORKFLOW, UNIFIED_WORKFLOW, WORKFLOWS, digest, topology
-from .contract import CHATR, QWEN, DEFAULT_PRESETS, SAMPLING, default_model
+from .compiler import CHATR_90K_WORKFLOW, CHATR_WORKFLOW, UNIFIED_WORKFLOW, WORKFLOWS, digest, topology
+from .contract import CHATR, QWEN, DEFAULT_PRESETS, SAMPLING, chatr_backend, default_model
 from ...metadata import backend_metadata
 from ...storage import cleanup_lock, now, read_json, write_json
 
 
-def _profile(model):
+def _profile(model, backend):
     if model == CHATR:
+        if backend == '90k':
+            return Path('workflows/chatr-omni-90k'), CHATR_90K_WORKFLOW
+        if backend != 'v0.2':
+            raise ValueError('Unknown ChatR backend')
         return Path('workflows/chatr'), CHATR_WORKFLOW
     if model == QWEN:
         return Path('workflows'), UNIFIED_WORKFLOW
     raise ValueError(f'Unknown image model: {model}')
 
 
-def list_workflows(root, model=CHATR):
-    folder, source = _profile(model)
+def list_workflows(root, model, backend):
+    folder, source = _profile(model, backend)
     manifest = root / folder / 'manifest.json'
-    models = {name: {'source': _profile(name)[1], 'default_preset': DEFAULT_PRESETS[name],
+    models = {name: {'source': _profile(name, backend)[1], 'default_preset': DEFAULT_PRESETS[name],
                      'presets': deepcopy(presets)} for name, presets in SAMPLING.items()}
     return {"registered": dict.fromkeys(WORKFLOWS, source),
             "default_model": model, "qwen_models": models,
@@ -30,10 +34,10 @@ def list_workflows(root, model=CHATR):
 def sync_workflows(backend):
     """Fetch explicitly; only accept the topology verified with these adapters."""
     model = default_model(backend.settings)
-    folder, source = _profile(model)
+    folder, source = _profile(model, chatr_backend(backend.settings))
     supported = read_json(backend.root / folder / "supported.json")
     snapshot = backend.client.workflow(source)
-    if model == CHATR:
+    if source == CHATR_WORKFLOW:
         from ...platforms import host
         from . import chatr
         snapshot = chatr.snapshot(snapshot, host.edit_encoder)
@@ -77,8 +81,8 @@ def _retire_snapshots(current):
             directory.rmdir()
 
 
-def read_snapshot(root, data, alias, model=CHATR):
-    folder, source = _profile(model)
+def read_snapshot(root, data, alias, model, backend=None):
+    folder, source = _profile(model, backend)
     if alias not in WORKFLOWS:
         raise ValueError(f"Unknown workflow: {alias}")
 

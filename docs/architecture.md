@@ -47,7 +47,7 @@ Ubuntu 的 Bridge HTTP 应用与每个 stdio 子进程分别装配协议。HTTP 
 
 ## 参数与快照
 
-Qwen 文生图与编辑按受理时的 `model` 选择 ChatR Omni v0.2 或原版 UNI 快照，再按 `preset` 切换采样参数和加速 LoRA。两档共用同一份模型快照。队列保存模型与档位，任务指纹和耗时统计区分四种组合。[模型和档位](configuration.md#uni-模型和档位)
+Qwen 文生图与编辑按 `model` 选择 ChatR Omni 或原版 UNI，ChatR 再按部署配置选择 90K 或 v0.2 快照，再按 `preset` 切换采样参数和加速 LoRA。两档共用同一份模型快照。队列在受理时保存模型、档位与内部后端。任务指纹仅使用公开请求和幂等上下文，耗时统计区分两个后端。[模型和档位](configuration.md#uni-模型和档位)
 
 Qwen 编辑 `size=auto` 从客户端任务到后台 worker 始终保持 `follow_image`。ChatR 从首图计算约 1 MP 的画布，原版使用编码器输出的 latent。客户端不把原始 PNG 的宽高改写为显式输出尺寸。明确指定的比例或宽高使用独立尺寸分支。
 

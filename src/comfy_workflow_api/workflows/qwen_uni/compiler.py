@@ -3,6 +3,7 @@ import json
 from . import _edit, chatr
 from .contract import CHATR, normalize
 
+CHATR_90K_WORKFLOW = "ChatR-Omni-90K-8step-test.json"
 CHATR_WORKFLOW = "ChatR-Omni-v0.2-8step-Edit-INT8.json"
 UNIFIED_WORKFLOW = "qwen-image-2.1-unified.json"
 
@@ -60,5 +61,9 @@ def compile_prepared(alias, workflow, request, uploaded, prefix):
         uploaded = [f"unsubmitted/{i}.png" for i in range(1, len(request["images"]) + 1)]
     if len(uploaded) != len(request["images"]):
         raise ValueError("Uploaded image count differs from requested images")
-    build = chatr.build_prompt if request['model'] == CHATR else _edit.build_prompt
-    return build(workflow, uploaded, request, prefix)
+    # The pinned 90K and original UNI graphs use subgraphs. Omni v0.2 is a flat graph.
+    if 'definitions' in workflow:
+        return _edit.build_prompt(workflow, uploaded, request, prefix)
+    if request['model'] != CHATR:
+        raise ValueError('ChatR workflow requires the ChatR model')
+    return chatr.build_prompt(workflow, uploaded, request, prefix)

@@ -30,7 +30,7 @@ MAX_HTTP_BODY = 48 * 1024**2
 UUID_PATTERN = r'^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
 _POLL_SECONDS = 0.5
 SERVER_INSTRUCTIONS = (
-    'Use image_generate to submit and wait for one image (ChatR Omni v0.2 or original Qwen UNI) or edit in a single call. '
+    'Use image_generate to submit and wait for one image (ChatR Omni or original Qwen UNI) or edit in a single call. '
     'Use image_submit, image_status and image_result for background work or to resume after a wait timeout. '
     'Keep the host-generated request_id for submission retries. It is also the task_id. '
     'Status tools include status_detail with measured phase progress, separate phase and result-ready ETA ranges, '
@@ -47,7 +47,7 @@ class _Arguments(BaseModel):
 class _SubmitArguments(_Arguments):
     request_id: str = Field(pattern=UUID_PATTERN, description='Stable UUID assigned by the host.')
     prompt: str = Field(min_length=1, max_length=MAX_PROMPT_LENGTH)
-    model: str = Field(default=CHATR, description=f'Choose {CHATR} for ChatR Omni v0.2 or {QWEN} for original UNI.')
+    model: str = Field(default=CHATR, description=f'Choose {CHATR} for ChatR Omni or {QWEN} for original UNI.')
     preset: Literal['fast', 'quality'] = Field(
         default='fast',
         description='ChatR fast (default) 8 steps, quality 35. Original UNI fast 6, quality (default) 40. '

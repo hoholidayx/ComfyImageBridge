@@ -3,7 +3,7 @@ import tempfile
 import unittest
 import uuid
 from pathlib import Path
-from comfy_workflow_api.workflows.qwen_uni.contract import CHATR, QWEN, default_model, normalize
+from comfy_workflow_api.workflows.qwen_uni.contract import CHATR, QWEN, chatr_backend, default_model, normalize
 from comfy_workflow_api import batches
 
 
@@ -67,6 +67,16 @@ class PresetTest(unittest.TestCase):
                     default_model({'qwen_image': {'default_model': model}})
                 with self.assertRaises(ValueError):
                     normalize({'prompt': 'x', 'model': model})
+
+    def test_chatr_backend_is_deployment_only(self):
+        self.assertEqual(chatr_backend({}), '90k')
+        for backend in ('90k', 'v0.2'):
+            self.assertEqual(chatr_backend({'qwen_image': {'chatr_backend': backend}}), backend)
+            with self.assertRaises(ValueError):
+                normalize({'prompt': 'x', 'chatr_backend': backend})
+        for invalid in ('', 'other', None, 90):
+            with self.assertRaises(ValueError):
+                chatr_backend({'qwen_image': {'chatr_backend': invalid}})
 
     def test_character_limit(self):
         self.assertEqual(len(normalize({'prompt': '字'*8000})['prompt']), 8000)

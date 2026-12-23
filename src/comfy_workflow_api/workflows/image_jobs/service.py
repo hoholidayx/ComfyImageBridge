@@ -21,7 +21,7 @@ from ...task_status.view import status_detail
 from .. import h3_image
 from ..h3_image.backend import H3ImageUnavailable
 from ..image_models import enabled_models
-from ..qwen_uni.contract import default_model
+from ..qwen_uni.contract import CHATR, chatr_backend, default_model
 from .request import MAX_IMAGES, ImageJobError, canonical_task_id, normalize_request
 from .store import ImageJobStore
 
@@ -90,13 +90,15 @@ class ImageJobs:
         if model is None:
             model = default_model(self.api.settings)
         payload = normalize_request(prompt, preset, size, seed, images, model)
-        request = json.dumps(payload, sort_keys=True)
-
         identity = payload if idempotency_context is None else [payload, idempotency_context]
         fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         row = self.store.find(task_id)
         if row is not None:
             return self._existing(row, fingerprint)
+        # Pin the backend at admission. A retry is identified by public arguments only.
+        if model == CHATR:
+            payload['chatr_backend'] = chatr_backend(self.api.settings)
+        request = json.dumps(payload, sort_keys=True)
         try:
             if model not in self.models:
                 raise ImageJobError('model_not_found', f'Image model {model} is disabled')
@@ -117,8 +119,9 @@ class ImageJobs:
                 self._check_ready()
                 context = {'kind': 'image', 'model': model, 'preset': payload['preset'], 'reference_count': len(images),
                            **{k: canvas[k] for k in ('width', 'height', 'aspect_ratio') if k in canvas}}
+                cohort = [payload.get('chatr_backend', model), payload['preset'], canvas, references]
                 row = self.store.accept(task_id, fingerprint, request, images, self.max_pending,
-                                        context=context, cohort=[model, payload['preset'], canvas, references])
+                                        context=context, cohort=cohort)
         except (ImageJobError, BackendUnavailable) as exc:
             row = self.store.find(task_id)
             if row is not None:
@@ -209,6 +212,8 @@ class ImageJobs:
             effective['model'] = request['model']
         effective['seed'] = seed
         options = {}
+        if request['model'] == CHATR:
+            options['_chatr_backend'] = request['chatr_backend']
         if self.progress_feed is not None:
             options['progress_binding'] = partial(register, self.store.database, task_id, client_id=self.progress_feed.arm())
         try:

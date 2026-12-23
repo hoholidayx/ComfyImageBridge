@@ -8,7 +8,7 @@ Bridge 使用独立 Python 3.12 环境和根目录 `uv.lock`。MCP 是可选依�
 
 Windows 原生最小部署放在 E 盘，复用同一套工作流并连接现有 ComfyUI；不安装第二套 GPU 环境。见 [Windows 安装、接口及实测](windows/README.md)。
 
-用 `model` 选权重，用 `preset` 选档位。文生图与编辑都支持下面四种组合。省略两项时默认使用 ChatR Omni v0.2 快速档。[模型和档位](docs/configuration.md#uni-模型和档位)
+用 `model` 选权重，用 `preset` 选档位。文生图与编辑都支持下面四种组合。省略两项时默认使用 ChatR Omni 快速档。[模型和档位](docs/configuration.md#uni-模型和档位)
 
 | 模型 | `fast` | `quality` |
 | --- | --- | --- |

@@ -3,6 +3,7 @@ import copy
 
 CHATR = 'chatr-omni'
 QWEN = 'qwen-image-2.1'
+CHATR_BACKENDS = ('90k', 'v0.2')
 DEFAULT_PRESETS = {CHATR: 'fast', QWEN: 'quality'}
 SAMPLING = {
     CHATR: {
@@ -18,9 +19,16 @@ PRESETS = dict.fromkeys(('qwen-image-2.1-t2i', 'qwen-image-2.1-edit'), SAMPLING)
 MAX_PROMPT_LENGTH = 8000
 
 
+def chatr_backend(settings):
+    backend = settings.get('qwen_image', {}).get('chatr_backend', '90k')
+    if backend not in CHATR_BACKENDS:
+        raise ValueError('Set qwen_image.chatr_backend to 90k or v0.2')
+    return backend
+
+
 def default_model(settings):
     config = settings.get('qwen_image', {})
-    unknown = set(config) - {'default_model', 'scoped_edit_miopen'}
+    unknown = set(config) - {'default_model', 'scoped_edit_miopen', 'chatr_backend'}
     if unknown:
         raise ValueError(f'Unknown qwen_image settings: {sorted(unknown)}')
     model = config.get('default_model', CHATR)

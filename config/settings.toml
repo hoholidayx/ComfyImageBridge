@@ -10,8 +10,9 @@ host = "lan"
 port = 8787
 
 [qwen_image]
-# Stable public ID for ChatR Omni v0.2.
 default_model = "chatr-omni"
+# Internal workflow for chatr-omni only. Choose "90k" or "v0.2".
+chatr_backend = "90k"
 
 [image_jobs]
 max_pending_tasks = 8

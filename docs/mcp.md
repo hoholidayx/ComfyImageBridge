@@ -21,7 +21,7 @@ H3 Omni 视频使用同一 Bridge 的 `/api/v1/jobs`。调用方需要独立的 
   "comfybridge": {
     "url": "http://192.0.2.10:8787/mcp",
     "timeout": 240,
-    "description": "ChatR Omni v0.2 与原版 Qwen Image 2.1 UNI 文生图和参考图编辑。按实际工具枚举选择 model 和 preset，支持任务续查与 PNG 取件。"
+    "description": "ChatR Omni 与原版 Qwen Image 2.1 UNI 文生图和参考图编辑。按实际工具枚举选择 model 和 preset，支持任务续查与 PNG 取件。"
   }
 }
 ```
@@ -91,7 +91,7 @@ stdio 输入每行是一条 UTF-8 JSON-RPC 消息，最大 48 MiB。超限会关
 | `image_result` | `task_id` | 一张 PNG 的 MCP `ImageContent`，结构化字段包括 `task_id`、`width`、`height`、`sha256` 和 `seed_used`。ChatR 和原版 UNI 任务还包括 `model` 和 `preset` |
 
 - `request_id` 是框架在调用前生成并保存的标准小写 UUID，同时也是返回的 `task_id`。重试须提交相同的模型和档位。省略参数始终按默认值解析。显式改模型、改档、修改提示词或改变参考图顺序会返回 `request_conflict`。
-- `image_submit` 和 `image_generate` 的 `model` 枚举列出已启用的模型，`default` 给出部署默认值。默认 `chatr-omni`，对应 ChatR Omni v0.2。指定 `qwen-image-2.1` 固定使用原版 UNI。`minimax-h3-image` 仍需单独启用并显式指定，默认 `quality`，两个档位均为 6 步。
+- `image_submit` 和 `image_generate` 的 `model` 枚举列出已启用的模型，`default` 给出部署默认值。默认 `chatr-omni`，对应 ChatR Omni。指定 `qwen-image-2.1` 固定使用原版 UNI。`minimax-h3-image` 仍需单独启用并显式指定，默认 `quality`，两个档位均为 6 步。
 - `prompt` 最多 8000 字符。`preset` 只接受 `fast`、`quality`。ChatR 为 8 步 Turbo（默认）和 35 步无加速 CFG 5。原版为 6 步 Pruna 和 40 步无加速 CFG 1（默认）。新任务可从 `status_detail.context` 和图片结果回执确认实际模型和档位。[模型和档位](configuration.md#uni-模型和档位)
 - `size=auto` 时，文生图使用 1024×1024，ChatR 编辑按首图比例生成约 1 MP、32 对齐的画布，原版 Qwen 编辑跟随首图经编码后的尺寸。H3 编辑跟随首图，长边上限 2048，宽高按 32 对齐。也支持 `宽x高`，每边为 64 至 2048 且为 32 的倍数，以及比例 `1:1`、`2:3`、`3:2`、`3:4`、`4:3`、`9:16`、`16:9`、`21:9`。
 - 省略 `images` 或传空数组即文生图。编辑接收有序的 PNG Base64 字符串。Qwen 上限 10 张。H3 默认上限 2 张，部署可按实测设至 16 张，实际张数和编码像素预算均须满足。每张最多 20 MiB、每边最多 8192 像素、面积最多 3200 万像素。Base64 解码后的 PNG 文件合计最多 32 MiB，HTTP 请求体上限 48 MiB。参考图由框架发送原始字节。Qwen 用 `<image1>`、`<image2>`，H3 用 `<Picture 1>`、`<Picture 2>` 指代相应位置。[H3 编码预算](#h3-image-参考图预算)

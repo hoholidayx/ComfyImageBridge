@@ -11,16 +11,16 @@
 - 后台进程须脱离调用会话、关闭 stdin、重定向输出，提供启动、停止、重启和状态检查；发信号前核对 PID、启动标识与端口归属。仅明确授权后新增系统托管配置；用户于 2026-11-06 已授权本项目的硬件监控、邮件报警与睡眠恢复 systemd 单元。
 - 未明确要求时，验证只运行离线测试，不唤醒主机、不重启服务、不提交真实生成任务。
 - 不提交真实配置、SSH 密钥、用户提示词、聊天记录、参考图、生成图、历史任务或回执。示例仅使用合成几何图片和文档示例地址。
-- 修改参数与工具行为时同步中文文档。不要重新开放任意步数、CFG 或负向提示词。默认使用 ChatR Omni v0.2 fast，固定组合见下文。
+- 修改参数与工具行为时同步中文文档。不要重新开放任意步数、CFG 或负向提示词。默认使用 ChatR Omni 90K fast，固定组合见下文。
 - **运维变更必须同步运维文档。** 涉及部署、服务入口、配置、启停、巡检、清理或回滚时，交付前须更新 `/Users/hoholiday/.orca/bots/novia/hoho-person-workspace/my_services/` 下的对应文档。本项目对应 `comfybridge/README.md`。按实测和部署状态记录，区分已推送的源码与已上线的版本。
 
 ## Qwen uni 工作流
 
 - 单机部署只维护当前模型名、档位、配置和任务格式。参数变化时同步更新调用方和 Skill，删除废弃的接口、别名和历史数据适配逻辑。
 
-- Qwen UNI 默认维护 `workflows/chatr/` 的 ChatR Omni v0.2 快照，原版 `qwen-image-2.1-unified.json` 保留在 workflows/。文生图和编辑保留各自的接口别名，每种模型共用一份快照。保留 `workflows/` 作为 UNI SDK 的快照和清单目录。测试导出、单档位副本和部署临时文件用后清理。清理限于 Bridge 项目和部署目录，保留 ComfyUI 用户工作流、自定义节点及其他项目文件。
-- 文生图和编辑均按 `model` 选快照，按 `preset` 选 `fast` 或 `quality`。`chatr-omni` 默认 fast 为 Turbo LoRA 8 步、CFG 1，quality 关闭 Turbo，35 步、CFG 5，两档均用 ModelSamplingFlux。`qwen-image-2.1` 为原版 UNI，fast 为 Pruna LoRA 6 步，默认 quality 关闭加速 LoRA、40 步，均为 CFG 1。四种组合均为 KSampler、simple、denoise 1，ChatR Omni v0.2 使用 er_sde，原版使用 Euler，负向提示词为空。
-- 改动工作流、预设或编译器后，离线比较同一输入的四种执行图。获准实机验收时，用 MCP 分别跑两个模型各自 fast、quality 的文生图和编辑，解码 PNG，并核对 ComfyUI 执行记录中的权重、采样器、步数、CFG、LoRA 分支和参考图数。
+- Qwen UNI 维护默认 90K 快照 `workflows/chatr-omni-90k/` 和 v0.2 快照 `workflows/chatr/`，由 `[qwen_image].chatr_backend` 选择，对外只用 `chatr-omni`，原版 `qwen-image-2.1-unified.json` 保留在 workflows/。文生图和编辑保留各自的接口别名，每个后端共用一份快照。保留 `workflows/` 作为 UNI SDK 的快照和清单目录。测试导出、单档位副本和部署临时文件用后清理。清理限于 Bridge 项目和部署目录，保留 ComfyUI 用户工作流、自定义节点及其他项目文件。
+- 文生图和编辑均按 `model` 选快照，按 `preset` 选 `fast` 或 `quality`。`chatr-omni` 默认 fast 为 Turbo LoRA 8 步、CFG 1，quality 关闭 Turbo，35 步、CFG 5，两档均用 ModelSamplingFlux。`qwen-image-2.1` 为原版 UNI，fast 为 Pruna LoRA 6 步，默认 quality 关闭加速 LoRA、40 步，均为 CFG 1。四种组合均为 KSampler、simple、denoise 1，ChatR Omni v0.2 使用 er_sde，90K 和原版使用 Euler，负向提示词为空。
+- 改动工作流、预设或编译器后，离线比较 90K、v0.2 和原版各自两档的文生图与编辑执行图。获准实机验收时，用 MCP 分别跑两个模型各自 fast、quality 的文生图和编辑，解码 PNG，并核对 ComfyUI 执行记录中的权重、采样器、步数、CFG、LoRA 分支和参考图数。
 
 ## H3 Omni 工作流
 

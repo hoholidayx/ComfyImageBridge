@@ -73,8 +73,9 @@ def load_settings(root):
     qwen = settings.setdefault('qwen_image', {})
     if not isinstance(qwen, dict) or type(qwen.setdefault('scoped_edit_miopen', False)) is not bool:
         raise ValueError('qwen_image.scoped_edit_miopen must be a boolean')
-    from .workflows.qwen_uni.contract import default_model
+    from .workflows.qwen_uni.contract import chatr_backend, default_model
     default_model(settings)
+    chatr_backend(settings)
     image_jobs = settings.setdefault('image_jobs', {})
     if not isinstance(image_jobs, dict):
         raise ValueError('image_jobs must be a configuration table')

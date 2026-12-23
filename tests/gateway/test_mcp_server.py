@@ -343,9 +343,13 @@ class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
                     response = await client.call_tool(tool, args)
                     self.assertTrue(response.is_error)
                     self.assertIsNone(jobs.store.find(args['request_id']))
-                for model, preset, steps, cfg in (
-                        ('chatr-omni', 'fast', 8, 1), ('chatr-omni', 'quality', 35, 5),
-                        ('qwen-image-2.1', 'fast', 6, 1), ('qwen-image-2.1', 'quality', 40, 1)):
+                tools = (await client.list_tools()).tools
+                for variant, model, preset, steps, cfg in (
+                        ('90k', 'chatr-omni', 'fast', 8, 1), ('90k', 'chatr-omni', 'quality', 35, 5),
+                        ('v0.2', 'chatr-omni', 'fast', 8, 1), ('v0.2', 'chatr-omni', 'quality', 35, 5),
+                        ('90k', 'qwen-image-2.1', 'fast', 6, 1), ('90k', 'qwen-image-2.1', 'quality', 40, 1)):
+                    api.settings['qwen_image']['chatr_backend'] = variant
+                    self.assertEqual((await client.list_tools()).tools, tools)
                     for images in ([], [base64.b64encode(ROBOT).decode('ascii')]):
                         args = {'request_id': str(uuid4()), 'prompt': 'A blue circle', 'model': model,
                                 'preset': preset, 'images': images}
@@ -355,11 +359,12 @@ class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
                         graph = backend.posts[-1]['prompt']
                         sampler = graph['458']['inputs']
                         self.assertEqual((sampler['steps'], sampler['cfg']), (steps, cfg))
-                        self.assertEqual('omni-v0.2-INT8' in graph['451']['inputs']['unet_name'], model == 'chatr-omni')
-                        if model == 'chatr-omni':
+                        if variant == 'v0.2':
+                            self.assertIn('omni-v0.2-INT8', graph['451']['inputs']['unet_name'])
                             self.assertEqual('479' in graph, preset == 'fast')
                             self.assertEqual(sampler['sampler_name'], 'er_sde')
                         else:
+                            self.assertEqual('step90000' in graph['451']['inputs']['unet_name'], model == 'chatr-omni')
                             self.assertIs(graph['485']['inputs']['switch'], preset == 'fast')
                             self.assertEqual(sampler['sampler_name'], 'euler')
                         self.assertEqual('input_1' in graph, bool(images))

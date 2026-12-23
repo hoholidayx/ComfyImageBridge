@@ -31,12 +31,45 @@ class WorkflowsTest(unittest.TestCase):
     def request(self, name):
         return read_json(ROOT / "examples" / name)
 
+    def test_chatr_switch_keeps_snapshots_separate_and_preserves_original_uni(self):
+        alias = 'qwen-image-2.1-t2i'
+        request = self.request('t2i.json')
+        uni = self.api.compile(alias, request | {'model': QWEN})
+        self.assertEqual(self.api.settings['qwen_image']['chatr_backend'], '90k')
+        graph, entry = self.api._snapshot(alias)
+        self.assertIn('90K', entry['source'])
+        before = (self.root/'workflows/chatr/manifest.json').read_bytes()
+        self.client.workflow = lambda _: graph
+        self.assertEqual(self.api.sync_workflows()[alias], entry)
+        self.assertEqual((self.root/'workflows/chatr/manifest.json').read_bytes(), before)
+        for backend, sampler in (('90k', 'euler'), ('v0.2', 'er_sde'), ('90k', 'euler')):
+            self.api.settings['qwen_image']['chatr_backend'] = backend
+            self.assertEqual(self.api.compile(alias, request | {'model': QWEN}), uni)
+            for preset in ('fast', 'quality'):
+                result = self.api.compile(alias, request | {'preset': preset})
+                self.assertEqual(result['prompt']['458']['inputs']['sampler_name'], sampler)
+                self.assertEqual(result['request_used']['model'], CHATR)
+                self.assertEqual(self.api.list_workflows()['qwen_models'][CHATR]['source'], result['snapshot']['source'])
+        for node_id, key in ((451, 'unet_name'), (479, 'lora_name')):
+            bad = copy.deepcopy(graph)
+            parent, subgraph, defaults = parameters(bad)
+            if key in defaults:
+                parent['widgets_values'][list(defaults).index(key)] = 'other.safetensors'
+            else:
+                node = next(n for n in subgraph['nodes'] if n['id'] == node_id)
+                node['widgets_values_named'][key] = 'other.safetensors'
+            self.client.workflow = lambda _: bad
+            with self.assertRaisesRegex(ValueError, '90K'):
+                self.api.sync_workflows()
+            self.assertEqual(self.api._snapshot(alias)[1], entry)
+
     def test_scoped_miopen_changes_only_edit_encoder(self):
         from comfy_workflow_api.platforms.windows_host import edit_encoder as SCOPED_EDIT_ENCODER
         self.enterContext(patch('comfy_workflow_api.workflows.image_models.host.edit_encoder', SCOPED_EDIT_ENCODER))
         aliases = [('qwen-image-2.1-edit', 'edit-single.json'), ('qwen-image-2.1-t2i', 't2i.json')]
         for alias, example in aliases:
-            for model, preset in product((CHATR, QWEN), ('fast', 'quality')):
+            for model, preset, backend in product((CHATR, QWEN), ('fast', 'quality'), ('90k', 'v0.2')):
+                self.api.settings['qwen_image']['chatr_backend'] = backend
                 with self.subTest(alias=alias, model=model, preset=preset):
                     def compile_with(enabled):
                         self.api.settings['qwen_image']['scoped_edit_miopen'] = enabled
@@ -67,6 +100,7 @@ class WorkflowsTest(unittest.TestCase):
         self.assertEqual(self.client.posts, 0)
 
     def test_edit_images_and_size_modes(self):
+        self.api.settings['qwen_image']['chatr_backend'] = 'v0.2'
         request = self.request("edit-single.json")
         for count in (1, 2, 10):
             for mode in ({"mode": "follow_image"}, {"mode": "explicit", "width": 384, "height": 320},
@@ -242,7 +276,8 @@ class WorkflowsTest(unittest.TestCase):
         self.assertEqual(self.api.list_workflows()['default_model'], QWEN)
         self.assertEqual(self.api.compile('qwen-image-2.1-t2i', {'prompt': 'cube'})['request_used']['steps'], 40)
 
-    def test_chatr_defaults_and_fixed_fallback(self):
+    def test_chatr_v02_defaults_and_original_uni(self):
+        self.api.settings['qwen_image']['chatr_backend'] = 'v0.2'
         for alias, example in [('qwen-image-2.1-t2i', 't2i.json'), ('qwen-image-2.1-edit', 'edit-single.json')]:
             request = self.request(example)
             request.pop('preset')
@@ -264,6 +299,7 @@ class WorkflowsTest(unittest.TestCase):
                 self.assertNotEqual(old['451'], graph['451'])
 
     def test_chatr_v02_cache_and_lora_paths(self):
+        self.api.settings['qwen_image']['chatr_backend'] = 'v0.2'
         for alias, example in [('qwen-image-2.1-t2i', 't2i.json'), ('qwen-image-2.1-edit', 'edit-single.json')]:
             request = self.request(example) | {'model': CHATR, 'seed': 42}
             with patch('comfy_workflow_api.workflows.qwen_uni.seed_policy.secrets.randbits', return_value=99):
@@ -293,6 +329,7 @@ class WorkflowsTest(unittest.TestCase):
             self.assertEqual(fast['prompt'], quality['prompt'])
 
     def test_chatr_sync_strips_local_values_and_rejects_sampling_drift(self):
+        self.api.settings['qwen_image']['chatr_backend'] = 'v0.2'
         alias = 'qwen-image-2.1-t2i'
         original, entry = self.api._snapshot(alias)
         ui = copy.deepcopy(original)
@@ -316,6 +353,7 @@ class WorkflowsTest(unittest.TestCase):
                     self.assertEqual(self.api._snapshot(alias), (original, entry))
 
     def test_chatr_integrity_and_profile_isolation(self):
+        self.api.settings['qwen_image']['chatr_backend'] = 'v0.2'
         alias = 'qwen-image-2.1-t2i'
         snapshot, entry = self.api._snapshot(alias)
         self.client.workflow = lambda name: copy.deepcopy(snapshot)

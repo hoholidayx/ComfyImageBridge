@@ -42,7 +42,10 @@ uv run python scripts/check.py
 
 Qwen 的两个公开别名按档位共用已校验的工作流结构：`qwen-image-2.1-t2i` 和 `qwen-image-2.1-edit`。文生图移除参考图入口，编辑保留按顺序连接的 1–10 张 PNG；共享模型加载与 LoRA 分支，尽量复用 ComfyUI 缓存。显存常驻仍受 ComfyUI 内存策略和 GPU 状态影响。
 
-[ChatR 快照](../workflows/chatr/manifest.json) 和 [原版快照](../workflows/manifest.json) 独立校验。ChatR 快照移除提示词和图片名，原版使用几何机器人示例。所用权重包括
+[ChatR 90K](../workflows/chatr-omni-90k/manifest.json)、[ChatR v0.2](../workflows/chatr/manifest.json) 和 [原版快照](../workflows/manifest.json) 独立校验。用 `[qwen_image].chatr_backend` 选择 `"90k"`（默认）或 `"v0.2"`，先检查对应权重。所用权重包括
+
+- `qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors`
+- `chatrlabs-omni-turbo-8step-fp32.safetensors`
 
 - `qwen-image-2.1-omni-v0.2-INT8-ConvRot-comfy.safetensors`
 - `chatrlabs-omni-turbo-v0.2-8step-fp32.safetensors`
@@ -54,7 +57,7 @@ Qwen 的两个公开别名按档位共用已校验的工作流结构：`qwen-ima
 
 ComfyUI 还需具备快照使用的 `TextEncodeQwenImage21`、`QwenImage21Cache`、`ResolutionSelector`、`ComfySwitchNode` 和 `SaveImageAdvanced` 等节点。本仓库不会安装节点或下载模型。更换模型、LoRA 或节点拓扑后须更新适配器并验证，不能只替换文件名假定兼容。
 
-编译和生成使用本地快照，不依赖 ComfyUI UI 中的默认提示词。若需显式从 UI 同步，先确认部署默认模型与 UI 文件对应，ChatR 用 `ChatR-Omni-v0.2-8step-Edit-INT8.json`，原版用 `qwen-image-2.1-unified.json`。保存后执行：
+编译和生成使用本地快照，不依赖 ComfyUI UI 中的默认提示词。若需显式从 UI 同步，先确认部署默认模型与 UI 文件对应，90K 用 `ChatR-Omni-90K-8step-test.json`，v0.2 用 `ChatR-Omni-v0.2-8step-Edit-INT8.json`，原版用 `qwen-image-2.1-unified.json`。保存后执行：
 
 ```bash
 uv run comfy-workflow sync-workflows
@@ -73,7 +76,7 @@ uv run comfy-workflow sync-workflows
 | `chatr-omni` | 8 步 Turbo，CFG 1（默认） | 35 步，关闭 Turbo，CFG 5 |
 | `qwen-image-2.1` | 6 步 Pruna，CFG 1 | 40 步，关闭 Pruna，CFG 1（默认） |
 
-文生图与编辑均在请求中传 `model` 和 `preset`。默认 ChatR fast。每种模型共用一份快照，ChatR 两档均走 ModelSamplingFlux。回执 `sampling_config` 记录模型、档位和实际采样配置。ChatR Omni v0.2 固定使用 er_sde/simple，原版使用 Euler/simple，均为 KSampler、denoise 1，负向提示词为空。详见[模型和档位](../docs/configuration.md#uni-模型和档位)。
+文生图与编辑均在请求中传 `model` 和 `preset`。默认 ChatR fast。每个后端共用一份快照，ChatR 两档均走 ModelSamplingFlux。回执 `sampling_config` 记录模型、档位和实际采样配置。ChatR Omni v0.2 固定使用 er_sde/simple，90K 和原版使用 Euler/simple，均为 KSampler、denoise 1，负向提示词为空。详见[模型和档位](../docs/configuration.md#uni-模型和档位)。
 
 `prompt` 必填，最多 8000 字符，超限报错；`seed` 的输入范围为无符号 64 位整数。UNI 文生图保留调用者指定 seed，省略时固定为 0。UNI edit / image-to-image 在 SDK、CLI 和 MCP 的公共提交入口统一强制选取随机 64 位 seed，即使调用者传入固定 seed 也会替换；合法输入仍会校验。多图编辑按数组顺序连接 `<image1>`、`<image2>` 等入口。
 

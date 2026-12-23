@@ -315,7 +315,30 @@ class ImageJobsTest(unittest.TestCase):
         self.assertEqual(len(self.client.posts), 1)
         self.assertEqual(self.client.uploads, [ROBOT])
 
+    def test_pending_chatr_job_pins_backend_without_changing_public_identity(self):
+        for before, after, sampler in [('90k', 'v0.2', 'euler'), ('v0.2', '90k', 'er_sde')]:
+            self.api.settings['qwen_image']['chatr_backend'] = before
+            task = self.submit(images=(ROBOT, PALETTE), preset='quality')
+            self.api.settings['qwen_image']['chatr_backend'] = after
+            self.jobs = self.reopen()
+            replay = self.jobs.submit(task, 'A geometric robot', preset='quality', images=(ROBOT, PALETTE))
+            self.assertEqual(replay['task_id'], task)
+            context = self.jobs.status(task)['status_detail']['context']
+            self.assertEqual(context['model'], CHATR)
+            self.assertNotIn('chatr_backend', context)
+            self.jobs.tick()
+            graph = self.client.posts[-1]['prompt']
+            self.assertEqual(graph['458']['inputs']['sampler_name'], sampler)
+            if before == '90k':
+                self.assertEqual(graph['474']['inputs']['images.image_1'], ['input_1', 0])
+                self.assertEqual(graph['474']['inputs']['images.image_2'], ['input_2', 0])
+                self.assertFalse(graph['468']['inputs']['switch'])
+            self.client.complete()
+            self.jobs.tick()
+            self.assertEqual(self.jobs.result(task)[0]['model'], CHATR)
+
     def test_edit_keeps_order_and_auto_latent_and_replaces_reference_seed(self):
+        self.api.settings['qwen_image']['chatr_backend'] = 'v0.2'
         t2i = self.submit(seed=str(2**64 - 1))
         self.jobs.tick()
         self.client.complete()
