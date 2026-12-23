@@ -77,7 +77,7 @@ def run_probe(*, root, data, comfy_dir, client, status, cold=False, protect=None
     if queue_ids(current):
         return {**current, 'busy': True, 'message': 'Queue is busy; no smoke job was enqueued'}
     if queue_ids(current) is None:
-        return {**current, 'ready': False, 'healthy': False, 'message': 'Queue is unknown; smoke was not submitted'}
+        return {**current, 'ready': False, 'message': 'Queue is unknown; smoke was not submitted'}
     snapshot, manifest = read_snapshot(root, data.parent, 'qwen-image-2.1-t2i', QWEN)
     probe_id = str(uuid.uuid4())
     seed = secrets.randbits(64)
@@ -205,5 +205,5 @@ def run_probe(*, root, data, comfy_dir, client, status, cold=False, protect=None
     prune_probes(data/'health', comfy_dir/'output/comfy-workflow-api/health', queue_ids(result))
     result['smoke'] = receipt
     if not receipt['success']:
-        result.update(ready=False, healthy=False, smoke_failed=True)
+        result.update(ready=False, smoke_failed=True)
     return result

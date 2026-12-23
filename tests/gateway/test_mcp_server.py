@@ -28,7 +28,7 @@ if MCP_INSTALLED:
     from comfy_workflow_api.gateway.protocols.mcp import create_mcp_app
     from comfy_workflow_api.workflows.image_jobs.service import ImageJobError, ImageJobs
     from comfy_workflow_api.gateway.protocols.mcp import MAX_HTTP_BODY
-    from comfy_workflow_api.server import create_app
+    from comfy_workflow_api.gateway.app import create_app
     from comfy_workflow_api.gateway.worker import run_worker
     from comfy_workflow_api.workflows.h3_image import MODEL as H3_IMAGE
 
@@ -98,8 +98,8 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
             AsyncClient(transport=ASGITransport(self.app), base_url=self.base, trust_env=False),
         )
 
-    def client(self, mode='auto'):
-        return Client(streamable_http_client(f'{self.base}/mcp', http_client=self.http), mode=mode)
+    def client(self):
+        return Client(streamable_http_client(f'{self.base}/mcp', http_client=self.http))
 
     async def test_tool_discovery_ordered_references_and_reconnect(self):
         request_id = str(uuid4())
@@ -119,7 +119,8 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn('default', submit_schema['properties']['preset'])
             self.assertFalse(submit_schema['additionalProperties'])
             generate_properties = dict(tools['image_generate'].input_schema['properties'])
-            self.assertEqual(generate_properties.pop('wait_timeout_seconds')['default'], 60)
+            wait = generate_properties.pop('wait_timeout_seconds')
+            self.assertEqual((wait['minimum'], wait['default'], wait['maximum']), (1, 180, 180))
             self.assertEqual(generate_properties, submit_schema['properties'])
             response = await client.call_tool('image_submit', {
                 'request_id': request_id, 'prompt': 'Change the colors', 'preset': 'quality', 'size': 'auto',
@@ -225,12 +226,21 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
             response = await client.post('/mcp', content=body(), headers={'Content-Type': 'application/json'})
         self.assertEqual(response.status_code, 413)
 
-    async def test_legacy_client_can_discover_tools(self):
-        async with self.client(mode='legacy') as client:
-            self.assertIn('/api/v1/jobs', client.instructions or '')
-            self.assertIn('image_generate', {tool.name for tool in (await client.list_tools()).tools})
-            result = await client.call_tool('image_generate', {'request_id': str(uuid4()), 'prompt': 'A square'})
-            self.assertFalse(result.is_error)
+    async def test_generate_wait_bounds_and_default(self):
+        async with self.client() as client:
+            for seconds in (None, 180, 121):
+                args = {'request_id': str(uuid4()), 'prompt': 'A square'}
+                if seconds is not None:
+                    args['wait_timeout_seconds'] = seconds
+                with patch('comfy_workflow_api.gateway.protocols.mcp.asyncio.timeout',
+                           wraps=asyncio.timeout) as timeout:
+                    result = await client.call_tool('image_generate', args)
+                    self.assertFalse(result.is_error)
+                    timeout.assert_any_call(seconds or 180)
+            for seconds in (0, 181):
+                args = {'request_id': str(uuid4()), 'prompt': 'A square', 'wait_timeout_seconds': seconds}
+                self.assertTrue((await client.call_tool('image_generate', args)).is_error)
+            self.assertEqual(len(self.jobs.received), 3)
 
 
 @unittest.skipUnless(MCP_INSTALLED, 'requires the optional mcp extra')

@@ -326,3 +326,7 @@ def main():
         if previous_alarm is not None:
             signal.alarm(0)
             signal.signal(signal.SIGALRM, previous_alarm)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

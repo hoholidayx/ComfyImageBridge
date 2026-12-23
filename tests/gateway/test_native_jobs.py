@@ -28,6 +28,18 @@ class TaskRunner:
     def normalize(self, payload):
         return {'prompt': payload['prompt']}, {'frame': payload['frame'].encode()}
 
+    def prepare_submission(self, payload, inputs):
+        return payload, inputs
+
+    def check_admission(self, payload):
+        pass
+
+    def validate_submission(self, payload, inputs):
+        pass
+
+    def status_context(self, payload):
+        return {}
+
     def start(self, row, payload, inputs, slot):
         if not self.available:
             raise BackendUnavailable('Backend is not ready')
@@ -131,7 +143,7 @@ class NativeJobsTests(unittest.TestCase):
 
     def test_concurrent_inspection_replays_the_same_persisted_task(self):
         inspecting = Barrier(2, timeout=5)
-        self.runner.validate_inputs = lambda _: inspecting.wait()
+        self.runner.validate_submission = lambda payload, inputs: inspecting.wait()
         with ThreadPoolExecutor(max_workers=2) as pool:
             first = pool.submit(self.submit)
             second = pool.submit(self.submit)

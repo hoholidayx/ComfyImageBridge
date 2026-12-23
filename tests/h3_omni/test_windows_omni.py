@@ -136,7 +136,7 @@ class WindowsOmniTests(unittest.TestCase):
         content = video.read_bytes()
         video.unlink()
         runner.client.request.return_value = content
-        receipt = {'filename': 'clip_001.mp4', 'width': 64, 'height': 64}
+        receipt = {'filename': 'clip_001.mp4', 'width': 64, 'height': 64, 'require_audio': False}
         with self.assertRaisesRegex(ValueError, 'decodable'):
             runner.result(task, receipt | {'width': 128})
         self.assertFalse(runner.result_path(task).exists())

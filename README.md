@@ -17,7 +17,7 @@ Windows 原生最小部署放在 E 盘，复用同一套工作流并连接现有
 
 ## 接入
 
-内网客户端连接 `http://<Bridge 内网地址>:<端口>/mcp`。Ubuntu 上的宿主也可用 `comfy-image-mcp --transport stdio --root <部署目录>` 启动原生 stdio。两种传输共用后台 worker 和任务 ID。用 `image_generate` 在一次调用中取回 PNG，或用 `image_submit` 提交，再用 `image_status` 和 `image_result` 续查。两种方式均支持文生图和有序参考图编辑。ChatR 和原版 UNI 均支持最多 10 张参考图。启用 `minimax-h3-image` 后可显式选择，参考图数量和编码像素受实例配置限制。用 MCP `tools/list` 查看提交工具的 `model` 枚举和默认值。
+内网客户端连接 `http://<Bridge 内网地址>:<端口>/mcp`。Ubuntu 上的宿主也可用 `comfy-image-mcp --transport stdio --root <部署目录>` 启动原生 stdio。两种传输共用后台 worker 和任务 ID。MCP 的 `image_generate` 默认最多等 180 秒取回 PNG。长任务可用 `image_submit` 提交，再用 `image_status` 和 `image_result` 续查。两种方式均支持文生图和有序参考图编辑。ChatR 和原版 UNI 均支持最多 10 张参考图。启用 `minimax-h3-image` 后可显式选择，参考图数量和编码像素受实例配置限制。用 MCP `tools/list` 查看提交工具的 `model` 枚举和默认值。
 
 框架保存完整附件和任务记录，按需向模型提供简短回执或附件引用。Linux 共享 worker 的 Monitor 管理 ComfyUI 派发前检查、任务温控和按需启动，人工启停和睡眠恢复沿用同一运维逻辑。按需启动默认关闭。[环境监控与按需启动](ubuntu/README.md#共享-worker-环境监控与按需启动)
 

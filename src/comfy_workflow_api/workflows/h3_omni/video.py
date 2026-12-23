@@ -101,7 +101,7 @@ def main():
     parser.add_argument('dimensions', type=int, nargs='*', metavar='PIXELS')
     args = parser.parse_args()
     if len(args.dimensions) not in (0, 2) or any(value < 1 for value in args.dimensions):
-        parser.error('Provide both positive dimensions or omit them for the legacy defaults')
+        parser.error('Provide both positive dimensions or omit them for the default dimensions')
     return inspect_with_pyav(args.inspect_mp4, *args.dimensions, require_audio=args.require_audio, frames=args.frames)
 
 

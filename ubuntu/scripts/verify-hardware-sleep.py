@@ -22,12 +22,13 @@ import json, sys
 from comfy_workflow_api.backend import BackendContext
 from comfy_workflow_api.operations.comfyui.manager import ComfyUIManager
 from comfy_workflow_api.operations.environment_monitor import ComfyMonitor
-from comfy_workflow_api import sleep_cycle, sleep_guard
+from comfy_workflow_api.operations.power import gate, guard as sleep_guard
 from comfy_workflow_api.storage import write_json
 root, action, payload = sys.argv[1:]
 api = BackendContext(root)
 if action == 'hardware-check':
-    from comfy_workflow_api.hardware_monitor import check, status
+    from comfy_workflow_api.operations.hardware.monitor import check
+    from comfy_workflow_api.operations.hardware.status import status
     value = check(api.root)
     monitored = status(api.root)
     value['monitor_evidence'] = {key: monitored.get(key) for key in ('status', 'kernel_error', 'incidents')}
@@ -53,7 +54,7 @@ else:
     summary['listeners_present'] = bool(current.get('listeners'))
     summary['queue_running'] = len(queue.get('queue_running', [])) if current.get('queue_known') else None
     summary['queue_pending'] = len(queue.get('queue_pending', [])) if current.get('queue_known') else None
-    summary['sleep_cycle'] = sleep_cycle.status(api)
+    summary['sleep_cycle'] = gate.status(api)
     summary['inhibitor'] = {'running': guard.get('running'), 'inhibited': guard.get('inhibited'),
                             'leases': guard.get('leases'), 'idle_sleep_policy': guard.get('idle_sleep_policy')}
     print(json.dumps(summary))

@@ -13,7 +13,7 @@ import threading
 import time
 
 from comfy_workflow_api import WorkflowAPI
-from comfy_workflow_api import sleep_guard as guard
+from comfy_workflow_api.operations.power import guard
 from comfy_workflow_api.storage import now, read_json, write_json
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -59,7 +59,7 @@ def verify():
 
         def child(code, **kwargs):
             return subprocess.run([sys.executable, '-c',
-                'from comfy_workflow_api import WorkflowAPI; from comfy_workflow_api import sleep_guard as g; import json; '
+                'from comfy_workflow_api import WorkflowAPI; from comfy_workflow_api.operations.power import guard as g; import json; '
                 f'api=WorkflowAPI({str(root)!r}, {base_url!r}); '+code],
                 stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=25, check=True, **kwargs)
 

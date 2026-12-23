@@ -9,7 +9,7 @@ description: 用 ComfyImageBridge MCP 的 ChatR Omni v0.2、原版 Qwen Image 2.
 
 在宿主已配置的 MCP 连接上调用 `tools/list`，查找 `image_generate`、`image_submit`、`image_status` 和 `image_result`。宿主可能为工具名添加服务前缀。HTTP 与 Ubuntu stdio 连接到同一部署时共用任务 ID。
 
-Pi 中工具名前缀通常为 `mcp__comfybridge__`。先核对两个提交工具的 `inputSchema.properties.model.enum` 和 `preset.enum`。用户指定的组合不可用时，说明限制，不擅自更换模型。
+本 Skill 适用于直接调用 Bridge MCP。Pi 的 pi-image-generation 插件封装了提交、续查和取图，使用插件时无需重复注册 MCP。直接接入 Pi 时工具名前缀通常为 `mcp__comfybridge__`。先核对两个提交工具的 `inputSchema.properties.model.enum` 和 `preset.enum`。用户指定的组合不可用时，说明限制，不擅自更换模型。
 
 | 用户要做什么 | 模型与说明 |
 | --- | --- |
@@ -28,7 +28,7 @@ Pi 中工具名前缀通常为 `mcp__comfybridge__`。先核对两个提交工�
 1. 每个新任务出一张 PNG。宿主在调用前生成标准小写 UUID 作为 `request_id`，保存原会话、ID、参数和有序附件引用。返回的 `task_id` 就是该 UUID。
 2. `prompt` 为 1–8000 字符。文生图省略 `images` 或传空数组。编辑时首图作底图，其余素材按提示词的引用顺序排列。宿主读取 PNG 文件字节，逐张转为纯 Base64 字符串放进 `images`，去掉 Data URL 前缀。每张最多 20 MiB、每边最多 8192 像素、面积最多 3200 万像素。PNG 文件合计最多 32 MiB，单条 stdio 输入或 HTTP 请求体上限为 48 MiB。
 3. `size` 默认 `auto`，文生图为 1024×1024。精确画布采用 `宽x高`，例如 `1376x2048`，每边 64–2048 且可被 32 整除。比例支持 `1:1`、`2:3`、`3:2`、`3:4`、`4:3`、`9:16`、`16:9`、`21:9`。显式 `seed` 使用 uint64 十进制字符串。
-4. 需要当场取图时用 `image_generate`。默认等待 60 秒，`wait_timeout_seconds` 可设为 1–120 秒，宿主调用及传输超时须留出额外时间。后台交付、多参考图或预计超出等待窗口时用 `image_submit`。收到受理回执后保存并告知任务 ID。
+4. 需要当场取图时用 `image_generate`。默认等待 180 秒（3 分钟），`wait_timeout_seconds` 可设为 1–180 秒，宿主调用及传输超时须留出额外时间。后台交付、多参考图或预计超出等待窗口时用 `image_submit`。收到受理回执后保存并告知任务 ID。
 
 ## 续查与交付
 

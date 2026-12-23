@@ -312,7 +312,7 @@ ComfyUIManager._stop = stop
 ''')
         environment = {**os.environ, 'PYTHONPATH': os.pathsep.join((str(root), str(ROOT/'src'))),
                        'COMFY_WORKFLOW_HOME': str(root)}
-        result = subprocess.run([sys.executable, '-m', 'comfy_workflow_api.sleep_cycle',
+        result = subprocess.run([sys.executable, '-m', 'comfy_workflow_api.operations.power.cycle',
                                  '--root', str(root), 'pre'], env=environment,
                                 text=True, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout+result.stderr)

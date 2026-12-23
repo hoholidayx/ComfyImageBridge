@@ -59,7 +59,10 @@ class _SubmitArguments(_Arguments):
 
 
 class _GenerateArguments(_SubmitArguments):
-    wait_timeout_seconds: int = Field(default=60, ge=1, le=120, description='Seconds to wait after the task is accepted.')
+    wait_timeout_seconds: int = Field(
+        default=180, ge=1, le=180,
+        description='Seconds to wait after acceptance. On timeout, continue with image_status using the same task ID.',
+    )
 
 
 class _TaskArguments(_Arguments):

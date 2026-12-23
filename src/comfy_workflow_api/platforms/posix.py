@@ -15,9 +15,9 @@ def runtime(backend):
     return UbuntuGenerationRuntime(backend)
 
 
-def gateway():
-    from ..gateway.bootstrap import create_managed_app, main
-    return create_managed_app, main
+def gateway_main(argv):
+    from ..gateway.bootstrap import main
+    return main(argv)
 
 
 def private_token(stream):

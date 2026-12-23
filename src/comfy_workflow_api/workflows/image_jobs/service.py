@@ -113,8 +113,7 @@ class ImageJobs:
 
                 request = accepted_h3_request
 
-            accepting = getattr(self.api.runtime, 'accepting', self.api.runtime.fetching)
-            with accepting(task_id):
+            with self.api.runtime.accepting(task_id):
                 self._check_ready()
                 context = {'kind': 'image', 'model': model, 'preset': payload['preset'], 'reference_count': len(images),
                            **{k: canvas[k] for k in ('width', 'height', 'aspect_ratio') if k in canvas}}

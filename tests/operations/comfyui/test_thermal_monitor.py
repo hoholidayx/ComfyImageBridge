@@ -124,12 +124,9 @@ class ThermalMonitorTest(unittest.TestCase):
         self.assertFalse((scope / 'thermal-stop.json').exists())
         self.assertTrue(all(call.args == ('/queue',) for call in self.client.request.call_args_list))
 
-    def test_refused_sleep_keeps_a_live_legacy_registration_until_actual_resume(self):
+    def test_refused_sleep_keeps_a_live_registration_until_actual_resume(self):
         prompt, scope = self.enrol()
         path = self.home / 'prompts' / f'{prompt}.json'
-        entry = read_json(path)
-        entry['epoch'] = {'boot_id': entry.pop('boot_id'), 'cycle_token': None}
-        write_json(path, entry)
         running = {'queue_running': [[0, prompt]], 'queue_pending': []}
         self.client.request.side_effect = lambda route, *_: running if route == '/queue' else {'cancelled': True}
         write_json(self.home / 'state.json', {'cooling': True})

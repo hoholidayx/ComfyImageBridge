@@ -1,5 +1,4 @@
 """Compile and run mixed references with independent first and last guides."""
-from hashlib import sha256
 
 from ...backend import BackendUnavailable, WorkflowRejected
 from ...platforms import host
@@ -46,15 +45,11 @@ def attach_media(graph, reference_video, reference_audio):
 class OmniMultirefRunner(OmniRunner):
     workflow = workflow_id
     compiler_revision = 4
-    previous_compiler_revisions = (1, 2, 3)
 
     def __init__(self, api):
         super().__init__(api)
         self.enabled = api.settings['omni'].get('multiref_enabled', False)
         self.av_references_enabled = host.supports_av and api.settings['omni'].get('av_references_enabled', False)
-
-    def _legacy_version(self, snapshot_hash):
-        return sha256(f'{self.workflow}:{snapshot_hash}'.encode('ascii')).hexdigest()
 
     def require_enabled(self):
         if not self.enabled:
@@ -75,8 +70,8 @@ class OmniMultirefRunner(OmniRunner):
 
     normalize = staticmethod(normalize_multiref)
 
-    def validate_inputs(self, inputs):
-        super().validate_inputs(inputs)
+    def validate_submission(self, payload, inputs):
+        super().validate_submission(payload, inputs)
         if 'reference_mp4' in inputs:
             python = host.video_python(self.api, {})
             try:

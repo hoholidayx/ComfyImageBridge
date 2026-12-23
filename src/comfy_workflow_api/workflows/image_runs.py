@@ -141,9 +141,7 @@ class WorkflowRuns(BackendContext):
             # Current ComfyUI accepts a client-provided UUID. Persist before POST so a lost
             # response can be reconciled against history/queue without re-submitting.
             prompt_id = str(uuid.uuid4())
-            protect = getattr(self.runtime, 'protect_prompt', None)
-            if protect is not None:
-                protect('image', task_id, prompt_id, service_instance_id)
+            self.runtime.protect_prompt('image', task_id, prompt_id, service_instance_id)
             state.update(state="submitting", prompt_id=prompt_id, submitted_at=now())
             write_json(directory / "submission.json", {"prompt_id": state["prompt_id"], "acknowledged": False})
             self._save(directory, state, "Submitting once; UUID persisted before POST")

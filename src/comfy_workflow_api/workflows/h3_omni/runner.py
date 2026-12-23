@@ -60,7 +60,6 @@ def write_video(scope, data):
 class OmniRunner:
     workflow = workflow_id
     compiler_revision = 2
-    previous_compiler_revisions = (1,)
 
     def __init__(self, api):
         self.api = api
@@ -69,9 +68,7 @@ class OmniRunner:
         self.home = api.data / 'omni-runs'
         self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
         snapshot_hash = snapshot()[0]['snapshot_sha256']
-        self.version = self._compiler_version(self.compiler_revision, snapshot_hash)
-        previous = (self._compiler_version(revision, snapshot_hash) for revision in self.previous_compiler_revisions)
-        self.compatible_versions = (self.version, self._legacy_version(snapshot_hash), *previous)
+        self.version = sha256(f'{self.workflow}:{self.compiler_revision}:{snapshot_hash}'.encode('ascii')).hexdigest()
         config = api.settings['omni']
         self.output_dimensions = config.get('output_dimensions')
         self.image_profiles = {parse_resolution(item['resolution']): item['max_images']
@@ -92,12 +89,6 @@ class OmniRunner:
     def status_context(payload):
         width, height = parse_resolution(payload.get('resolution', default_resolution))
         return {'width': width, 'height': height, 'frames': payload.get('target_frames', 124), 'fps': 24}
-
-    def _compiler_version(self, revision, snapshot_hash):
-        return sha256(f'{self.workflow}:{revision}:{snapshot_hash}'.encode('ascii')).hexdigest()
-
-    def _legacy_version(self, snapshot_hash):
-        return snapshot_hash
 
     def scope(self, task_id):
         if not is_job_id(task_id):
@@ -155,7 +146,7 @@ class OmniRunner:
                                      abs(size[0] * size[1] - pixels), size[0] * size[1], size))
         return '{}x{}'.format(*best)
 
-    def validate_inputs(self, inputs):
+    def validate_submission(self, payload, inputs):
         budget = self.image_pixel_budget
         if reference_extensions.keys() & inputs.keys():
             budget = min(budget, max_av_image_pixels)
@@ -320,7 +311,7 @@ class OmniRunner:
         dispatched = False
         try:
             with submission_slot if submission_slot is not None else nullcontext():
-                if receipt['state'] != 'staged' or receipt['template_version'] not in self.compatible_versions:
+                if receipt['state'] != 'staged' or receipt['template_version'] != self.version:
                     raise ValueError('Unexpected Omni dispatch state')
                 graph = read_json(scope / 'graph.json')
                 digest = sha256(json.dumps(graph, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
@@ -332,9 +323,7 @@ class OmniRunner:
                     self._require_ready()
                     resources.sample(before_submit=True)
                     self._require_dispatch()
-                    protect = getattr(self.api.runtime, 'protect_prompt', None)
-                    if protect is not None:
-                        protect('omni', task_id, task_id, instance)
+                    self.api.runtime.protect_prompt('omni', task_id, task_id, instance)
                     self._set_state(scope, 'dispatching', prompt_id=task_id, service_instance_id=instance)
                     self.api.runtime.ticket(task_id)
                     client_id = register(self.api.data / 'gateway/jobs.sqlite3', task_id, task_id,
@@ -411,9 +400,9 @@ class OmniRunner:
                 raise ValueError('ComfyUI did not return an MP4')
             temporary = write_video(scope, data)
             try:
-                width = receipt.get('width', default_dimensions[0])
-                height = receipt.get('height', default_dimensions[1])
-                options = {'require_audio': receipt.get('require_audio', False), 'frames': receipt.get('frames')}
+                width = receipt['width']
+                height = receipt['height']
+                options = {'require_audio': receipt['require_audio'], 'frames': receipt.get('frames')}
                 comfy_python = host.video_python(self.api, options)
                 verify_mp4(temporary, comfy_python, width, height, **options)
                 os.replace(temporary, result)

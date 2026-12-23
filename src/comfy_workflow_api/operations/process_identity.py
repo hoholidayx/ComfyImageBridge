@@ -19,14 +19,7 @@ def identity(pid):
 def matches(saved):
     if not isinstance(saved, dict) or type(saved.get('pid')) is not int or saved.get('uid') != os.getuid():
         return False
-    current = identity(saved['pid'])
-    if not current:
-        return False
-    # Compatibility for pre-upgrade records. New identities always carry boot_id;
-    # the service manager separately verifies boot identity before adoption.
-    if 'boot_id' not in saved:
-        current = {key: value for key, value in current.items() if key != 'boot_id'}
-    return current == saved
+    return bool(saved.get('boot_id') and identity(saved['pid']) == saved)
 
 
 def owner_state(saved):

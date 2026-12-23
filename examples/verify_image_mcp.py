@@ -71,7 +71,11 @@ async def inventory(connection):
         for key in ("model", "preset"):
             require(set(sync[key]["enum"]) == set(properties[key]["enum"]),
                     f"image_generate and image_submit advertise different {key} choices")
-        emit(tools=sorted(TOOLS), unknown_task="task_not_found", models=models, presets=presets)
+        wait = sync["wait_timeout_seconds"]
+        limits = {key: wait[key] for key in ("minimum", "default", "maximum")}
+        require(limits == {"minimum": 1, "default": 180, "maximum": 180}, "Unexpected synchronous wait limits")
+        emit(tools=sorted(TOOLS), unknown_task="task_not_found", models=models, presets=presets,
+             wait_timeout_seconds=limits)
         return tools["image_submit"]
 
 

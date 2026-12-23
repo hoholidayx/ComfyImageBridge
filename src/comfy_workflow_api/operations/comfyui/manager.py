@@ -33,7 +33,7 @@ GRACEFUL_STOP_SECONDS = 120
 
 
 def _busy(current, message='Generation is active; wait or cancel its task before normal stop/restart'):
-    return {**current, 'ready':False, 'healthy':False, 'busy':True,
+    return {**current, 'ready':False, 'busy':True,
             'state':'busy', 'approval_required':False, 'host_awake':True,
             'message':message, 'next_action':'wait_or_cancel_task'}
 
@@ -260,7 +260,7 @@ class ComfyUIManager:
             ended = self._wait_for_shutdown(state,seconds)
             if ended is not None:
                 return ended
-        return {**self.status(), 'blocked':True, 'ready':False, 'healthy':False,
+        return {**self.status(), 'blocked':True, 'ready':False,
                 'state':'blocked', 'approval_required':False,
                 'message':'Owned process did not exit after SIGKILL; possible driver/kernel wait. No repeated restart or reboot.'}
 
@@ -276,11 +276,7 @@ class ComfyUIManager:
                 raise RuntimeError('HTTP service is not an owned listener; refusing adoption')
             saved = read_json(self.state_path)
             if not saved.get('service_instance_id') or not saved.get('process', {}).get('boot_id'):
-                saved['service_instance_id'] = instance_id(saved)
-                saved['process'] = process_identity(saved['process']['pid'])
-                saved['managed_processes'] = list(self._collect_members(saved).values())
-                write_json(self.state_path, saved)
-                current = self.status()
+                raise RuntimeError('Missing service or boot identity; refusing adoption')
             return {**current, 'reused_existing': True}
         if current['owned_process_running']:
             raise RuntimeError('Owned process is alive but HTTP-unhealthy; inspect or request recovery')
@@ -380,7 +376,7 @@ class ComfyUIManager:
             cold = True
         elif current['owned_process_running'] and current.get('crossed_resume'):
             if queue_ids(current) is None or queue_ids(current):
-                return {**current, 'busy':True, 'ready':False, 'healthy':False,
+                return {**current, 'busy':True, 'ready':False,
                         'message':'Owned instance predates resume but queue is busy/unknown; no restart or smoke'}
             stopped = self._stop()
             if stopped.get('busy') or stopped.get('blocked'):
@@ -405,7 +401,7 @@ class ComfyUIManager:
         except Exception as exc:
             current = self.status()
             if isinstance(exc, (ValueError, FileNotFoundError, subprocess.CalledProcessError)) or not current.get('owned_process_running') or current.get('listeners') and not current.get('owned_listener'):
-                return {**current, 'blocked':True, 'ready':False, 'healthy':False, 'failure_kind':'configuration_or_ownership', 'message':str(exc)}
+                return {**current, 'blocked':True, 'ready':False, 'failure_kind':'configuration_or_ownership', 'message':str(exc)}
             result = {**current,'ready':False,'message':str(exc)}
         if result.get('ready') and 'smoke' not in result:
             if queue_ids(result) != []:

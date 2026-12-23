@@ -140,8 +140,7 @@ def _scope(data, entry):
 
 
 def _same_execution(entry):
-    # 0.14.0 stored boot_id inside the admission epoch, alongside the sleep attempt token.
-    recorded = entry.get('boot_id') or entry.get('epoch', {}).get('boot_id')
+    recorded = entry.get('boot_id')
     boot = gate.boot_id()
     if not boot or not recorded:
         return None

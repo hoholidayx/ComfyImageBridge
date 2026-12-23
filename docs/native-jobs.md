@@ -1,6 +1,6 @@
 # ComfyBridge 原生任务接口
 
-原生服务和 `/mcp` 共用 Ubuntu 上的 Bridge 监听端口。H3 Omni 的工作流 共用原生任务队列与执行守护。调用前核对目标实例的版本、工作流开关和已放行尺寸。Qwen UNI 生图见 [MCP 接入](mcp.md)。
+原生服务和 `/mcp` 共用 Ubuntu 上的 Bridge 监听端口。H3 Omni 的工作流共用原生任务队列与执行守护。调用前核对目标实例的版本、工作流开关和已放行尺寸。Qwen UNI 生图见 [MCP 接入](mcp.md)。
 
 | 工作流 | 输入 |
 | --- | --- |
@@ -45,7 +45,7 @@ max_total_image_pixels = 48_000_000
 
 新提交使用被关闭的音视频参考、未启用的音视频尺寸或纯图请求无同画幅可用档位时，返回 `400 invalid_request`。关闭能力前已受理的等待任务，以及派发时发现所需节点或输入槽不可用的任务，记为 `failed/workflow_unavailable`。已有回执、在途任务状态和已完成的成片仍可查询。
 
-构建后的离线验收运行 `.venv/bin/python scripts/check.py`。人员确认原 ComfyUI 就绪后，用 `ubuntu/scripts/mcp-service.sh` 管理 HTTP，用 `ubuntu/scripts/bridge-worker.sh` 管理 Qwen/H3 共享 worker。两者均支持 `start`、`status`、`stop`、`restart`。切换版本前处理在途任务，CLI 指定检出根目录 为 `--root`。使用 `ubuntu/scripts/comfyui-service.sh status` 复核渲染就绪。[共享 worker 与切换](mcp.md#共享-worker-与切换)
+构建后的离线验收运行 `.venv/bin/python scripts/check.py`。人员确认原 ComfyUI 就绪后，用 `ubuntu/scripts/mcp-service.sh` 管理 HTTP，用 `ubuntu/scripts/bridge-worker.sh` 管理 Qwen/H3 共享 worker。两者均支持 `start`、`status`、`stop`、`restart`。切换版本前排空队列。派发时只接受当前编译器版本，版本不匹配的排队任务以 `failed/workflow_version_unavailable` 结束。CLI 指定检出根目录为 `--root`。使用 `ubuntu/scripts/comfyui-service.sh status` 复核渲染就绪。[共享 worker 与切换](mcp.md#共享-worker-与切换)
 
 Omni 依赖目标 ComfyUI 已装的对应节点与模型权重。对目标 AMD GPU，用只读传感器校验热点和风扇 PWM，并核对 ComfyUI 的任务级取消接口。取片使用现有 `ffprobe`，缺少时使用配置中 ComfyUI 环境自带的 PyAV。包的依赖、工作流和代码从同一检出生成。[任务温控](../ubuntu/README.md#任务温控)
 

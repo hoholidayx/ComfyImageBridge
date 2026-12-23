@@ -34,6 +34,12 @@ class OfflineRuntime:
     def submitting(self, task_id, readiness):
         return nullcontext('offline-test-instance')
 
+    def accepting(self, task_id):
+        return nullcontext()
+
+    def protect_prompt(self, kind, task_id, prompt_id, instance):
+        assert kind == 'image' and instance == 'offline-test-instance'
+
     def fetching(self, task_id):
         return nullcontext()
 

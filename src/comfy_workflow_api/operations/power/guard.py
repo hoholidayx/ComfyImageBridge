@@ -125,7 +125,7 @@ def start(api, *, policy=None):
             else:
                 token = uuid.uuid4().hex
                 command = inhibitor_command(driver, token) + [
-                    sys.executable, '-m', 'comfy_workflow_api._sleep_guard_worker', '--root', str(api.root),
+                    sys.executable, '-m', 'comfy_workflow_api.operations.power.guard', '--root', str(api.root),
                     '--base-url', api.client.base_url, '--worker', '--token', token]
                 with (home(api)/'guard.log').open('ab', buffering=0) as log:
                     process = subprocess.Popen(['/usr/bin/nohup', *command], cwd=api.root,
@@ -350,3 +350,7 @@ def main():
     args = parser.parse_args()
     from ...backend import BackendContext
     worker(BackendContext(args.root, args.base_url), args.token)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

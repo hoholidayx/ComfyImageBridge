@@ -12,15 +12,15 @@ H3 Omni 视频使用同一 Bridge 的 `/api/v1/jobs`。调用方需要独立的 
 
 ## Pi 客户端
 
-使用 pi-image-generation 时，配置 `mcpServers.comfybridge.url` 指向 `/mcp`。扩展把 Pi 的 `image_generate` 和 `image_edit` 转成 `image_submit`、`image_status`、`image_result`。编辑按顺序上传 PNG。直连其他供应商的 Images 接口由 Pi 扩展单独配置。
+使用 pi-image-generation 时，在 `~/.pi/agent/pi-image-generation/config.json` 中将 `backends.comfybridge.url` 指向 `/mcp`。扩展把 Pi 的 `image_generate` 和 `image_edit` 转成 `image_submit`、`image_status`、`image_result`。即使 Pi 使用 `async=false`，插件也通过这三个工具等候和取图，MCP 同步等待参数只影响直接调用 Bridge 的 `image_generate`。使用插件无需在 Pi 重复注册 Bridge MCP。编辑按顺序上传 PNG。直连其他供应商的 Images 接口由 Pi 扩展单独配置。
 
-直接使用 Pi 原生 MCP 工具时，把仓库 `skills/comfy-image-mcp/` 连同 `references/` 安装到 Pi 用户目录 `~/.pi/agent/skills/comfy-image-mcp/`。将以下条目合并到 `~/.pi/agent/mcp.json` 的 `mcpServers`，用正式服务地址替换示例地址。保留其他服务的配置。超时留出超过 `image_generate` 最长等待 120 秒的传输余量。
+直接使用 Pi 原生 MCP 工具时，把仓库 `skills/comfy-image-mcp/` 连同 `references/` 安装到 Pi 用户目录 `~/.pi/agent/skills/comfy-image-mcp/`。将以下条目合并到 `~/.pi/agent/mcp.json` 的 `mcpServers`，用正式服务地址替换示例地址。保留其他服务的配置。超时留出超过 `image_generate` 最长等待 180 秒的传输余量。
 
 ```json
 {
   "comfybridge": {
     "url": "http://192.0.2.10:8787/mcp",
-    "timeout": 150,
+    "timeout": 240,
     "description": "ChatR Omni v0.2 与原版 Qwen Image 2.1 UNI 文生图和参考图编辑。按实际工具枚举选择 model 和 preset，支持任务续查与 PNG 取件。"
   }
 }
@@ -125,11 +125,11 @@ ComfyUI 已完成但取图暂时失败时，服务在 `wait_timeout` 内重试�
 {
   "request_id": "4a0c1992-d590-423a-b36b-dae2ec37c60b",
   "prompt": "A blue circle on a white background",
-  "wait_timeout_seconds": 60
+  "wait_timeout_seconds": 180
 }
 ```
 
-- 入队后默认等 60 秒，`wait_timeout_seconds` 可设为 1–120 的整数。将客户端的 MCP 调用超时和 HTTP 读取超时都设得更长，为提交与传输留出时间。
+- 入队后默认等 180 秒（3 分钟），`wait_timeout_seconds` 可设为 1–180 的整数秒。35 步编辑等耗时较长的任务可用 `image_submit`。将客户端的 MCP 调用超时和 HTTP 读取超时都设得更长，为提交与传输留出时间。
 - 等待超时返回 `image_wait_timeout`、`task_id` 和最近一次观察到的 `state`，已受理任务继续执行。收到超时或连接中断时，用原任务 ID 调用 `image_status` 和 `image_result`，或用原 `request_id` 和相同生图参数重调 `image_generate`。只调整等待时长也可续等。
 - 同一数据目录下，HTTP MCP 和所有 stdio 会话合计最多同时处理两个 `image_generate` 调用。参考图解码使用另外两个共享名额。`image_concurrency_limited` 表示同步名额已满，可稍后用原请求 ID 重试。后台提交和查询工具可继续使用。
 
@@ -181,7 +181,7 @@ uv run --project . --locked --extra mcp python examples/verify_image_mcp.py \
   --url http://192.168.1.20:8787/mcp --generate --edit --size 512x512
 ```
 
-默认只发现工具并查询一个不存在的任务。加 `--generate` 后提交一次合成文生图，再用新连接重放同一 ID、检查冲突、轮询、重复取图并校验 PNG 与 SHA-256。`--edit` 追加一次使用生成图和仓库合成色板的参考图编辑。每个任务的本地图片和回执存于临时目录，脚本退出时自动清理。服务端任务仍按各自的保留规则管理。`--wait-seconds` 调整每个任务的轮询时间。脚本把原请求 ID 打印到 stderr，超时或连接中断时应按原 ID 续查。连接 Comfy MCP 时可用示例客户端的 `--task-id`。
+默认只发现工具、核对同步等待范围和默认值并查询一个不存在的任务。加 `--generate` 后提交一次合成文生图，再用新连接重放同一 ID、检查冲突、轮询、重复取图并校验 PNG 与 SHA-256。`--edit` 追加一次使用生成图和仓库合成色板的参考图编辑。每个任务的本地图片和回执存于临时目录，脚本退出时自动清理。服务端任务仍按各自的保留规则管理。`--wait-seconds` 调整每个任务的轮询时间。脚本把原请求 ID 打印到 stderr，超时或连接中断时应按原 ID 续查。连接 Comfy MCP 时可用示例客户端的 `--task-id`。
 
 `verify_image_mcp.py` 只报告图片工具，不能用它判断配音功能是否启用。检查 TTS 时在目标 agent 宿主重连同一 MCP，调用 `tools/list`（宿主可能为工具名加前缀），用新的小写 UUID 调一次 `tts_status`。正常返回 `task_not_found` 即证明查询线路通了，不提交合成；工具已列出也不等同于完成真实合成或附件播放。[验证边界](tts.md#验收边界)
 

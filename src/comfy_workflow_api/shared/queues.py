@@ -22,4 +22,4 @@ def native_queue(api, environment, *, retake=True):
     wait = api.settings['wait_timeout'] if api.settings['environment_monitor']['auto_start'] else None
     return Jobs(api.data, runners, api.settings['gateway']['max_pending_tasks'],
                 environment=environment, environment_timeout=wait, thermal_timeout=api.settings['wait_timeout'],
-                accepting=getattr(api.runtime, 'accepting', api.runtime.fetching))
+                accepting=api.runtime.accepting)

@@ -48,10 +48,12 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(observed['run_script'], hashlib.sha256(run.read_bytes()).hexdigest())
         self.assertEqual(set(observed), {'pyproject.toml', 'uv.lock', 'run_script'})
 
-    def test_identity_checks_boot_before_legacy_compatibility(self):
-        with patch.object(readiness, 'boot_id', return_value='new-boot'), \
-             patch.object(readiness, 'matches', return_value=True):
-            self.assertFalse(service.process_matches(self.root))
+    def test_rejects_missing_or_changed_boot_and_missing_service_identity(self):
+        with patch('comfy_workflow_api.operations.process_identity.identity', return_value=self.root):
+            self.assertTrue(service.process_matches(self.root))
+            self.assertFalse(service.process_matches({**self.root, 'boot_id': 'another-boot'}))
+            self.assertFalse(service.process_matches({k: v for k, v in self.root.items() if k != 'boot_id'}))
+        self.assertIsNone(readiness.instance_id({'process': self.root}))
 
     def test_complete_listener_inventory_retains_unknown_owner_and_ignores_timewait(self):
         proc = self.data/'proc'
@@ -74,7 +76,7 @@ class ServiceTest(unittest.TestCase):
                 self.manager._start()
             spawn.assert_not_called()
 
-    def test_legacy_owned_service_can_be_adopted_but_is_not_yet_ready(self):
+    def test_owned_service_can_be_reused_but_is_not_yet_ready(self):
         value = self.current()
         with patch.object(self.manager, 'status', return_value=value):
             adopted = self.manager._start()
@@ -82,11 +84,9 @@ class ServiceTest(unittest.TestCase):
         self.assertFalse(adopted['ready'])
 
     def verified_status(self, resume='boot:1', owners=True, verified_at='2026-11-06T00:00:00+00:00',
-                        instance='instance', legacy=False):
+                        instance='instance'):
         state = {**self.state, 'launch_resume_id': 'boot:1', 'verification': {
             'success': True, 'service_instance_id': instance, 'resume_id': 'boot:1', 'verified_at': verified_at}}
-        if legacy:
-            state['verification']['workflow_hash'] = 'old-source-fingerprint'
         write_json(self.manager.state_path, state)
         socket = {'owners': [self.child]} if owners else {'owners': []}
         with (
@@ -101,7 +101,8 @@ class ServiceTest(unittest.TestCase):
     def test_http_liveness_is_not_render_readiness_after_resume(self):
         value = self.verified_status(resume='boot:12')
         self.assertTrue(value['http_healthy'])
-        self.assertFalse(value['healthy'])
+        self.assertFalse(value['ready'])
+        self.assertNotIn('healthy', value)
         self.assertTrue(value['crossed_resume'])
         self.assertTrue(value['stale']['render_verification'])
 
@@ -113,8 +114,14 @@ class ServiceTest(unittest.TestCase):
         # No observation timestamp is persisted by status().
         self.assertNotIn('observed_at', read_json(self.manager.state_path))
 
-    def test_legacy_smoke_receipt_still_certifies_the_current_instance(self):
-        self.assertTrue(self.verified_status(legacy=True)['ready'])
+    def test_incomplete_instance_is_not_adopted(self):
+        state = self.state.copy()
+        del state['service_instance_id']
+        write_json(self.manager.state_path, state)
+        with patch.object(self.manager, 'status', return_value=self.current()):
+            with self.assertRaisesRegex(RuntimeError, 'refusing adoption'):
+                self.manager._start()
+        self.assertEqual(read_json(self.manager.state_path), state)
 
     def test_other_instance_or_incomplete_smoke_evidence_is_not_ready(self):
         self.assertFalse(self.verified_status(instance='old-instance')['ready'])

@@ -60,7 +60,7 @@ def render_units(config, controller=CONTROLLER, config_path=CONFIG):
     return {
         MONITOR: MARKER + '[Unit]\nDescription=ComfyUI CPU/GPU health and mail queue\nAfter=local-fs.target\n'
             f'RequiresMountsFor={quoted(root)}\n\n[Service]\nType=simple\n' + common +
-            f'ExecStart={module}hardware_monitor --root {quoted(root)} run\n'
+            f'ExecStart={module}operations.hardware.monitor --root {quoted(root)} run\n'
             'Restart=on-failure\nRestartSec=5\nTimeoutStopSec=10\nNice=10\n'
             '\n[Install]\nWantedBy=multi-user.target\n',
         SLEEP: MARKER + '[Unit]\nDescription=Release ComfyUI resources before sleep\n'
@@ -79,7 +79,7 @@ def render_units(config, controller=CONTROLLER, config_path=CONFIG):
             f'ExecStart={control}coordinator-resume\nTimeoutStartSec=660\nRestart=no\n',
         OWNER: MARKER + '[Unit]\nDescription=Own ComfyUI processes created during sleep recovery\n'
             f'RequiresMountsFor={quoted(root)}\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\n' + common +
-            f'ExecStart={module}sleep_cycle --root {quoted(root)} resume-owner\n'
+            f'ExecStart={module}operations.power.cycle --root {quoted(root)} resume-owner\n'
             'TimeoutStartSec=600\nTimeoutStopSec=140\nRestart=no\n',
     }
 
@@ -164,7 +164,7 @@ def user_command(config, module, action=None, token=None, timeout=155, reason=No
 
 
 def cycle(config, action, token=None, timeout=155, reason=None):
-    return user_command(config, 'comfy_workflow_api.sleep_cycle', action, token, timeout, reason)
+    return user_command(config, 'comfy_workflow_api.operations.power.cycle', action, token, timeout, reason)
 
 
 def phase(value):
@@ -224,7 +224,7 @@ def verify_monitor(config, timeout_seconds=20):
         except ValueError:
             pid = 0
         if unit.get('ActiveState') == 'active' and pid:
-            health = user_command(config, 'comfy_workflow_api.hardware_monitor', 'status',
+            health = user_command(config, 'comfy_workflow_api.operations.hardware.monitor', 'status',
                                   timeout=min(5, max(.05, deadline-time.monotonic())))
             last = {'unit': unit, 'running': health.get('running'), 'stale': health.get('stale')}
             if health.get('running') and not health.get('stale') and health.get('process', {}).get('pid') == pid:
@@ -312,7 +312,7 @@ def installation_config(root, user):
     if account.pw_uid == 0:
         raise ValueError('Run ComfyUI as a regular user, not root')
     python = root / '.venv/bin/python'
-    if not python.is_file() or not (root / 'src/comfy_workflow_api/sleep_cycle.py').is_file():
+    if not python.is_file() or not (root / 'src/comfy_workflow_api/operations/power/cycle.py').is_file():
         raise ValueError('Deploy the complete Ubuntu package and run uv sync --locked first')
     return {'schema_version': 1, 'root': str(root), 'python': str(python),
             'user': user, 'uid': account.pw_uid, 'home': account.pw_dir,
@@ -480,7 +480,7 @@ def main():
             else:
                 result['installed'] = False
                 config = installation_config(args.root, args.user)
-            result['hardware_health'] = user_command(config, 'comfy_workflow_api.hardware_monitor', 'status', timeout=10)
+            result['hardware_health'] = user_command(config, 'comfy_workflow_api.operations.hardware.monitor', 'status', timeout=10)
             result['sleep_cycle'] = cycle(config, 'status', timeout=10)
         else:
             require_root()

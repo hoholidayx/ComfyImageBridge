@@ -1,11 +1,9 @@
-"""Compatible Bridge entry point. Never import Linux-only management on Windows."""
-from .gateway.app import SERVICE, create_app
+"""CLI entry for the active platform's MCP server."""
 from .platforms import host
 
-create_managed_app, main = host.gateway()
 
-
-__all__ = ['SERVICE', 'create_app', 'create_managed_app', 'main']
+def main(argv=None):
+    return host.gateway_main(argv)
 
 
 if __name__ == '__main__':

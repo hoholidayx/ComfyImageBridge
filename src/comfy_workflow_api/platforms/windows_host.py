@@ -9,9 +9,9 @@ def runtime(backend):
     return WindowsGenerationRuntime(backend)
 
 
-def gateway():
-    from .windows_gateway import create_managed_app, main
-    return create_managed_app, main
+def gateway_main(argv):
+    from .windows_gateway import main
+    return main(argv)
 
 
 def private_token(stream):

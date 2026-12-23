@@ -19,7 +19,7 @@ class SleepGuardTest(unittest.TestCase):
         self.temporary.cleanup()
 
     def test_identity_rejects_pid_reuse_and_changed_command(self):
-        saved = {'pid': 123, 'uid': os.getuid(), 'start_ticks': '456', 'command': ['our-worker']}
+        saved = {'pid': 123, 'uid': os.getuid(), 'start_ticks': '456', 'boot_id': 'boot', 'command': ['our-worker']}
         with patch.object(process_identity, 'identity', return_value=saved):
             self.assertTrue(guard.matches(saved))
         for changed in ({**saved, 'start_ticks': '789'}, {**saved, 'command': ['other-process']}, None):
@@ -126,7 +126,7 @@ class SleepGuardTest(unittest.TestCase):
                 args = launch.call_args.args[0]
                 self.assertEqual(args[:2], ['/usr/bin/nohup', tool])
                 self.assertIn(flags, args)
-                self.assertIn('comfy_workflow_api._sleep_guard_worker', args)
+                self.assertIn('comfy_workflow_api.operations.power.guard', args)
                 self.assertEqual(current['driver'], driver)
                 self.assertTrue(launch.call_args.kwargs['start_new_session'])
                 self.assertEqual(launch.call_args.kwargs['stdin'], guard.subprocess.DEVNULL)

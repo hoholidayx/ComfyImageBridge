@@ -210,19 +210,19 @@ class OmniDimensionsTests(unittest.TestCase):
 
     def test_lower_budget_preserves_replay_and_dispatch_and_counts_each_request_slot(self):
         payload = self.request | {'last_frame': self.images[0]}
-        legacy = self.submit('legacy-pngs', self.base_runner, payload)
+        accepted = self.submit('accepted-pngs', self.base_runner, payload)
         self.api.settings['omni']['max_total_image_pixels'] = 31
         self.open()
         with patch('comfy_workflow_api.media_input._verify_png') as complete_decode:
-            self.assertEqual(legacy, self.submit('legacy-pngs', self.base_runner, payload))
-            self.assert_job_error(409, 'request_conflict', 'legacy-pngs', self.base_runner, self.request)
+            self.assertEqual(accepted, self.submit('accepted-pngs', self.base_runner, payload))
+            self.assert_job_error(409, 'request_conflict', 'accepted-pngs', self.base_runner, self.request)
         complete_decode.assert_not_called()
         smaller = self.submit('new-pngs', self.base_runner, payload)
         self.assertEqual([warning['to'] for warning in smaller['warnings']], ['3x3', '3x3'])
         self.base_runner.start = Mock()
         dispatch_tick(self.image_jobs, self.jobs)
         row, _, inputs, _ = self.base_runner.start.call_args.args
-        self.assertEqual(row['task_id'], legacy['task_id'])
+        self.assertEqual(row['task_id'], accepted['task_id'])
         self.assertEqual(inputs['first_png'], inputs['last_png'])
 
     def test_individual_limits_and_full_png_validation_still_apply(self):
@@ -484,26 +484,18 @@ class OmniDimensionsTests(unittest.TestCase):
         self.assertEqual(self.jobs.result('client', done['task_id']), (output, result))
         self.assertEqual(self.submit('done', self.mixed_runner, self.mixed)['state'], 'completed')
 
-    def test_legacy_versions_dispatch_with_the_recorded_dimensions(self):
+    def test_only_current_compiler_version_dispatches(self):
         self.open(mixed=True, limits=dimensions)
-        snapshot_hash = compiler.snapshot()[0]['snapshot_sha256']
-        mixed_hash = sha256(f'{self.mixed_runner.workflow}:{snapshot_hash}'.encode('ascii')).hexdigest()
-        for executor, payload, legacy_version in (
-            (self.base_runner, self.request, snapshot_hash),
-            (self.mixed_runner, self.mixed | {'resolution': '832x480'}, mixed_hash),
-            (self.mixed_runner, self.mixed, sha256(f'{self.mixed_runner.workflow}:1:{snapshot_hash}'.encode()).hexdigest()),
-        ):
+        for executor, payload in ((self.base_runner, self.request), (self.mixed_runner, self.mixed)):
             with self.subTest(workflow=executor.workflow):
-                task = self.submit(legacy_version, executor, payload)
-                self.assertNotEqual(legacy_version, executor.version)
+                task = self.submit(executor.workflow, executor, payload)
                 with self.jobs.store.transaction() as db:
-                    db.execute('UPDATE jobs SET version=? WHERE task_id=?', (legacy_version, task['task_id']))
+                    db.execute("UPDATE jobs SET version='obsolete' WHERE task_id=?", (task['task_id'],))
                 executor.start = Mock()
                 dispatch_tick(self.image_jobs, self.jobs)
-                row, normalized, *_ = executor.start.call_args.args
-                self.assertEqual(row['version'], legacy_version)
-                self.assertEqual(normalized.get('resolution'), payload.get('resolution'))
-                self.jobs._update(task['task_id'], 'failed')
+                executor.start.assert_not_called()
+                result = self.jobs.status('client', task['task_id'])
+                self.assertEqual((result['state'], result['error_code']), ('failed', 'workflow_version_unavailable'))
 
     def test_native_request_stages_uploads_and_reconciles_reference_media(self):
         from httpx2 import ASGITransport, AsyncClient
@@ -631,8 +623,7 @@ class OmniDimensionsTests(unittest.TestCase):
             raise AssertionError(path)
 
         executor.client.request.side_effect = reject
-        receipt['template_version'] = executor.compatible_versions[1]
-        write_json(scope / 'receipt.json', receipt)
+        self.assertEqual(receipt['template_version'], executor.version)
         executor.worker(task_id)
         self.assertEqual(executor.client.upload.call_count, 3)
         self.assertEqual(executor.status(task_id)['error_code'], 'prompt_rejected')
@@ -671,16 +662,17 @@ class OmniDimensionsTests(unittest.TestCase):
 
         asyncio.run(check_http())
 
-    def test_receipt_dimensions_and_legacy_defaults_reach_mp4_validation(self):
+    def test_receipt_dimensions_reach_mp4_validation(self):
         executor = self.base_runner
         executor.client.request.return_value = b'\0\0\0\x18ftypfixture'
         with patch('comfy_workflow_api.settings.service_paths', return_value=(self.api.root, None, None)), \
                 patch.object(self.runner_module, 'verify_mp4') as verify:
-            for metadata, expected in (({}, (768, 448)), ({'width': 800, 'height': 448}, (800, 448))):
+            for width, height in ((768, 448), (800, 448)):
                 task_id = str(uuid4())
                 executor.scope(task_id).mkdir()
-                executor.result(task_id, {'filename': 'clip_001.mp4', **metadata})
-                self.assertEqual(verify.call_args.args[2:], expected)
+                executor.result(task_id, {'filename': 'clip_001.mp4', 'width': width, 'height': height,
+                                          'require_audio': False})
+                self.assertEqual(verify.call_args.args[2:], (width, height))
 
 
 class OmniVideoTests(unittest.TestCase):

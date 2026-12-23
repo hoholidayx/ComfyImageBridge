@@ -44,12 +44,6 @@ class Jobs:
             item.update({key: preparation[key] for key in ('requested_resolution', 'actual_resolution', 'warnings')})
         return item
 
-    @staticmethod
-    def _check_admission(runner, payload):
-        check = getattr(runner, 'check_admission', None)
-        if check is not None:
-            check(payload)
-
     def _replay(self, row, fingerprint):
         if row['fingerprint'] != fingerprint:
             raise JobError(409, 'request_conflict', 'Idempotency key is already bound to other inputs')
@@ -75,14 +69,9 @@ class Jobs:
         task_id = str(uuid.uuid4())
         try:
             with self.accepting(task_id):
-                if (prepare := getattr(runner, 'prepare_submission', None)) is not None:
-                    normalized, inputs = prepare(normalized, inputs)
-                self._check_admission(runner, normalized)
-                validate = getattr(runner, 'validate_submission', None)
-                if validate is not None:
-                    validate(normalized, inputs)
-                elif (validate := getattr(runner, 'validate_inputs', None)) is not None:
-                    validate(inputs)
+                normalized, inputs = runner.prepare_submission(normalized, inputs)
+                runner.check_admission(normalized)
+                runner.validate_submission(normalized, inputs)
                 if self.environment is not None:
                     self.environment.require_gpu_available()
                 with self.store.transaction(immediate=True) as db:
@@ -92,9 +81,7 @@ class Jobs:
                     if self.store.pending_count(db) >= self.max_pending:
                         raise JobError(429, 'queue_full', 'The Bridge native task queue is full')
                     context = {'kind': 'video', 'workflow': workflow}
-                    describe = getattr(runner, 'status_context', None)
-                    if describe is not None:
-                        context.update(describe(normalized))
+                    context.update(runner.status_context(normalized))
                     self.store.insert(db, task_id, owner, request_key, fingerprint, workflow, runner.version,
                                       normalized, secrets.randbelow(2**31), inputs, context)
                     return self._public(self._owned(db, owner, task_id))
@@ -188,11 +175,11 @@ class Jobs:
             if self.environment is not None:
                 self.environment.require_dispatch()
             runner = self.runners[row['workflow']]
-            if row['version'] not in getattr(runner, 'compatible_versions', (runner.version,)):
-                self._update(task_id, 'queued', 'workflow_version_unavailable', delay=30)
+            if row['version'] != runner.version:
+                self._update(task_id, 'failed', 'workflow_version_unavailable')
                 return
             payload = json.loads(row['payload'])
-            self._check_admission(runner, payload)
+            runner.check_admission(payload)
             runner.start(row, payload, inputs, slot)
         except ExternalGpuBusy as exc:
             self._update(task_id, 'failed', exc.code)

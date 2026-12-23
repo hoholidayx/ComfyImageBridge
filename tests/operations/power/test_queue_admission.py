@@ -28,7 +28,10 @@ class QueueAdmissionTest(unittest.TestCase):
         self.manager = Mock()
         self.manager.status.return_value = {'owned_process_running': False, 'listeners': []}
         self.images = ImageJobs(self.api, readiness=lambda: False, wait_for_environment=True)
-        runner = Mock(spec=['workflow', 'version', 'normalize'], workflow='example', version='test')
+        runner = Mock(spec=['workflow', 'version', 'normalize', 'prepare_submission', 'check_admission',
+                            'validate_submission', 'status_context'], workflow='example', version='test')
+        runner.prepare_submission.side_effect = lambda payload, inputs: (payload, inputs)
+        runner.status_context.return_value = {}
         runner.normalize.side_effect = lambda payload: (payload, {})
         self.native = Jobs(self.api.data, [runner], 4, accepting=self.api.runtime.accepting)
 

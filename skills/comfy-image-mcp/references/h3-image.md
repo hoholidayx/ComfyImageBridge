@@ -29,4 +29,4 @@ MCP 新任务省略 `preset` 时使用 `quality`。重试保留首次请求的 `
 | 8 张独立 256×256 参考图，输出 1376×2048 | 170–172 秒 |
 | 16 张独立 256×256 参考图，输出 1376×2048 | 436.99 秒，超过 5 分钟，正式配置上限为 8 张 |
 
-8 图任务使用 `image_submit` 后按原 ID 取图。5 分钟是这台机器筛选日常配置的门槛，MCP 单次同步等待上限为 120 秒。[实机验收与测量条件](https://github.com/hoholidayx/ComfyImageBridge/blob/main/docs/mcp-rollout.md)
+8 图任务使用 `image_submit` 后按原 ID 取图。5 分钟是这台机器筛选日常配置的门槛，MCP 单次同步默认等待 180 秒，上限也是 180 秒。[实机验收与测量条件](https://github.com/hoholidayx/ComfyImageBridge/blob/main/docs/mcp-rollout.md)

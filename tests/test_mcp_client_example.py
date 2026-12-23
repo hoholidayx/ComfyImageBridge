@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
-from typing import Literal
+from typing import Annotated, Literal
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -17,6 +17,7 @@ from mcp import Client
 from mcp.server import MCPServer
 from mcp.types import CallToolResult, ImageContent
 from PIL import Image
+from pydantic import Field
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -68,7 +69,12 @@ class AcceptanceEntryTests(unittest.IsolatedAsyncioTestCase):
                 return conflict("request_conflict")
             return CallToolResult(content=[], structured_content={"state": "pending", "task_id": request_id})
 
-        server.tool(name="image_generate")(image_submit)
+        @server.tool()
+        def image_generate(request_id: str, prompt: str, images: list[str] | None = None,
+                           model: Literal["chatr-omni-90k", "qwen-image-2.1"] = "chatr-omni-90k",
+                           preset: Literal["fast", "quality"] = "fast",
+                           wait_timeout_seconds: Annotated[int, Field(ge=1, le=180)] = 180):
+            raise AssertionError("The acceptance client must use image_submit for generation")
 
         @server.tool()
         def image_status(task_id: str):

@@ -150,7 +150,7 @@ class Sender:
                 return
             self.event_id = due['id']
             self.attempts = due['attempts']
-            command = [sys.executable, '-m', 'comfy_workflow_api.hardware_monitor', '--root', str(self.root),
+            command = [sys.executable, '-m', 'comfy_workflow_api.operations.hardware.monitor', '--root', str(self.root),
                        '_send', '--event-id', self.event_id]
             self.process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL, start_new_session=True, pass_fds=(lock.fileno(),))

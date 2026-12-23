@@ -1,7 +1,6 @@
 """Read-only readiness evidence for the locally managed ComfyUI instance."""
 
 from datetime import datetime
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -11,7 +10,7 @@ from urllib.parse import urlsplit
 
 from ...client import Client
 from ...settings import bridge_base_url
-from ..process_identity import identity, matches
+from ..process_identity import identity as process_identity, matches as process_matches
 from ...storage import now, read_json
 
 
@@ -20,17 +19,6 @@ def boot_id():
         return Path('/proc/sys/kernel/random/boot_id').read_text().strip()
     except OSError:
         return None
-
-
-def process_identity(pid):
-    item = identity(pid)
-    if item:
-        item['boot_id'] = boot_id()
-    return item
-
-
-def process_matches(item):
-    return bool(item and (not item.get('boot_id') or item['boot_id'] == boot_id()) and matches({k:v for k,v in item.items() if k != 'boot_id'}))
 
 
 def group(pid):
@@ -114,13 +102,7 @@ def same_resume(left, right):
 
 
 def instance_id(state):
-    if state.get('service_instance_id'):
-        return state['service_instance_id']
-    process = state.get('process') or {}
-    if not process.get('pid'):
-        return None
-    raw = [process.get('boot_id') or boot_id(), process.get('pid'), process.get('start_ticks'), process.get('uid')]
-    return 'legacy-'+hashlib.sha256(json.dumps(raw).encode()).hexdigest()[:24]
+    return state.get('service_instance_id')
 
 
 def known_members(state):
@@ -277,5 +259,4 @@ def observe(data, client, port):
                                        not same_resume(state.get('launch_resume_id') or verification.get('resume_id'), resume.get('resume_id'))),
                    stale={'instance_metadata': False, 'http': False, 'render_verification': not verified,
                           'resume': resume.get('source') == 'unknown'})
-    current['healthy'] = current['ready']  # Compatibility, never HTTP-only liveness.
     return current

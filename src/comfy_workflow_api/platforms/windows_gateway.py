@@ -37,13 +37,6 @@ def build(root):
     return create_app(images, host=host, port=port, run_worker=run, native_jobs=native, clients=clients)
 
 
-def create_managed_app(root, base_url, *, host, port):
-    settings = load_settings(root)
-    if (host, port) != mcp_listen(settings) or base_url != bridge_base_url(settings):
-        raise ValueError('Windows HTTP frontend must use the endpoints in the deployment config')
-    return build(root)
-
-
 def main(argv=None):
     """Foreground entry point for the same image MCP and HTTP API."""
     import argparse

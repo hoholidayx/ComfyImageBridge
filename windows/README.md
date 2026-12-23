@@ -52,13 +52,11 @@ E:\ComfyBridge\.venv\Scripts\python.exe -B -m unittest discover -s . -p "test_*.
 
 原生视频凭据仅放在获准客户端，**不要**抄到文档或聊天。图像/视频 MCP 返回任务应从对应接口取回；`data` 下原始回执不是客户端 API。开启多图或其它模型前另做验证。
 
-### 从 0.18.x 升级
-
-升级前把图片客户端切换到 `/mcp`，用 `tools/list` 获取模型。确认两个任务库与 ComfyUI 队列空闲。旧版先将 `[openai_images]` 的 `enabled` 设为 `false`，仅重启 Bridge，验证图片工具能提交、重新连接、续查和取图。升级到 0.19.0 后从私有配置移除整个旧表，保留 `[mcp]`、`[gateway.client_tokens]` 及模型配置。使用同一数据目录，已有任务继续按原 ID 查询。验证健康检查、视频接口认证和 MCP 回图。回退时排空并停止 Bridge，恢复上一版 app 及对应配置，再启动 Bridge。
-
 ## UNI 模型切换
 
-升级前核对[权重及固定参数](../docs/configuration.md#uni-模型和档位)。保留 `scoped_edit_miopen = true` 和已安装的编辑节点。无需更改模型别名、LAN 监听或启动脚本。回退至 90K 时排空队列，停止 Bridge，按提交 `afc8e17` 恢复整套 app 后启动，保留独立配置、历史数据和 ComfyUI 工作流。
+升级前核对[权重及固定参数](../docs/configuration.md#uni-模型和档位)。保留 `scoped_edit_miopen = true` 和已安装的编辑节点。公开 ID 中的 `90k` 是现用模型名的一部分。运行只需要 v0.2 主权重和 8 步 LoRA，4 步仅供独立 UI 测试。回退 Bridge 时选用支持 v0.2 的发布包，沿用独立配置和数据。
+
+直接调用 MCP 的 `image_generate` 默认等待 180 秒，可传 1–180 秒。等待超时后用原任务 ID 续查。Pi 图片插件继续使用异步提交和轮询，见 [MCP 接入](../docs/mcp.md#pi-客户端)。
 
 默认 `chatr-omni-90k` 对应 ChatR Omni v0.2（er_sde/simple），`fast` 8 步，`quality` 35 步。原版用 `qwen-image-2.1`，`fast` 6 步，`quality` 40 步。省略档位时 ChatR 用 fast，原版用 quality。只切换部署默认模型时，在现有 `[qwen_image]` 下使用 `default_model = "qwen-image-2.1"`，恢复用 `"chatr-omni-90k"`。保留现有编辑编码器设置。排空后用 `bridge.ps1 restart`，重连 MCP。无需重启 ComfyUI。
 

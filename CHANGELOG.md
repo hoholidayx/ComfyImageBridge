@@ -1,12 +1,17 @@
 # 变更记录
 
+## 0.21.0 · MCP 同步等待与接口清理
+
+- MCP `image_generate` 默认及最大等待时间改为 180 秒，超时后按原 ID 续查。Pi 图片工具和 Bridge 异步接口保持不变。
+- H3 只派发当前编译器的任务，删除旧回执补值、旧运行时方法和运维模块转发。Ubuntu 的监控和恢复单元升级见[安装与管理](docs/hardware-monitor.md#安装与管理)。
+
 ## 0.20.0 · ChatR Omni v0.2
 
 - 默认模型别名保持 `chatr-omni-90k`，文生图和编辑使用 v0.2 INT8 ConvRot，fast 8 步、quality 35 步，采用 er_sde/simple。原版 UNI 与 H3 保持原有执行路径。[模型和档位](docs/configuration.md#uni-模型和档位)
 
 ## 0.19.0 · 图片客户端统一使用原生 MCP
 
-- 移除 `/v1/models`、`/v1/images/generations`、`/v1/images/edits` 和旧的 `openai_images` 配置。迁移步骤见 [Windows 升级](windows/README.md#从-018x-升级)。
+- 移除 `/v1/models`、`/v1/images/generations`、`/v1/images/edits` 和旧的 `openai_images` 配置。见 [Windows 接入](windows/README.md)。
 - 图片模型从 MCP 工具发现，参考图由客户端准备为有序 PNG。现有任务 ID、结果库、原生视频接口和 Ubuntu 配音工具保持可用。
 
 ## 0.18.1 · 统一使用当前图片接口

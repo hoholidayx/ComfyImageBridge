@@ -6,6 +6,8 @@
 
 ## 安装与管理
 
+0.21.0 的监控和恢复单元直接调用 `comfy_workflow_api.operations.hardware.monitor` 和 `comfy_workflow_api.operations.power.cycle`。已安装这些单元的 Ubuntu 主机升级时，用下方安装命令同步更新单元和协调器，再核对状态。ComfyUI 的渲染就绪字段为 `ready`。缺少启动身份或实例 ID 时禁止接管进程。
+
 先部署完整 Ubuntu 包并运行 `uv sync --locked`，保留已有 `config/settings.toml` 与 `data/`。将示例配置中的 `[monitor]`、`[monitor.smtp]` 合并到实际配置。安装使用当前登录的 ComfyUI 用户；从 root 登录环境执行时须传 `--user`。
 
 ```bash

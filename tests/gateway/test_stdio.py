@@ -65,9 +65,9 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
         self.stderr = self.enterContext((self.root/'stderr.log').open('w'))
 
     @asynccontextmanager
-    async def client(self, mode='auto'):
+    async def client(self):
         params = StdioServerParameters(command=self.command, args=self.args, env=self.env)
-        async with Client(stdio_client(params, errlog=self.stderr), mode=mode, read_timeout_seconds=15) as client:
+        async with Client(stdio_client(params, errlog=self.stderr), read_timeout_seconds=15) as client:
             yield client
 
     async def raw(self):
@@ -91,8 +91,8 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
         process.stdin.write(json.dumps(message).encode() + b'\n')
         await process.stdin.drain()
 
-    async def discover(self, mode):
-        async with self.client(mode) as client:
+    async def discover(self):
+        async with self.client() as client:
             return {tool.name for tool in (await client.list_tools()).tools}
 
     async def worker_command(self, action):
@@ -106,8 +106,8 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
         config = Path(self.env['COMFY_BRIDGE_CONFIG'])
         config.write_text(config.read_text().replace('host="127.0.0.1"', 'host="unused-http-interface"'))
         with worker_lock(self.control.lock_file.parent):
-            self.assertEqual(await self.discover('auto'), TOOLS)
-            async with self.client('legacy') as client:
+            self.assertEqual(await self.discover(), TOOLS)
+            async with self.client() as client:
                 self.assertEqual({tool.name for tool in (await client.list_tools()).tools}, TOOLS)
                 task = str(uuid4())
                 result = await client.call_tool('image_status', {'task_id': task})
@@ -121,6 +121,7 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(probe.returncode, 0, (self.root/'stderr.log').read_text())
             self.assertEqual(json.loads(output), {
                 'tools': sorted(TOOLS), 'unknown_task': 'task_not_found',
+                'wait_timeout_seconds': {'minimum': 1, 'default': 180, 'maximum': 180},
                 'models': ['chatr-omni-90k', 'qwen-image-2.1'], 'presets': ['fast', 'quality'],
             })
         self.assertFalse(self.control.state_file.exists())
@@ -152,7 +153,7 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
     @unittest.skipUnless(sys.platform == 'linux', 'requires Linux process identity, flock ownership and pidfd')
     async def test_two_cold_starts_eof_http_replay_and_worker_recovery(self):
         self.addCleanup(self.control.run, 'stop')
-        discovered = await asyncio.gather(self.discover('auto'), self.discover('legacy'))
+        discovered = await asyncio.gather(self.discover(), self.discover())
         self.assertEqual(discovered, [TOOLS, TOOLS])
         worker = self.control.status()
         self.assertTrue(worker['healthy'] and worker['owned_process'] and worker['ignores_sighup'])

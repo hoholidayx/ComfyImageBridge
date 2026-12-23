@@ -50,7 +50,6 @@ class RetakeRunner(OmniRunner):
 
     def __init__(self, api):
         super().__init__(api)
-        self.compatible_versions = (self.version,)
         self.profiles = [] if not host.supports_av else api.settings['omni'].get('retake_profiles', [])
 
     def check_admission(self, payload):
@@ -63,7 +62,7 @@ class RetakeRunner(OmniRunner):
             raise WorkflowRejected('invalid_request', f'Retake {resolution}, {frames} frames is not enabled on this Bridge')
 
     def validate_submission(self, payload, inputs):
-        super().validate_inputs(inputs)
+        super().validate_submission(payload, inputs)
         python = host.video_python(self.api, {})
         try:
             verify_reference_mp4(inputs['reference_mp4'], python, frames=payload['target_frames'])
