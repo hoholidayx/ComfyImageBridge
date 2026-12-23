@@ -12,7 +12,7 @@ Windows 原生最小部署放在 E 盘，复用同一套工作流并连接现有
 
 | 模型 | `fast` | `quality` |
 | --- | --- | --- |
-| `chatr-omni-90k` | Turbo 8 步（默认） | 35 步，CFG 5 |
+| `chatr-omni` | Turbo 8 步（默认） | 35 步，CFG 5 |
 | `qwen-image-2.1`（原版 UNI） | Pruna 6 步 | 40 步，CFG 1（默认） |
 
 ## 接入

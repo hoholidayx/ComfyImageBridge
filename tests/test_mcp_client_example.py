@@ -32,7 +32,7 @@ class ClientExampleTests(unittest.TestCase):
             command = [sys.executable, str(EXAMPLES / "mcp_client.py"), "--state-dir", temporary]
             for identity in ("--request-id", "--task-id"):
                 result = subprocess.run(
-                    [*command, identity, identifier, "--model", "chatr-omni-90k", "--preset", "quality"],
+                    [*command, identity, identifier, "--model", "chatr-omni", "--preset", "quality"],
                     capture_output=True, text=True, check=True, timeout=10,
                 )
                 self.assertEqual(json.loads(result.stdout), {
@@ -62,7 +62,7 @@ class AcceptanceEntryTests(unittest.IsolatedAsyncioTestCase):
 
         @server.tool()
         def image_submit(request_id: str, prompt: str, images: list[str] | None = None,
-                         model: Literal["chatr-omni-90k", "qwen-image-2.1"] = "chatr-omni-90k",
+                         model: Literal["chatr-omni", "qwen-image-2.1"] = "chatr-omni",
                          preset: Literal["fast", "quality"] = "fast"):
             request = (prompt, preset, tuple(base64.b64decode(image) for image in (images or [])), model)
             if requests.setdefault(request_id, request) != request:
@@ -71,7 +71,7 @@ class AcceptanceEntryTests(unittest.IsolatedAsyncioTestCase):
 
         @server.tool()
         def image_generate(request_id: str, prompt: str, images: list[str] | None = None,
-                           model: Literal["chatr-omni-90k", "qwen-image-2.1"] = "chatr-omni-90k",
+                           model: Literal["chatr-omni", "qwen-image-2.1"] = "chatr-omni",
                            preset: Literal["fast", "quality"] = "fast",
                            wait_timeout_seconds: Annotated[int, Field(ge=1, le=180)] = 180):
             raise AssertionError("The acceptance client must use image_submit for generation")

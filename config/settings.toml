@@ -11,7 +11,7 @@ port = 8787
 
 [qwen_image]
 # Stable public ID for ChatR Omni v0.2.
-default_model = "chatr-omni-90k"
+default_model = "chatr-omni"
 
 [image_jobs]
 max_pending_tasks = 8

@@ -92,7 +92,7 @@ if __name__ == '__main__':
     p.add_argument('--url',default='http://127.0.0.1:8787')
     p.add_argument('--output-dir',type=Path,required=True)
     modes=p.add_mutually_exclusive_group()
-    p.add_argument('--model',choices=('chatr-omni-90k','qwen-image-2.1'))
+    p.add_argument('--model',choices=('chatr-omni','qwen-image-2.1'))
     p.add_argument('--preset',choices=('fast','quality'))
     modes.add_argument('--edit',type=Path,nargs='+')
     modes.add_argument('--video',type=Path)

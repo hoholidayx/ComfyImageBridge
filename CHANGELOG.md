@@ -1,5 +1,9 @@
 # 变更记录
 
+## 0.22.0 · ChatR 公开模型名
+
+- ChatR Omni v0.2 的唯一模型 ID 为 `chatr-omni`。升级时同步修改部署配置和显式指定模型的调用方。省略模型继续走部署默认值，档位和工作流不变。
+
 ## 0.21.0 · MCP 同步等待与接口清理
 
 - MCP `image_generate` 默认及最大等待时间改为 180 秒，超时后按原 ID 续查。Pi 图片工具和 Bridge 异步接口保持不变。
@@ -7,7 +11,7 @@
 
 ## 0.20.0 · ChatR Omni v0.2
 
-- 默认模型别名保持 `chatr-omni-90k`，文生图和编辑使用 v0.2 INT8 ConvRot，fast 8 步、quality 35 步，采用 er_sde/simple。原版 UNI 与 H3 保持原有执行路径。[模型和档位](docs/configuration.md#uni-模型和档位)
+- 文生图和编辑使用 v0.2 INT8 ConvRot，fast 8 步、quality 35 步，采用 er_sde/simple。原版 UNI 与 H3 保持原有执行路径。[模型和档位](docs/configuration.md#uni-模型和档位)
 
 ## 0.19.0 · 图片客户端统一使用原生 MCP
 
@@ -20,7 +24,7 @@
 
 ## 0.18.0 · ChatR 和原版 UNI 分开选模型
 
-- 文生图与编辑都支持 `chatr-omni-90k` 的 8 步 Turbo 和 35 步非加速版，以及 `qwen-image-2.1` 的 6 步 Pruna 和 40 步原版。MCP、OpenAI Images、SDK 和 CLI 共用模型映射。
+- 文生图与编辑都支持 ChatR 的 8 步 Turbo 和 35 步非加速版，以及 `qwen-image-2.1` 的 6 步 Pruna 和 40 步原版。MCP、OpenAI Images、SDK 和 CLI 共用模型映射。
 - 移除 `chatr` 档位。新安装默认使用 ChatR fast，显式指定原版时默认使用原版 quality。
 
 ## 0.17.0 · 任务进度查询

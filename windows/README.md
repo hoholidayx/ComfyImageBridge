@@ -54,11 +54,11 @@ E:\ComfyBridge\.venv\Scripts\python.exe -B -m unittest discover -s . -p "test_*.
 
 ## UNI 模型切换
 
-升级前核对[权重及固定参数](../docs/configuration.md#uni-模型和档位)。保留 `scoped_edit_miopen = true` 和已安装的编辑节点。公开 ID 中的 `90k` 是现用模型名的一部分。运行只需要 v0.2 主权重和 8 步 LoRA，4 步仅供独立 UI 测试。回退 Bridge 时选用支持 v0.2 的发布包，沿用独立配置和数据。
+升级前核对[权重及固定参数](../docs/configuration.md#uni-模型和档位)。保留 `scoped_edit_miopen = true` 和已安装的编辑节点。升级时将 `[qwen_image].default_model` 及调用方显式指定的 ChatR 模型名统一改为 `chatr-omni`。运行只需要 v0.2 主权重和 8 步 LoRA，4 步仅供独立 UI 测试。回退 Bridge 时同步恢复对应版本的模型名配置，保留任务数据。
 
 直接调用 MCP 的 `image_generate` 默认等待 180 秒，可传 1–180 秒。等待超时后用原任务 ID 续查。Pi 图片插件继续使用异步提交和轮询，见 [MCP 接入](../docs/mcp.md#pi-客户端)。
 
-默认 `chatr-omni-90k` 对应 ChatR Omni v0.2（er_sde/simple），`fast` 8 步，`quality` 35 步。原版用 `qwen-image-2.1`，`fast` 6 步，`quality` 40 步。省略档位时 ChatR 用 fast，原版用 quality。只切换部署默认模型时，在现有 `[qwen_image]` 下使用 `default_model = "qwen-image-2.1"`，恢复用 `"chatr-omni-90k"`。保留现有编辑编码器设置。排空后用 `bridge.ps1 restart`，重连 MCP。无需重启 ComfyUI。
+默认 `chatr-omni` 对应 ChatR Omni v0.2（er_sde/simple），`fast` 8 步，`quality` 35 步。原版用 `qwen-image-2.1`，`fast` 6 步，`quality` 40 步。省略档位时 ChatR 用 fast，原版用 quality。只切换部署默认模型时，在现有 `[qwen_image]` 下使用 `default_model = "qwen-image-2.1"`，恢复用 `"chatr-omni"`。保留现有编辑编码器设置。排空后用 `bridge.ps1 restart`，重连 MCP。无需重启 ComfyUI。
 
 计划任务继承交互登录限制。没有已登录的桌面时，手工运行该任务可能不启动进程。确认没有监听或正在加载的后端，再通过 Win32_Process.Create 从 E:\ComfyUI 执行 `cmd.exe /d /c "E:\ComfyUI\Start-ComfyUI.cmd <NUL > E:\ComfyUI\stage\comfy-task.log 2>&1"`。独立会话复查进程、端口和系统信息，不要重复启动。
 
@@ -76,7 +76,7 @@ $app='E:\ComfyBridge\app'
 & $py "$app\windows\smoke.py" --video "$app\examples\robot.png" --token E:\ComfyBridge\secrets\local.token --url http://<Windows-LAN-IP>:8787 --output-dir E:\tmp\comfybridge-smoke
 ```
 
-用 `--model chatr-omni-90k` 或 `--model qwen-image-2.1` 选模型，分别加 `--preset fast` 或 `--preset quality`。可传 `--edit robot.png palette.png` 验双图。省略模型和档位使用部署默认值。
+用 `--model chatr-omni` 或 `--model qwen-image-2.1` 选模型，分别加 `--preset fast` 或 `--preset quality`。可传 `--edit robot.png palette.png` 验双图。省略模型和档位使用部署默认值。
 
 2026-12-10，实际 Windows / RX 7900 XTX，ComfyUI 0.48.0、保留 1 GiB 显存。以下是三次**单次端到端耗时**（提交、轮询、取件与校验），非吞吐基准：
 

@@ -4,12 +4,12 @@
 
 | `model` | `preset` | 实际执行 |
 | --- | --- | --- |
-| `chatr-omni-90k` | `fast` 或省略 | v0.2 + Turbo LoRA 1.0，8 步，CFG 1 |
-| `chatr-omni-90k` | `quality` | v0.2，关闭 Turbo，35 步，CFG 5 |
+| `chatr-omni` | `fast` 或省略 | v0.2 + Turbo LoRA 1.0，8 步，CFG 1 |
+| `chatr-omni` | `quality` | v0.2，关闭 Turbo，35 步，CFG 5 |
 | `qwen-image-2.1` | `fast` | 原版 UNI + Pruna LoRA，6 步，CFG 1 |
 | `qwen-image-2.1` | `quality` 或省略 | 原版 UNI，关闭加速，40 步，CFG 1 |
 
-ChatR Omni v0.2 使用 er_sde/simple，原版使用 Euler/simple，均为原生 KSampler、denoise 1。MCP 不传 steps、cfg、negative_prompt 或权重文件名。用户要 ChatR 多步版时，传 `"model":"chatr-omni-90k","preset":"quality"`。35 步编辑建议使用 `image_submit`，同步调用默认等待 180 秒，部分编辑可能超过这个时长。超时后按原任务 ID 续查。新任务可以从 `image_status` 的 `status_detail.context` 核对模型和档位。
+ChatR Omni v0.2 使用 er_sde/simple，原版使用 Euler/simple，均为原生 KSampler、denoise 1。MCP 不传 steps、cfg、negative_prompt 或权重文件名。用户要 ChatR 多步版时，传 `"model":"chatr-omni","preset":"quality"`。35 步编辑建议使用 `image_submit`，同步调用默认等待 180 秒，部分编辑可能超过这个时长。超时后按原任务 ID 续查。新任务可以从 `image_status` 的 `status_detail.context` 核对模型和档位。
 
 ## 参考图与 2K 输出
 

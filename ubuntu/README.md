@@ -70,7 +70,7 @@ uv run comfy-workflow sync-workflows
 
 | `model` | `fast` | `quality` |
 | --- | --- | --- |
-| `chatr-omni-90k` | 8 步 Turbo，CFG 1（默认） | 35 步，关闭 Turbo，CFG 5 |
+| `chatr-omni` | 8 步 Turbo，CFG 1（默认） | 35 步，关闭 Turbo，CFG 5 |
 | `qwen-image-2.1` | 6 步 Pruna，CFG 1 | 40 步，关闭 Pruna，CFG 1（默认） |
 
 文生图与编辑均在请求中传 `model` 和 `preset`。默认 ChatR fast。每种模型共用一份快照，ChatR 两档均走 ModelSamplingFlux。回执 `sampling_config` 记录模型、档位和实际采样配置。ChatR Omni v0.2 固定使用 er_sde/simple，原版使用 Euler/simple，均为 KSampler、denoise 1，负向提示词为空。详见[模型和档位](../docs/configuration.md#uni-模型和档位)。
@@ -130,7 +130,7 @@ from comfy_workflow_api import batches
 api = WorkflowAPI(root="/path/to/comfy-workflow-api")
 task = api.submit("qwen-image-2.1-t2i", {
     "prompt": "A blue geometric robot beside colorful blocks, white background.",
-    "model": "chatr-omni-90k", "preset": "fast", "seed": 0,
+    "model": "chatr-omni", "preset": "fast", "seed": 0,
     "output_size": {"mode": "explicit", "width": 512, "height": 512},
 })
 api.wait(task["task_id"], timeout=1200)

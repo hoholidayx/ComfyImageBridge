@@ -59,6 +59,15 @@ class PresetTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 default_model({'qwen_image': config})
 
+    def test_chatr_has_one_version_independent_model_id(self):
+        self.assertEqual(CHATR, 'chatr-omni')
+        for model in ('chatr', 'chatr-omni-v0.2', 'chatr-omni-90k'):
+            with self.subTest(model=model):
+                with self.assertRaises(ValueError):
+                    default_model({'qwen_image': {'default_model': model}})
+                with self.assertRaises(ValueError):
+                    normalize({'prompt': 'x', 'model': model})
+
     def test_character_limit(self):
         self.assertEqual(len(normalize({'prompt': '字'*8000})['prompt']), 8000)
         with self.assertRaises(ValueError):

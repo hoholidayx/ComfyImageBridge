@@ -34,7 +34,7 @@ local = "E:/ComfyBridge/secrets/local.token"
 
 [qwen_image]
 # Stable public ID for ChatR Omni v0.2.
-default_model = "chatr-omni-90k"
+default_model = "chatr-omni"
 # Enable only after installing the scoped encoding node.
 scoped_edit_miopen = false
 

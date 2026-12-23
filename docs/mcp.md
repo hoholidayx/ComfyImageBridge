@@ -26,7 +26,7 @@ H3 Omni 视频使用同一 Bridge 的 `/api/v1/jobs`。调用方需要独立的 
 }
 ```
 
-新会话自动加载。已打开的交互会话用 `/reload` 刷新 Skill 和配置。只更新服务端时可用 `/mcp reconnect comfybridge`。检查 `mcp__comfybridge__image_submit` 和 `mcp__comfybridge__image_generate` 的模型与档位枚举。两者均应列出 `chatr-omni-90k` 与 `qwen-image-2.1`，档位只列 `fast` 和 `quality`。工具列表由 Bridge 下发，Pi 无需保存一份静态档位表。
+新会话自动加载。已打开的交互会话用 `/reload` 刷新 Skill 和配置。只更新服务端时可用 `/mcp reconnect comfybridge`。检查 `mcp__comfybridge__image_submit` 和 `mcp__comfybridge__image_generate` 的模型与档位枚举。两者均应列出 `chatr-omni` 与 `qwen-image-2.1`，档位只列 `fast` 和 `quality`。工具列表由 Bridge 下发，Pi 无需保存一份静态档位表。
 
 ## Ubuntu 部署
 
@@ -91,7 +91,7 @@ stdio 输入每行是一条 UTF-8 JSON-RPC 消息，最大 48 MiB。超限会关
 | `image_result` | `task_id` | 一张 PNG 的 MCP `ImageContent`，结构化字段包括 `task_id`、`width`、`height`、`sha256` 和 `seed_used`。ChatR 和原版 UNI 任务还包括 `model` 和 `preset` |
 
 - `request_id` 是框架在调用前生成并保存的标准小写 UUID，同时也是返回的 `task_id`。重试须提交相同的模型和档位。省略参数始终按默认值解析。显式改模型、改档、修改提示词或改变参考图顺序会返回 `request_conflict`。
-- `image_submit` 和 `image_generate` 的 `model` 枚举列出已启用的模型，`default` 给出部署默认值。默认 `chatr-omni-90k`，对应 ChatR Omni v0.2。指定 `qwen-image-2.1` 固定使用原版 UNI。`minimax-h3-image` 仍需单独启用并显式指定，默认 `quality`，两个档位均为 6 步。
+- `image_submit` 和 `image_generate` 的 `model` 枚举列出已启用的模型，`default` 给出部署默认值。默认 `chatr-omni`，对应 ChatR Omni v0.2。指定 `qwen-image-2.1` 固定使用原版 UNI。`minimax-h3-image` 仍需单独启用并显式指定，默认 `quality`，两个档位均为 6 步。
 - `prompt` 最多 8000 字符。`preset` 只接受 `fast`、`quality`。ChatR 为 8 步 Turbo（默认）和 35 步无加速 CFG 5。原版为 6 步 Pruna 和 40 步无加速 CFG 1（默认）。新任务可从 `status_detail.context` 和图片结果回执确认实际模型和档位。[模型和档位](configuration.md#uni-模型和档位)
 - `size=auto` 时，文生图使用 1024×1024，ChatR 编辑按首图比例生成约 1 MP、32 对齐的画布，原版 Qwen 编辑跟随首图经编码后的尺寸。H3 编辑跟随首图，长边上限 2048，宽高按 32 对齐。也支持 `宽x高`，每边为 64 至 2048 且为 32 的倍数，以及比例 `1:1`、`2:3`、`3:2`、`3:4`、`4:3`、`9:16`、`16:9`、`21:9`。
 - 省略 `images` 或传空数组即文生图。编辑接收有序的 PNG Base64 字符串。Qwen 上限 10 张。H3 默认上限 2 张，部署可按实测设至 16 张，实际张数和编码像素预算均须满足。每张最多 20 MiB、每边最多 8192 像素、面积最多 3200 万像素。Base64 解码后的 PNG 文件合计最多 32 MiB，HTTP 请求体上限 48 MiB。参考图由框架发送原始字节。Qwen 用 `<image1>`、`<image2>`，H3 用 `<Picture 1>`、`<Picture 2>` 指代相应位置。[H3 编码预算](#h3-image-参考图预算)
@@ -119,7 +119,7 @@ ComfyUI 已完成但取图暂时失败时，服务在 `wait_timeout` 内重试�
 
 ### 单次调用等待出图
 
-工具发现列出 `image_generate` 时，即可在当前实例单次调用等待出图。由宿主为每个新任务生成并保存 `request_id`。以下示例省略 `preset` 以使用部署默认档位。编辑时附上有序的 `images`。要用 ChatR 非加速版，增加 `"model": "chatr-omni-90k", "preset": "quality"`。
+工具发现列出 `image_generate` 时，即可在当前实例单次调用等待出图。由宿主为每个新任务生成并保存 `request_id`。以下示例省略 `preset` 以使用部署默认档位。编辑时附上有序的 `images`。要用 ChatR 非加速版，增加 `"model": "chatr-omni", "preset": "quality"`。
 
 ```json
 {
@@ -147,7 +147,7 @@ ComfyUI 已完成但取图暂时失败时，服务在 `wait_timeout` 内重试�
 uv run --locked --extra mcp python examples/mcp_client.py --state-dir "$(mktemp -d)"
 ```
 
-实际客户端可用 `--url` 显式连接部署好的 MCP 入口。该命令会提交真实生图请求。用 `--model chatr-omni-90k --preset quality` 指定 ChatR 非加速版。可重复传入 `--image` 指定有序参考图，也可传入 `--task-id` 续查已有任务。
+实际客户端可用 `--url` 显式连接部署好的 MCP 入口。该命令会提交真实生图请求。用 `--model chatr-omni --preset quality` 指定 ChatR 非加速版。可重复传入 `--image` 指定有序参考图，也可传入 `--task-id` 续查已有任务。
 
 ### Novia Bot 用一次性唤醒交付图片（待接入方案）
 
@@ -169,7 +169,7 @@ uv run --locked --extra mcp python examples/mcp_client.py --state-dir "$(mktemp 
   --stdio-root /opt/comfybridge
 ```
 
-只读探测会列出当前模型和档位，并检查两个提交工具的枚举是否一致。用 `--model chatr-omni-90k --preset quality` 检查 35 步组合是否可选。获准实机验收后加 `--generate --edit`，分别用 `--model chatr-omni-90k` 和 `--model qwen-image-2.1` 各跑 `--preset fast` 和 `--preset quality`，验证文生图和双参考编辑。省略两项验证部署默认值。H3 使用 `--model minimax-h3-image`。
+只读探测会列出当前模型和档位，并检查两个提交工具的枚举是否一致。用 `--model chatr-omni --preset quality` 检查 35 步组合是否可选。获准实机验收后加 `--generate --edit`，分别用 `--model chatr-omni` 和 `--model qwen-image-2.1` 各跑 `--preset fast` 和 `--preset quality`，验证文生图和双参考编辑。省略两项验证部署默认值。H3 使用 `--model minimax-h3-image`。
 
 [验收脚本](../examples/verify_image_mcp.py) 可从 Mac 或 Ubuntu 运行。先通过各自的管理脚本确认 Comfy MCP 健康、ComfyUI 就绪。在仓库根目录执行，将示例 IP 换成实际内网地址。
 

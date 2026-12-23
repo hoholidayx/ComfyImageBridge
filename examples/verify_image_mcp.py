@@ -66,7 +66,7 @@ async def inventory(connection):
         sync = tools["image_generate"]["properties"]
         models = properties["model"]["enum"]
         presets = properties["preset"]["enum"]
-        require({"chatr-omni-90k", "qwen-image-2.1"} <= set(models), "Missing Qwen model")
+        require({"chatr-omni", "qwen-image-2.1"} <= set(models), "Missing Qwen model")
         require(set(presets) == {"fast", "quality"}, "Unexpected preset list")
         for key in ("model", "preset"):
             require(set(sync[key]["enum"]) == set(properties[key]["enum"]),

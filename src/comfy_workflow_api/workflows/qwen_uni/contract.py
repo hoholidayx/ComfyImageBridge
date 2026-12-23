@@ -1,7 +1,7 @@
 """Fixed model and sampling choices shared by both Qwen workflows."""
 import copy
 
-CHATR = 'chatr-omni-90k'
+CHATR = 'chatr-omni'
 QWEN = 'qwen-image-2.1'
 DEFAULT_PRESETS = {CHATR: 'fast', QWEN: 'quality'}
 SAMPLING = {
