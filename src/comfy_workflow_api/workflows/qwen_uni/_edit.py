@@ -1,13 +1,12 @@
 import copy
 import math
 from pathlib import Path
-from .contract import CHATR
 from .sampling import NATIVE_SAMPLER
 
 
 def parameters(workflow):
     definitions = {s['id']: s for s in workflow['definitions']['subgraphs']}
-    parent = next((n for n in workflow['nodes'] if n['type'] in definitions and definitions[n['type']]['name'] in ('Image Edit (Qwen Image 2.1)', 'ChatR Omni 90K · 8-step test')))
+    parent = next((n for n in workflow['nodes'] if n['type'] in definitions and definitions[n['type']]['name'] == 'Image Edit (Qwen Image 2.1)'))
     names = [i['name'] for i in parent['inputs'] if 'widget' in i]
     defaults = dict(zip(names, parent['widgets_values'], strict=True))
     return (parent, definitions[parent['type']], defaults)
@@ -62,19 +61,10 @@ def build_prompt(workflow, uploaded_images, request, prefix):
         node_id = f'input_{index}'
         graph[node_id] = {'class_type': 'LoadImage', 'inputs': {'image': image}}
         image_refs[f'image_{index}'] = [node_id, 0]
-    if mode == 'aspect_ratio':
-        labels = {'1:1': 'Square', '2:3': 'Portrait Photo', '3:2': 'Photo', '3:4': 'Portrait Standard', '4:3': 'Standard', '9:16': 'Portrait Widescreen', '16:9': 'Widescreen', '21:9': 'Ultrawide'}
-        ratio = size['aspect_ratio']
-        graph['resolution'] = {'class_type': 'ResolutionSelector', 'inputs': {'aspect_ratio': f'{ratio} ({labels[ratio]})', 'megapixels': size.get('megapixels', 1), 'multiple': size.get('multiple', 32)}}
-        values['width'], values['height'] = (['resolution', 0], ['resolution', 1])
-    else:
-        values['width'], values['height'] = (size.get('width', 1024), size.get('height', 1024))
+    values['width'], values['height'] = dimensions(graph, size)
     internal = {n['id']: n for n in subgraph['nodes']}
     for node in internal.values():
         inputs = copy.deepcopy(node.get('widgets_values_named', {}))
-        if node['type'] == 'ModelSamplingFlux':
-            # The verified UI export stores positional widgets. Links override canvas dimensions below.
-            inputs = dict(zip(('max_shift', 'base_shift', 'width', 'height'), node['widgets_values'], strict=True))
         inputs.pop('control_after_generate', None)
         graph[str(node['id'])] = {'class_type': node['type'], 'inputs': inputs}
     output_ref = None
@@ -110,22 +100,19 @@ def build_prompt(workflow, uploaded_images, request, prefix):
             or inputs['steps'] != request['steps'] or inputs['cfg'] != request['cfg']
             or inputs['negative'] != [encoder, 1] or graph[encoder]['inputs']['negative_prompt'] != ''):
         raise ValueError('Unsupported Qwen sampling or LoRA branch')
-    if request['model'] == CHATR:
-        flux = graph.get('496', {})
-        lora = graph['479']['inputs']
-        if (graph['451']['inputs']['unet_name'] != 'qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors'
-                or graph['453']['inputs']['clip_name'] != 'qwen3vl_8b_int8_convrot.safetensors'
-                or graph['454']['inputs']['vae_name'] != 'qwen_image_2.1_vae_bf16.safetensors'
-                or lora['lora_name'] != 'chatrlabs-omni-turbo-8step-fp32.safetensors'
-                or lora['strength_model'] != 1
-                or flux.get('class_type') != 'ModelSamplingFlux'
-                or flux['inputs'] != {'model': ['485', 0], 'max_shift': 0.6935483870967742, 'base_shift': 0.5,
-                                      'width': values['width'], 'height': values['height']}
-                or inputs['model'] != ['496', 0]):
-            raise ValueError('Unsupported ChatR 90K model, LoRA or sampling configuration')
-    elif ('496' in graph or inputs['model'] != ['485', 0]
-          or graph['451']['inputs']['unet_name'] != 'qwen_image_2.1_int8_convrot.safetensors'):
+    if ('496' in graph or inputs['model'] != ['485', 0]
+            or graph['451']['inputs']['unet_name'] != 'qwen_image_2.1_int8_convrot.safetensors'):
         raise ValueError('Original UNI presets require the original snapshot')
     elif request['use_lora'] and graph['479']['inputs']['lora_name'] != 'p_q_image_2.1_6_steps_v0.2_comfyui_bf16.safetensors':
         raise ValueError('Unsupported fast LoRA; expected Pruna 6-step v0.2')
     return graph
+
+
+def dimensions(graph, size):
+    if size.get('mode') == 'aspect_ratio':
+        labels = {'1:1': 'Square', '2:3': 'Portrait Photo', '3:2': 'Photo', '3:4': 'Portrait Standard', '4:3': 'Standard', '9:16': 'Portrait Widescreen', '16:9': 'Widescreen', '21:9': 'Ultrawide'}
+        ratio = size['aspect_ratio']
+        graph['resolution'] = {'class_type': 'ResolutionSelector', 'inputs': {'aspect_ratio': f'{ratio} ({labels[ratio]})', 'megapixels': size.get('megapixels', 1), 'multiple': size.get('multiple', 32)}}
+        return (['resolution', 0], ['resolution', 1])
+    else:
+        return (size.get('width', 1024), size.get('height', 1024))

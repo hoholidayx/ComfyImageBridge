@@ -22,7 +22,7 @@ stdio 和 HTTP 生图先用 `ubuntu/scripts/bridge-worker.sh status` 检查共�
 
 ## 编辑尺寸与原图不一致
 
-编辑 `size=auto` 跟随第一张参考图经过服务端缩放、对齐后的尺寸，不保证与原始 PNG 的像素宽高相同。检查SDK 执行记录中的 `output_size` 应为 `{"mode":"follow_image"}`，执行图中 latent 开关应选择 `TextEncodeQwenImage21` 的尺寸输出。0.6.4 修复了客户端把 `auto` 改写为原图固定宽高的问题；已有历史任务不会被重写或重新提交。
+编辑 `size=auto` 跟随第一张参考图经过服务端缩放、对齐后的尺寸，不保证与原始 PNG 的像素宽高相同。检查SDK 执行记录中的 `output_size` 应为 `{"mode":"follow_image"}`，ChatR 检查 EmptyLatentImage 和 ModelSamplingFlux 的宽高连接是否一致，原版检查 latent 开关是否选择编码器的尺寸输出。0.6.4 修复了客户端把 `auto` 改写为原图固定宽高的问题；已有历史任务不会被重写或重新提交。
 
 固定尺寸与跟随尺寸在相同宽高下的对照均可能正常，不能仅凭分支选择认定花屏原因。诊断时应固定参考图、提示词、模型与采样设置，记录实际 `seed_used`，并同时核对参考图处理尺寸和实际采样尺寸。UNI edit 公共入口强制随机，不能仅凭输入相同 seed 就把两次编辑称为严格同 seed 对照。
 

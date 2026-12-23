@@ -340,8 +340,13 @@ class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
                         graph = backend.posts[-1]['prompt']
                         sampler = graph['458']['inputs']
                         self.assertEqual((sampler['steps'], sampler['cfg']), (steps, cfg))
-                        self.assertEqual('step90000' in graph['451']['inputs']['unet_name'], model == 'chatr-omni-90k')
-                        self.assertIs(graph['485']['inputs']['switch'], preset == 'fast')
+                        self.assertEqual('omni-v0.2-INT8' in graph['451']['inputs']['unet_name'], model == 'chatr-omni-90k')
+                        if model == 'chatr-omni-90k':
+                            self.assertEqual('479' in graph, preset == 'fast')
+                            self.assertEqual(sampler['sampler_name'], 'er_sde')
+                        else:
+                            self.assertIs(graph['485']['inputs']['switch'], preset == 'fast')
+                            self.assertEqual(sampler['sampler_name'], 'euler')
                         self.assertEqual('input_1' in graph, bool(images))
                         backend.complete()
                         self.assertTrue(jobs.tick())

@@ -78,8 +78,15 @@ class WorkflowsTest(unittest.TestCase):
                 keys = [k for k in encoder["inputs"] if k.startswith("images.")]
                 self.assertEqual(keys, [f"images.image_{i}" for i in range(1, count+1)])
                 for i in range(1, count+1):
-                    self.assertEqual(encoder["inputs"][f"images.image_{i}"], [f"input_{i}", 0])
-                self.assertEqual(graph["468"]["inputs"]["switch"], mode["mode"] != "follow_image")
+                    self.assertEqual(encoder["inputs"][f"images.image_{i}"], [f"rgba_{i}", 0])
+                    self.assertEqual(graph[f'rgba_{i}']['inputs'], {'image': [f'input_{i}', 0], 'alpha': [f'input_{i}', 1]})
+                for index, axis in enumerate(('width', 'height')):
+                    expected = {'follow_image': [axis, 1], 'explicit': mode.get(axis),
+                                'aspect_ratio': ['resolution', index]}[mode['mode']]
+                    self.assertEqual(graph['latent']['inputs'][axis], expected)
+                    self.assertEqual(graph['496']['inputs'][axis], expected)
+                if mode['mode'] == 'follow_image':
+                    self.assertEqual(graph['size']['inputs']['image'], ['input_1', 0])
         for count in (0, 11):
             request["images"] = ["robot.png"] * count
             with self.assertRaises(ValueError):
@@ -242,22 +249,21 @@ class WorkflowsTest(unittest.TestCase):
             request['output_size'] = dict(mode='explicit', width=832, height=1248)
             result = self.api.compile(alias, request, ROOT/'examples')
             graph = result['prompt']
-            self.assertEqual(result['snapshot']['source'], 'ChatR-Omni-90K-8step-test.json')
+            self.assertEqual(result['snapshot']['source'], 'ChatR-Omni-v0.2-8step-Edit-INT8.json')
             self.assertEqual(graph['458']['inputs']['model'], ['496', 0])
             self.assertEqual(graph['458']['inputs']['steps'], 8)
             self.assertEqual(graph['496']['inputs'], dict(max_shift=0.6935483870967742, base_shift=.5,
-                                                        width=832, height=1248, model=['485', 0]))
+                                                        width=832, height=1248, model=['469', 0]))
             self.assertEqual(graph['479']['inputs']['strength_model'], 1)
-            self.assertEqual(graph['485']['inputs']['on_true'], ['469', 0])
             self.assertEqual(graph['469']['inputs']['model'], ['479', 0])
-            self.assertIn('step90000', graph['451']['inputs']['unet_name'])
+            self.assertIn('omni-v0.2-INT8', graph['451']['inputs']['unet_name'])
             for preset, steps in [('fast', 6), ('quality', 40)]:
                 old = self.api.compile(alias, {**request, 'model': QWEN, 'preset': preset}, ROOT/'examples')['prompt']
                 self.assertNotIn('496', old)
                 self.assertEqual(old['458']['inputs']['steps'], steps)
                 self.assertNotEqual(old['451'], graph['451'])
 
-    def test_both_chatr_profiles_use_same_90k_weights_and_separate_cache_paths(self):
+    def test_chatr_v02_cache_and_lora_paths(self):
         for alias, example in [('qwen-image-2.1-t2i', 't2i.json'), ('qwen-image-2.1-edit', 'edit-single.json')]:
             request = self.request(example) | {'model': CHATR, 'seed': 42}
             with patch('comfy_workflow_api.workflows.qwen_uni.seed_policy.secrets.randbits', return_value=99):
@@ -266,17 +272,48 @@ class WorkflowsTest(unittest.TestCase):
             self.assertEqual(fast['snapshot'], quality['snapshot'])
             for result, cfg, steps, accelerated in ((fast, 1, 8, True), (quality, 5, 35, False)):
                 graph = result['prompt']
-                self.assertIn('step90000', graph['451']['inputs']['unet_name'])
-                self.assertEqual(graph['495']['inputs']['model'], ['451', 0])
-                self.assertEqual(graph['485']['inputs']['on_false'], ['495', 0])
-                self.assertIs(graph['485']['inputs'].pop('switch'), accelerated)
+                self.assertIn('omni-v0.2-INT8', graph['451']['inputs']['unet_name'])
+                self.assertNotIn('485', graph)
+                self.assertEqual(graph['469']['inputs'], dict(device='auto', dtype='default',
+                                 model=['479' if accelerated else '451', 0]))
+                if accelerated:
+                    kind = 'LoraLoaderModelOnly' if alias.endswith('edit') else 'LoraLoaderBypassModelOnly'
+                    self.assertEqual(graph['479']['class_type'], kind)
+                    self.assertIn('v0.2-8step', graph['479']['inputs']['lora_name'])
+                else:
+                    self.assertFalse(any('Lora' in n['class_type'] for n in graph.values()))
                 sampler = graph['458']['inputs']
                 self.assertEqual((sampler.pop('steps'), sampler.pop('cfg')), (steps, cfg))
                 self.assertEqual((sampler['model'], sampler['sampler_name'], sampler['scheduler']),
-                                 (['496', 0], 'euler', 'simple'))
+                                 (['496', 0], 'er_sde', 'simple'))
                 self.assertEqual(sampler['negative'], ['474', 1])
                 self.assertEqual(graph['474']['inputs']['negative_prompt'], '')
+            fast['prompt'].pop('479')
+            fast['prompt']['469']['inputs']['model'] = ['451', 0]
             self.assertEqual(fast['prompt'], quality['prompt'])
+
+    def test_chatr_sync_strips_local_values_and_rejects_sampling_drift(self):
+        alias = 'qwen-image-2.1-t2i'
+        original, entry = self.api._snapshot(alias)
+        ui = copy.deepcopy(original)
+        nodes = {n['id']: n for n in ui['nodes']}
+        nodes[1]['widgets_values'] = ['private.png', 'image']
+        nodes[5].update(type='ScopedEncoder', widgets_values=['private prompt', '', 1024])
+        nodes[14]['widgets_values'][0] = 123
+        self.client.workflow = lambda _: ui
+        with patch('comfy_workflow_api.platforms.host.edit_encoder', 'ScopedEncoder'):
+            self.api.sync_workflows()
+            self.assertEqual(self.api._snapshot(alias), (original, entry))
+            for key, index, value in [(10, 0, 'other'), (11, 0, '4step'), (12, 1, 'fp16'),
+                                      (13, 0, .9), (14, 2, 4), (14, 4, 'euler'), (9, 2, 2)]:
+                with self.subTest(key=key, index=index):
+                    values = nodes[key]['widgets_values']
+                    saved = values[index]
+                    values[index] = value
+                    with self.assertRaisesRegex(ValueError, 'ChatR'):
+                        self.api.sync_workflows()
+                    values[index] = saved
+                    self.assertEqual(self.api._snapshot(alias), (original, entry))
 
     def test_chatr_integrity_and_profile_isolation(self):
         alias = 'qwen-image-2.1-t2i'
@@ -284,8 +321,8 @@ class WorkflowsTest(unittest.TestCase):
         self.client.workflow = lambda name: copy.deepcopy(snapshot)
         self.api.sync_workflows()
         self.assertEqual(self.api._snapshot(alias, QWEN)[1]['source'], 'qwen-image-2.1-unified.json')
-        lora = next(n for n in snapshot['definitions']['subgraphs'][0]['nodes'] if n['id'] == 479)
-        lora['widgets_values_named']['strength_model'] = .5
+        lora = next(n for n in snapshot['nodes'] if n['id'] == 11)
+        lora['widgets_values'][1] = .5
         with self.assertRaisesRegex(ValueError, 'ChatR'):
             compile_graph(alias, snapshot, {'prompt': 'cube', 'output_size': dict(mode='explicit', width=512, height=512)})
         with self.assertRaisesRegex(ValueError, 'ChatR'):
@@ -316,7 +353,7 @@ class WorkflowsTest(unittest.TestCase):
         self.assertNotEqual(topology(changed), topology(snapshot))
 
     def test_dynamic_socket_order_does_not_change_topology(self):
-        snapshot, _ = self.api._snapshot("qwen-image-2.1-edit")
+        snapshot, _ = self.api._snapshot("qwen-image-2.1-edit", QWEN)
         changed = copy.deepcopy(snapshot)
         sg = changed["definitions"]["subgraphs"][0]
         node = next(n for n in sg["nodes"] if n["type"] == "TextEncodeQwenImage21")

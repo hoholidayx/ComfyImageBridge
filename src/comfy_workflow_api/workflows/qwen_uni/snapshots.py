@@ -33,6 +33,10 @@ def sync_workflows(backend):
     folder, source = _profile(model)
     supported = read_json(backend.root / folder / "supported.json")
     snapshot = backend.client.workflow(source)
+    if model == CHATR:
+        from ...platforms import host
+        from . import chatr
+        snapshot = chatr.snapshot(snapshot, host.edit_encoder)
     signature = topology(snapshot)
     if any(signature != supported[alias] for alias in WORKFLOWS):
         raise ValueError("Unsupported uni topology; existing snapshot retained")

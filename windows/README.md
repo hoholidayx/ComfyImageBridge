@@ -58,7 +58,9 @@ E:\ComfyBridge\.venv\Scripts\python.exe -B -m unittest discover -s . -p "test_*.
 
 ## UNI 模型切换
 
-默认 `chatr-omni-90k`，`fast` 8 步，`quality` 35 步。原版用 `qwen-image-2.1`，`fast` 6 步，`quality` 40 步。省略档位时 ChatR 用 fast，原版用 quality。只切换部署默认模型时，在现有 `[qwen_image]` 下使用 `default_model = "qwen-image-2.1"`，恢复用 `"chatr-omni-90k"`。保留现有编辑编码器设置。排空后用 `bridge.ps1 restart`，重连 MCP。无需重启 ComfyUI。
+升级前核对[权重及固定参数](../docs/configuration.md#uni-模型和档位)。保留 `scoped_edit_miopen = true` 和已安装的编辑节点。无需更改模型别名、LAN 监听或启动脚本。回退至 90K 时排空队列，停止 Bridge，按提交 `afc8e17` 恢复整套 app 后启动，保留独立配置、历史数据和 ComfyUI 工作流。
+
+默认 `chatr-omni-90k` 对应 ChatR Omni v0.2（er_sde/simple），`fast` 8 步，`quality` 35 步。原版用 `qwen-image-2.1`，`fast` 6 步，`quality` 40 步。省略档位时 ChatR 用 fast，原版用 quality。只切换部署默认模型时，在现有 `[qwen_image]` 下使用 `default_model = "qwen-image-2.1"`，恢复用 `"chatr-omni-90k"`。保留现有编辑编码器设置。排空后用 `bridge.ps1 restart`，重连 MCP。无需重启 ComfyUI。
 
 计划任务继承交互登录限制。没有已登录的桌面时，手工运行该任务可能不启动进程。确认没有监听或正在加载的后端，再通过 Win32_Process.Create 从 E:\ComfyUI 执行 `cmd.exe /d /c "E:\ComfyUI\Start-ComfyUI.cmd <NUL > E:\ComfyUI\stage\comfy-task.log 2>&1"`。独立会话复查进程、端口和系统信息，不要重复启动。
 

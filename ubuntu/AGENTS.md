@@ -25,8 +25,8 @@
 
 ## Qwen uni 工作流
 
-- Qwen UNI 默认维护 `workflows/chatr/` 的 ChatR 90K 快照，原版 `qwen-image-2.1-unified.json` 保留在 workflows/。文生图和编辑保留各自的接口别名，每种模型共用一份快照。保留 `workflows/` 作为 UNI SDK 的快照和清单目录。测试导出、单档位副本和部署临时文件用后清理。清理限于 Bridge 项目和部署目录，保留 ComfyUI 用户工作流、自定义节点及其他项目文件。
-- 文生图和编辑均按 `model` 选快照，按 `preset` 选 `fast` 或 `quality`。`chatr-omni-90k` 默认 fast 为 Turbo LoRA 8 步、CFG 1，quality 关闭 Turbo，35 步、CFG 5，两档均用 ModelSamplingFlux。`qwen-image-2.1` 为原版 UNI，fast 为 Pruna LoRA 6 步，默认 quality 关闭加速 LoRA、40 步，均为 CFG 1。四种组合固定 KSampler、Euler/simple、denoise 1，负向提示词为空。
+- Qwen UNI 默认维护 `workflows/chatr/` 的 ChatR Omni v0.2 快照，原版 `qwen-image-2.1-unified.json` 保留在 workflows/。文生图和编辑保留各自的接口别名，每种模型共用一份快照。保留 `workflows/` 作为 UNI SDK 的快照和清单目录。测试导出、单档位副本和部署临时文件用后清理。清理限于 Bridge 项目和部署目录，保留 ComfyUI 用户工作流、自定义节点及其他项目文件。
+- 文生图和编辑均按 `model` 选快照，按 `preset` 选 `fast` 或 `quality`。`chatr-omni-90k` 默认 fast 为 Turbo LoRA 8 步、CFG 1，quality 关闭 Turbo，35 步、CFG 5，两档均用 ModelSamplingFlux。`qwen-image-2.1` 为原版 UNI，fast 为 Pruna LoRA 6 步，默认 quality 关闭加速 LoRA、40 步，均为 CFG 1。四种组合均为 KSampler、simple、denoise 1，ChatR Omni v0.2 使用 er_sde，原版使用 Euler，负向提示词为空。
 - 改动工作流、预设或编译器后，离线比较同一输入的四种执行图。获准实机验收时，用 MCP 分别跑两个模型各自 fast、quality 的文生图和编辑，解码 PNG，并核对 ComfyUI 执行记录中的权重、采样器、步数、CFG、LoRA 分支和参考图数。
 
 ## H3 Omni 工作流

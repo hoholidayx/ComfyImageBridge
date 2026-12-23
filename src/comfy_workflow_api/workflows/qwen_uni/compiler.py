@@ -1,9 +1,9 @@
 import hashlib
 import json
-from . import _edit
-from .contract import normalize
+from . import _edit, chatr
+from .contract import CHATR, normalize
 
-CHATR_WORKFLOW = "ChatR-Omni-90K-8step-test.json"
+CHATR_WORKFLOW = "ChatR-Omni-v0.2-8step-Edit-INT8.json"
 UNIFIED_WORKFLOW = "qwen-image-2.1-unified.json"
 
 WORKFLOWS = {
@@ -60,4 +60,5 @@ def compile_prepared(alias, workflow, request, uploaded, prefix):
         uploaded = [f"unsubmitted/{i}.png" for i in range(1, len(request["images"]) + 1)]
     if len(uploaded) != len(request["images"]):
         raise ValueError("Uploaded image count differs from requested images")
-    return _edit.build_prompt(workflow, uploaded, request, prefix)
+    build = chatr.build_prompt if request['model'] == CHATR else _edit.build_prompt
+    return build(workflow, uploaded, request, prefix)

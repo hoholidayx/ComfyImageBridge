@@ -99,6 +99,11 @@ class ConfigurationTest(unittest.TestCase):
 
     def check_public_inputs(self, distribution, record, expected):
         workflow = json.loads((distribution/record['path']).read_text())
+        if record['source'].startswith('ChatR-'):
+            for node in workflow['nodes']:
+                if node['type'] in ('TextEncodeQwenImage21', 'LoadImage', 'SaveImage'):
+                    self.assertEqual(node['widgets_values'], [])
+            return
         self.assertEqual(parameters(workflow)[2]['prompt'], expected)
         for graph in [workflow]+workflow['definitions']['subgraphs']:
             for node in graph.get('nodes', []):

@@ -1,5 +1,9 @@
 # 变更记录
 
+## 0.20.0 · ChatR Omni v0.2
+
+- 默认模型别名保持 `chatr-omni-90k`，文生图和编辑使用 v0.2 INT8 ConvRot，fast 8 步、quality 35 步，采用 er_sde/simple。原版 UNI 与 H3 保持原有执行路径。[模型和档位](docs/configuration.md#uni-模型和档位)
+
 ## 0.19.0 · 图片客户端统一使用原生 MCP
 
 - 移除 `/v1/models`、`/v1/images/generations`、`/v1/images/edits` 和旧的 `openai_images` 配置。迁移步骤见 [Windows 升级](windows/README.md#从-018x-升级)。

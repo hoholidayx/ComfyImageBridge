@@ -327,12 +327,11 @@ class ImageJobsTest(unittest.TestCase):
         self.assertEqual(self.client.uploads, [PALETTE, ROBOT])
         graph = self.client.posts[-1]['prompt']
         encoder = graph['474']['inputs']
-        self.assertEqual(encoder['images.image_1'], ['input_1', 0])
-        self.assertEqual(encoder['images.image_2'], ['input_2', 0])
+        self.assertEqual(encoder['images.image_1'], ['rgba_1', 0])
+        self.assertEqual(encoder['images.image_2'], ['rgba_2', 0])
         self.assertEqual(encoder['resolution'], 1024)
-        self.assertFalse(graph['468']['inputs']['switch'])
-        self.assertEqual(graph['468']['inputs']['on_false'], ['474', 2])
-        self.assertEqual(graph['458']['inputs']['latent_image'], ['468', 0])
+        self.assertEqual(graph['size']['inputs']['image'], ['input_1', 0])
+        self.assertEqual(graph['458']['inputs']['latent_image'], ['latent', 0])
         self.assertEqual(graph['458']['inputs']['steps'], 8)
         self.assertNotIn('pruna_sigmas', graph)
         self.assertEqual(graph['458']['inputs']['seed'], 123)

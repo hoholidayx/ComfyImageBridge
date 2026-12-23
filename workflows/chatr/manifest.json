@@ -1,16 +1,16 @@
 {
   "qwen-image-2.1-edit": {
-    "source": "ChatR-Omni-90K-8step-test.json",
-    "path": "workflows/chatr/snapshots/dd999422818574550d77a404cfa05a12b6f05f0fe9ee04af9d17627a19a561e5/ChatR-Omni-90K-8step-test.json",
-    "sha256": "dd999422818574550d77a404cfa05a12b6f05f0fe9ee04af9d17627a19a561e5",
-    "topology": "44611f2a2b1a33385bd33dcd7344376f8427535a2c9c836574f6e7270781a8c5",
-    "upstream_sha256": "7bf607d6c894e35e0d711345e6a22745d67bbafb8aadf736784b430d6695da57"
+    "source": "ChatR-Omni-v0.2-8step-Edit-INT8.json",
+    "path": "workflows/chatr/snapshots/a5d0a84c1ea4c24225a96b0d41f37001eb4732e241e1ecebfb85023189fcf6f7/ChatR-Omni-v0.2-8step-Edit-INT8.json",
+    "sha256": "a5d0a84c1ea4c24225a96b0d41f37001eb4732e241e1ecebfb85023189fcf6f7",
+    "topology": "614b882dcad73f7c004b0f0d4d6001837bdc3ecaa33738b11d2cdaf404a5798f",
+    "upstream": "d0d74a2"
   },
   "qwen-image-2.1-t2i": {
-    "source": "ChatR-Omni-90K-8step-test.json",
-    "path": "workflows/chatr/snapshots/dd999422818574550d77a404cfa05a12b6f05f0fe9ee04af9d17627a19a561e5/ChatR-Omni-90K-8step-test.json",
-    "sha256": "dd999422818574550d77a404cfa05a12b6f05f0fe9ee04af9d17627a19a561e5",
-    "topology": "44611f2a2b1a33385bd33dcd7344376f8427535a2c9c836574f6e7270781a8c5",
-    "upstream_sha256": "7bf607d6c894e35e0d711345e6a22745d67bbafb8aadf736784b430d6695da57"
+    "source": "ChatR-Omni-v0.2-8step-Edit-INT8.json",
+    "path": "workflows/chatr/snapshots/a5d0a84c1ea4c24225a96b0d41f37001eb4732e241e1ecebfb85023189fcf6f7/ChatR-Omni-v0.2-8step-Edit-INT8.json",
+    "sha256": "a5d0a84c1ea4c24225a96b0d41f37001eb4732e241e1ecebfb85023189fcf6f7",
+    "topology": "614b882dcad73f7c004b0f0d4d6001837bdc3ecaa33738b11d2cdaf404a5798f",
+    "upstream": "d0d74a2"
   }
 }

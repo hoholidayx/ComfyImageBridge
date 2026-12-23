@@ -1,6 +1,6 @@
 ---
 name: comfy-image-mcp
-description: 用 ComfyImageBridge MCP 的 ChatR Omni 90K、原版 Qwen Image 2.1 UNI 或 MiniMax H3 Image 文生图、按参考图编辑、生成 2K PNG，或在超时和断线后按任务 ID 续查、取图。
+description: 用 ComfyImageBridge MCP 的 ChatR Omni v0.2、原版 Qwen Image 2.1 UNI 或 MiniMax H3 Image 文生图、按参考图编辑、生成 2K PNG，或在超时和断线后按任务 ID 续查、取图。
 ---
 
 # ComfyImageBridge 生图
@@ -13,7 +13,7 @@ Pi 中工具名前缀通常为 `mcp__comfybridge__`。先核对两个提交工�
 
 | 用户要做什么 | 模型与说明 |
 | --- | --- |
-| ChatR 90K 或未指定模型 | `chatr-omni-90k`，未指定时可跟随服务端默认值。见[采样和参考图说明](references/qwen-uni.md)。 |
+| ChatR Omni v0.2 或未指定模型 | `chatr-omni-90k`，未指定时可跟随服务端默认值。见[采样和参考图说明](references/qwen-uni.md)。 |
 | 原版 Qwen UNI | `qwen-image-2.1`。见[采样和参考图说明](references/qwen-uni.md)。 |
 | 用 MiniMax H3 生成或编辑静态图片 | 显式传 `minimax-h3-image`。见 [H3 Image 的参考图预算、2K 画布与实测速度](references/h3-image.md)。 |
 | 用 H3 Omni 生成视频 | 通过已配置独立 Bearer 凭据的宿主调用原生 `/api/v1/jobs`。见 [视频接口与素材要求](https://github.com/hoholidayx/ComfyImageBridge/blob/main/docs/native-jobs.md)。 |

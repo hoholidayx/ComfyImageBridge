@@ -1,0 +1,466 @@
+{
+  "nodes": [
+    {
+      "id": 1,
+      "type": "LoadImage",
+      "mode": 0,
+      "inputs": [],
+      "widgets_values": []
+    },
+    {
+      "id": 2,
+      "type": "JoinImageWithAlpha",
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE"
+        },
+        {
+          "name": "alpha",
+          "type": "MASK"
+        }
+      ],
+      "widgets_values": []
+    },
+    {
+      "id": 3,
+      "type": "CLIPLoader",
+      "mode": 0,
+      "inputs": [],
+      "widgets_values": [
+        "qwen3vl_8b_int8_convrot.safetensors",
+        "qwen_image",
+        "default"
+      ]
+    },
+    {
+      "id": 4,
+      "type": "VAELoader",
+      "mode": 0,
+      "inputs": [],
+      "widgets_values": [
+        "qwen_image_2.1_vae_bf16.safetensors"
+      ]
+    },
+    {
+      "id": 5,
+      "type": "TextEncodeQwenImage21",
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP"
+        },
+        {
+          "name": "images.image_1",
+          "type": "IMAGE"
+        },
+        {
+          "name": "images.image_2",
+          "type": "IMAGE"
+        },
+        {
+          "name": "vae",
+          "type": "VAE"
+        }
+      ],
+      "widgets_values": []
+    },
+    {
+      "id": 6,
+      "type": "GetImageSize",
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE"
+        }
+      ],
+      "widgets_values": []
+    },
+    {
+      "id": 7,
+      "type": "ComfyMathExpression",
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "values.a",
+          "type": "FLOAT,INT,BOOLEAN"
+        },
+        {
+          "name": "values.b",
+          "type": "FLOAT,INT,BOOLEAN"
+        },
+        {
+          "name": "values.c",
+          "type": "FLOAT,INT,BOOLEAN"
+        }
+      ],
+      "widgets_values": [
+        "max(256, 32 * round(sqrt(1048576 * min(4, max(0.25, a / b))) / 32))"
+      ]
+    },
+    {
+      "id": 8,
+      "type": "ComfyMathExpression",
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "values.a",
+          "type": "FLOAT,INT,BOOLEAN"
+        },
+        {
+          "name": "values.b",
+          "type": "FLOAT,INT,BOOLEAN"
+        },
+        {
+          "name": "values.c",
+          "type": "FLOAT,INT,BOOLEAN"
+        }
+      ],
+      "widgets_values": [
+        "max(256, 32 * round(sqrt(1048576 / min(4, max(0.25, a / b))) / 32))"
+      ]
+    },
+    {
+      "id": 9,
+      "type": "EmptyLatentImage",
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "width",
+          "type": "INT"
+        },
+        {
+          "name": "height",
+          "type": "INT"
+        }
+      ],
+      "widgets_values": [
+        1024,
+        1024,
+        1
+      ]
+    },
+    {
+      "id": 10,
+      "type": "UNETLoader",
+      "mode": 0,
+      "inputs": [],
+      "widgets_values": [
+        "qwen-image-2.1-omni-v0.2-INT8-ConvRot-comfy.safetensors",
+        "default"
+      ]
+    },
+    {
+      "id": 11,
+      "type": "LoraLoaderModelOnly",
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL"
+        }
+      ],
+      "widgets_values": [
+        "chatrlabs-omni-turbo-v0.2-8step-fp32.safetensors",
+        1.0
+      ]
+    },
+    {
+      "id": 12,
+      "type": "QwenImage21Cache",
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL"
+        }
+      ],
+      "widgets_values": [
+        "auto",
+        "default"
+      ]
+    },
+    {
+      "id": 13,
+      "type": "ModelSamplingFlux",
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL"
+        },
+        {
+          "name": "width",
+          "type": "INT"
+        },
+        {
+          "name": "height",
+          "type": "INT"
+        }
+      ],
+      "widgets_values": [
+        0.6935483870967742,
+        0.5,
+        1024,
+        1024
+      ]
+    },
+    {
+      "id": 14,
+      "type": "KSampler",
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL"
+        },
+        {
+          "name": "positive",
+          "type": "CONDITIONING"
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING"
+        },
+        {
+          "name": "latent_image",
+          "type": "LATENT"
+        }
+      ],
+      "widgets_values": [
+        0,
+        "fixed",
+        8,
+        1.0,
+        "er_sde",
+        "simple",
+        1.0
+      ]
+    },
+    {
+      "id": 15,
+      "type": "VAEDecode",
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT"
+        },
+        {
+          "name": "vae",
+          "type": "VAE"
+        }
+      ],
+      "widgets_values": []
+    },
+    {
+      "id": 16,
+      "type": "SaveImage",
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE"
+        }
+      ],
+      "widgets_values": []
+    }
+  ],
+  "links": [
+    [
+      1,
+      1,
+      0,
+      2,
+      0,
+      "IMAGE"
+    ],
+    [
+      2,
+      1,
+      1,
+      2,
+      1,
+      "MASK"
+    ],
+    [
+      3,
+      3,
+      0,
+      5,
+      0,
+      "CLIP"
+    ],
+    [
+      4,
+      2,
+      0,
+      5,
+      1,
+      "IMAGE"
+    ],
+    [
+      5,
+      4,
+      0,
+      5,
+      3,
+      "VAE"
+    ],
+    [
+      6,
+      1,
+      0,
+      6,
+      0,
+      "IMAGE"
+    ],
+    [
+      7,
+      6,
+      0,
+      7,
+      0,
+      "INT"
+    ],
+    [
+      8,
+      6,
+      1,
+      7,
+      1,
+      "INT"
+    ],
+    [
+      9,
+      6,
+      0,
+      8,
+      0,
+      "INT"
+    ],
+    [
+      10,
+      6,
+      1,
+      8,
+      1,
+      "INT"
+    ],
+    [
+      11,
+      7,
+      1,
+      9,
+      0,
+      "INT"
+    ],
+    [
+      12,
+      8,
+      1,
+      9,
+      1,
+      "INT"
+    ],
+    [
+      13,
+      10,
+      0,
+      11,
+      0,
+      "MODEL"
+    ],
+    [
+      14,
+      11,
+      0,
+      12,
+      0,
+      "MODEL"
+    ],
+    [
+      15,
+      12,
+      0,
+      13,
+      0,
+      "MODEL"
+    ],
+    [
+      16,
+      7,
+      1,
+      13,
+      1,
+      "INT"
+    ],
+    [
+      17,
+      8,
+      1,
+      13,
+      2,
+      "INT"
+    ],
+    [
+      18,
+      13,
+      0,
+      14,
+      0,
+      "MODEL"
+    ],
+    [
+      19,
+      5,
+      0,
+      14,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      20,
+      5,
+      1,
+      14,
+      2,
+      "CONDITIONING"
+    ],
+    [
+      21,
+      9,
+      0,
+      14,
+      3,
+      "LATENT"
+    ],
+    [
+      22,
+      14,
+      0,
+      15,
+      0,
+      "LATENT"
+    ],
+    [
+      23,
+      4,
+      0,
+      15,
+      1,
+      "VAE"
+    ],
+    [
+      24,
+      15,
+      0,
+      16,
+      0,
+      "IMAGE"
+    ]
+  ]
+}

@@ -51,10 +51,10 @@ ComfyUI 的 uv 环境与本模块 `.venv` 相互独立。管理脚本会检查�
 | `qwen-image-2.1` | `fast` | Pruna | 6 | 1 |
 | `qwen-image-2.1` | `quality` 或省略 | 关闭 | 40 | 1 |
 
-四种组合都使用原生 KSampler、Euler/simple、denoise 1。ChatR 两档都经过 ModelSamplingFlux 和 KV cache。35 步直接使用融合了 Omni 的 90K 权重，跳过额外的 Turbo LoRA，保留编码器的负向条件连接。负向提示词固定为空。此配置跟随 ChatR 发布的 [35 步文生图和编辑示例](https://huggingface.co/chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized/tree/main/ComfyUI_workflows)。[模型卡的通用推荐](https://huggingface.co/chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized#recommended-settings) 同样使用 35 步、CFG 5，但推荐 `er_sde/simple` 和一个空格的负向提示词。Bridge 沿用现有 INT8 ConvRot 权重。35 步组合仅做过离线验证，尚无目标机出图结论。
+四种组合均使用原生 KSampler、simple、denoise 1。ChatR 使用 er_sde，原版使用 Euler。公开 ID `chatr-omni-90k` 对应 ChatR Omni v0.2。采用[官方固定版本 d0d74a2](https://huggingface.co/chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized/tree/d0d74a2/omni_v0.2/ComfyUI_workflows)的图结构。fast 文生图使用 `LoraLoaderBypassModelOnly`，编辑使用 `LoraLoaderModelOnly`，强度 1.0。quality 不创建 LoRA 节点。两档都经过 QwenImage21Cache（auto/default）和 ModelSamplingFlux（max_shift 0.6935483870967742，base_shift 0.5），负向提示词固定为空。4 步仅用于独立 UI 测试。
 
-编辑接受 1–10 张有序 PNG，auto 使用编码器的 latent。文生图保留 seed，编辑每次新任务独立抽取。SDK、CLI 和 MCP 均不接受步数、CFG、LoRA 开关或负向提示词。H3 Image 仍默认 quality，两档均为 6 步。
+编辑接受 1–10 张有序 PNG。ChatR 的 auto 根据首图宽高比（截到 1:4 至 4:1）计算约 1 MP、32 对齐的画布。自动、指定比例和显式宽高均让 EmptyLatentImage 与 ModelSamplingFlux 使用同一组尺寸。原版 auto 继续使用编码器的 latent。文生图保留 seed，编辑每次新任务独立抽取。SDK、CLI 和 MCP 均不接受步数、CFG、LoRA 开关或负向提示词。H3 Image 仍默认 quality，两档均为 6 步。
 
-ChatR 使用 `qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors`、`chatrlabs-omni-turbo-8step-fp32.safetensors`，与原版共用 `qwen3vl_8b_int8_convrot.safetensors` 和 `qwen_image_2.1_vae_bf16.safetensors`。两档共用 `workflows/chatr/` 下的 `ChatR-Omni-90K-8step-test.json`。文件名来自 UI 导出，步数由编译器按档位注入。原版快照在 `workflows/`。两套快照分别校验清单、SHA-256 和拓扑。显式同步只更新默认模型，发布前校验两个分支。校验失败不会自动换模型。
+ChatR 使用 `qwen-image-2.1-omni-v0.2-INT8-ConvRot-comfy.safetensors`、`chatrlabs-omni-turbo-v0.2-8step-fp32.safetensors`，与原版共用 `qwen3vl_8b_int8_convrot.safetensors` 和 `qwen_image_2.1_vae_bf16.safetensors`。两档共用 `workflows/chatr/` 下的 `ChatR-Omni-v0.2-8step-Edit-INT8.json`。同步时从 8 步 Edit 提取执行结构，剔除本机图片、提示词和种子，编译时按入口和档位选择分支。原版快照在 `workflows/`。两套快照分别校验清单、SHA-256 和拓扑。显式同步只更新默认模型，发布前校验两个分支。校验失败不会自动换模型。
 
 省略 `model` 时使用 `[qwen_image]` 中的 `default_model`，默认值为 `"chatr-omni-90k"`。如需默认使用原版，设置 `default_model = "qwen-image-2.1"`。排空队列后重启 Bridge 并重新连接 MCP。无需重启 ComfyUI。
