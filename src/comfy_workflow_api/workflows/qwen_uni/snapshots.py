@@ -3,17 +3,20 @@ from copy import deepcopy
 import re
 from pathlib import Path
 
+from ..image_contract import DEFAULT_OUTPUT_SIDE, PRESET_NAMES
 from .compiler import CHATR_90K_WORKFLOW, CHATR_WORKFLOW, UNIFIED_WORKFLOW, WORKFLOWS, digest, topology
-from .contract import CHATR, QWEN, DEFAULT_PRESETS, SAMPLING, chatr_backend, default_model
+from .contract import (
+    CHATR, CHATR_90K, CHATR_V02, DEFAULT_PRESETS, QWEN, SAMPLING, TEXT_WORKFLOW, chatr_backend, default_model,
+)
 from ...metadata import backend_metadata
 from ...storage import cleanup_lock, now, read_json, write_json
 
 
 def _profile(model, backend):
     if model == CHATR:
-        if backend == '90k':
+        if backend == CHATR_90K:
             return Path('workflows/chatr-omni-90k'), CHATR_90K_WORKFLOW
-        if backend != 'v0.2':
+        if backend != CHATR_V02:
             raise ValueError('Unknown ChatR backend')
         return Path('workflows/chatr'), CHATR_WORKFLOW
     if model == QWEN:
@@ -46,10 +49,10 @@ def sync_workflows(backend):
         raise ValueError("Unsupported uni topology; existing snapshot retained")
     # Topology ignores literal weights and widget values. Check both branches before publication.
     from .compiler import compile_graph
-    for preset in ('fast', 'quality'):
-        compile_graph('qwen-image-2.1-t2i', snapshot, {
+    for preset in PRESET_NAMES:
+        compile_graph(TEXT_WORKFLOW, snapshot, {
             'prompt': 'cube', 'model': model, 'preset': preset,
-            'output_size': {'mode': 'explicit', 'width': 1024, 'height': 1024}})
+            'output_size': {'mode': 'explicit', 'width': DEFAULT_OUTPUT_SIDE, 'height': DEFAULT_OUTPUT_SIDE}})
     sha = digest(snapshot)
     relative = folder / "snapshots" / sha / source
     manifest_path = backend.root / folder / "manifest.json"

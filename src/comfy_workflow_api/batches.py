@@ -3,6 +3,7 @@ import copy
 import re
 import uuid
 from .workflows import image_models
+from .workflows.image_contract import SEED_LIMIT
 from .metadata import backend_metadata
 from .storage import now, read_json, write_json
 
@@ -19,7 +20,7 @@ def submit(api, alias, request, count=1):
     effective = image_models.prepare_request(alias, request, api.settings, choose_seed=False)
     policy = image_models.seed_policy(alias)
     first_seed = None if policy == 'random_per_edit' else effective['seed']
-    if first_seed is not None and first_seed + count - 1 >= 2**64:
+    if first_seed is not None and first_seed + count - 1 >= SEED_LIMIT:
         raise ValueError('seed + count - 1 exceeds unsigned 64-bit range')
     # A seedless H3 batch validates the graph without consuming a child's random seed.
     api.compile(alias, request if effective['seed'] is not None else {**request, 'seed': 0})

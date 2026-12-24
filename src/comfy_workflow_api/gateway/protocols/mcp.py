@@ -2,7 +2,6 @@
 import asyncio
 import base64
 import json
-from typing import Literal
 
 import anyio
 from mcp import types
@@ -13,11 +12,10 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ...backend import ExternalGpuBusy
 from ...workflows import h3_image
-from ...workflows.qwen_uni.contract import CHATR, MAX_PROMPT_LENGTH, QWEN
+from ...workflows.image_contract import FAST, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, MAX_PROMPT_LENGTH, QUALITY, ImagePreset
 from ...workflows.image_jobs import ACTIVE
-from ...workflows.image_jobs.request import (
-    ImageJobError, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, MAX_IMAGE_TOTAL_BYTES,
-)
+from ...workflows.image_jobs.request import ImageJobError, MAX_IMAGE_BYTES, MAX_IMAGE_TOTAL_BYTES
+from ...workflows.qwen_uni.contract import CHATR, DEFAULT_MODEL, DEFAULT_PRESETS, MAX_REFERENCES, QWEN, SAMPLING
 from ...media_input import decode_pngs
 from ...workflows.tts.store import TTSError
 from ...version import VERSION
@@ -27,6 +25,7 @@ from .mcp_status import ImageStatus, SpeechStatus
 
 MCP_PATH = '/mcp'
 MAX_HTTP_BODY = 48 * 1024**2
+MAX_IMAGE_WAIT_SECONDS = 180
 UUID_PATTERN = r'^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
 _POLL_SECONDS = 0.5
 SERVER_INSTRUCTIONS = (
@@ -44,14 +43,22 @@ class _Arguments(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
 
 
+def _describe_preset(model, preset):
+    default_label = ' (default)' if preset == DEFAULT_PRESETS[model] else ''
+    return f'{preset}{default_label} {SAMPLING[model][preset]["steps"]}'
+
+
 class _SubmitArguments(_Arguments):
     request_id: str = Field(pattern=UUID_PATTERN, description='Stable UUID assigned by the host.')
     prompt: str = Field(min_length=1, max_length=MAX_PROMPT_LENGTH)
-    model: str = Field(default=CHATR, description=f'Choose {CHATR} for ChatR Omni or {QWEN} for original UNI.')
-    preset: Literal['fast', 'quality'] = Field(
-        default='fast',
-        description='ChatR fast (default) 8 steps, quality 35. Original UNI fast 6, quality (default) 40. '
-                    'H3 defaults to quality. Retry with the same model and preset.',
+    model: str = Field(default=DEFAULT_MODEL, description=f'Choose {CHATR} for ChatR Omni or {QWEN} for original UNI.')
+    preset: ImagePreset = Field(
+        default=DEFAULT_PRESETS[DEFAULT_MODEL],
+        description=(
+            f'ChatR {_describe_preset(CHATR, FAST)} steps, {_describe_preset(CHATR, QUALITY)}. '
+            f'Original UNI {_describe_preset(QWEN, FAST)}, {_describe_preset(QWEN, QUALITY)}. '
+            f'H3 defaults to {h3_image.DEFAULT_PRESET}. Retry with the same model and preset.'
+        ),
     )
     size: str = Field(default='auto', max_length=16, description='auto, WxH or a supported aspect ratio.')
     seed: str | None = Field(default=None, pattern=r'^[0-9]{1,20}$', description='Optional uint64 decimal text. Qwen edits select a fresh seed. H3 uses the supplied seed or selects one per task.')
@@ -60,7 +67,7 @@ class _SubmitArguments(_Arguments):
 
 class _GenerateArguments(_SubmitArguments):
     wait_timeout_seconds: int = Field(
-        default=180, ge=1, le=180,
+        default=MAX_IMAGE_WAIT_SECONDS, ge=1, le=MAX_IMAGE_WAIT_SECONDS,
         description='Seconds to wait after acceptance. On timeout, continue with image_status using the same task ID.',
     )
 
@@ -161,7 +168,7 @@ def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None):
     instructions = SERVER_INSTRUCTIONS
     if h3_image.MODEL in models:
         limit = jobs.api.settings['h3_image']['max_images']
-        submit_description += (f' Qwen UNI accepts up to 10 references. MiniMax H3 Image accepts up to {limit}, '
+        submit_description += (f' Qwen UNI accepts up to {MAX_REFERENCES} references. MiniMax H3 Image accepts up to {limit}, '
                                'subject to the encoded pixel budget. It uses 6 steps for both presets '
                                'and <Picture 1>, <Picture 2> for edits.')
         instructions += ' Select minimax-h3-image for MiniMax H3 still images.'

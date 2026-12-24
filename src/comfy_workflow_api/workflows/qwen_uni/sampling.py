@@ -2,6 +2,7 @@
 
 CHATR_SAMPLER = {'sampler_name': 'er_sde', 'scheduler': 'simple', 'denoise': 1}
 NATIVE_SAMPLER = {'sampler_name': 'euler', 'scheduler': 'simple', 'denoise': 1}
+CHATR_FLUX_SHIFT = {'max_shift': 0.6935483870967742, 'base_shift': 0.5}
 
 
 def configuration(graph, request):

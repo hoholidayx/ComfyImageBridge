@@ -5,16 +5,17 @@ import uuid
 
 from ...client import png_size
 from .. import h3_image
-from ..qwen_uni.contract import CHATR, QWEN, DEFAULT_PRESETS, MAX_PROMPT_LENGTH
+from ..image_contract import (
+    ASPECT_RATIOS, DEFAULT_OUTPUT_SIDE, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE,
+    MAX_PROMPT_LENGTH, PRESET_NAMES, SEED_LIMIT, valid_output_side,
+)
+from ..qwen_uni.contract import (
+    CHATR, DEFAULT_MODEL, DEFAULT_PRESETS, EDIT_WORKFLOW, MAX_REFERENCES, QWEN, TEXT_WORKFLOW,
+)
 
 
-MAX_IMAGES = 10
 MAX_IMAGE_BYTES = 20 * 1024**2
 MAX_IMAGE_TOTAL_BYTES = 32 * 1024**2
-MAX_IMAGE_SIDE = 8192
-MAX_IMAGE_PIXELS = 32_000_000
-UINT64 = 2**64
-RATIOS = frozenset(('1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9', '21:9'))
 
 
 class ImageJobError(RuntimeError):
@@ -36,14 +37,15 @@ def canonical_task_id(value):
 
 def _output_size(size, edit):
     if size == 'auto':
-        return {'mode': 'follow_image'} if edit else {'mode': 'explicit', 'width': 1024, 'height': 1024}
+        return ({'mode': 'follow_image'} if edit else
+                {'mode': 'explicit', 'width': DEFAULT_OUTPUT_SIDE, 'height': DEFAULT_OUTPUT_SIDE})
     if isinstance(size, str):
-        if size in RATIOS:
+        if size in ASPECT_RATIOS:
             return {'mode': 'aspect_ratio', 'aspect_ratio': size}
         match = re.fullmatch(r'([0-9]{2,4})x([0-9]{2,4})', size)
         if match:
             width, height = map(int, match.groups())
-            if all(64 <= axis <= 2048 and axis % 32 == 0 for axis in (width, height)):
+            if all(valid_output_side(axis) for axis in (width, height)):
                 return {'mode': 'explicit', 'width': width, 'height': height}
     raise ImageJobError('invalid_request', 'Size must be auto, a supported ratio, or aligned width x height')
 
@@ -70,9 +72,9 @@ def _image_hashes(images, maximum):
     return hashes
 
 
-def normalize_request(prompt, preset, size, seed, images, model=CHATR):
+def normalize_request(prompt, preset, size, seed, images, model=DEFAULT_MODEL):
     if model in (CHATR, QWEN):
-        workflow = 'qwen-image-2.1-edit' if images else 'qwen-image-2.1-t2i'
+        workflow = EDIT_WORKFLOW if images else TEXT_WORKFLOW
     elif model == h3_image.MODEL:
         workflow = model
     else:
@@ -80,14 +82,13 @@ def normalize_request(prompt, preset, size, seed, images, model=CHATR):
     if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > MAX_PROMPT_LENGTH:
         raise ImageJobError('invalid_request', f'Prompt must contain 1–{MAX_PROMPT_LENGTH} characters')
     if preset is None:
-        preset = DEFAULT_PRESETS.get(model, 'quality')
-    choices = ('fast', 'quality')
-    if not isinstance(preset, str) or preset not in choices:
-        raise ImageJobError('invalid_request', 'Preset must be one of ' + ', '.join(choices))
+        preset = DEFAULT_PRESETS.get(model, h3_image.DEFAULT_PRESET)
+    if not isinstance(preset, str) or preset not in PRESET_NAMES:
+        raise ImageJobError('invalid_request', 'Preset must be one of ' + ', '.join(PRESET_NAMES))
     if seed is not None and (not isinstance(seed, str) or not re.fullmatch(r'[0-9]{1,20}', seed)
-                             or int(seed) >= UINT64):
+                             or int(seed) >= SEED_LIMIT):
         raise ImageJobError('invalid_request', 'Seed must be a decimal unsigned 64-bit integer string')
-    maximum = h3_image.MAX_REFERENCES if model == h3_image.MODEL else MAX_IMAGES
+    maximum = h3_image.MAX_REFERENCES if model == h3_image.MODEL else MAX_REFERENCES
     return {'workflow': workflow, 'model': model, 'prompt': prompt, 'preset': preset,
             'output_size': _output_size(size, bool(images)),
             'seed': str(int(seed)) if seed is not None else None, 'image_hashes': _image_hashes(images, maximum)}

@@ -1,8 +1,18 @@
 import copy
 import math
 from pathlib import Path
-from .contract import CHATR
-from .sampling import NATIVE_SAMPLER
+
+from ..image_contract import (
+    ASPECT_RATIO_LABELS, ASPECT_RATIOS, DEFAULT_OUTPUT_SIDE, DIMENSION_MULTIPLE,
+    MAX_OUTPUT_SIDE, MIN_OUTPUT_SIDE, valid_output_side,
+)
+from .contract import (
+    CHATR, CHATR_TURBO_STRENGTH, CLIP_WEIGHT, DEFAULT_NEGATIVE_PROMPT, DEFAULT_REFERENCE_RESOLUTION, MAX_REFERENCES,
+    VAE_WEIGHT,
+)
+from .sampling import CHATR_FLUX_SHIFT, NATIVE_SAMPLER
+
+DEFAULT_MEGAPIXELS = 1
 
 
 def parameters(workflow):
@@ -15,14 +25,14 @@ def parameters(workflow):
 
 def validate_request(request):
     images = request.get('images')
-    if not isinstance(images, list) or not 0 <= len(images) <= 10:
-        raise ValueError('images must contain 0..10 PNG paths, in reference order')
+    if not isinstance(images, list) or not 0 <= len(images) <= MAX_REFERENCES:
+        raise ValueError(f'images must contain 0..{MAX_REFERENCES} PNG paths, in reference order')
     for path in images:
         if not Path(path).is_file():
             raise ValueError(f'Input file does not exist: {path}')
-    resolution = request.get('reference_resolution', 1024)
-    if type(resolution) is not int or not 0 <= resolution <= 4096 or resolution % 32:
-        raise ValueError('reference_resolution must be 0..4096, divisible by 32')
+    resolution = request.get('reference_resolution', DEFAULT_REFERENCE_RESOLUTION)
+    if type(resolution) is not int or not 0 <= resolution <= 4096 or resolution % DIMENSION_MULTIPLE:
+        raise ValueError(f'reference_resolution must be 0..4096, divisible by {DIMENSION_MULTIPLE}')
     size = request.get('output_size', {'mode': 'follow_image'})
     if not isinstance(size, dict):
         raise ValueError('output_size must be an object')
@@ -34,25 +44,23 @@ def validate_request(request):
         raise ValueError('Invalid output size mode or fields')
     if mode == 'explicit':
         for axis in ('width', 'height'):
-            value = size.get(axis)
-            if type(value) is not int or not 64 <= value <= 2048 or value % 32:
-                raise ValueError(f'{axis} must be 64..2048, divisible by 32')
+            if not valid_output_side(size.get(axis)):
+                raise ValueError(f'{axis} must be {MIN_OUTPUT_SIDE}..{MAX_OUTPUT_SIDE}, divisible by {DIMENSION_MULTIPLE}')
     if mode == 'aspect_ratio':
-        ratios = ('1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9', '21:9')
-        if size.get('aspect_ratio') not in ratios:
-            raise ValueError(f'aspect_ratio must be one of {ratios}')
-        mp = size.get('megapixels', 1)
+        if size.get('aspect_ratio') not in ASPECT_RATIOS:
+            raise ValueError(f'aspect_ratio must be one of {ASPECT_RATIOS}')
+        mp = size.get('megapixels', DEFAULT_MEGAPIXELS)
         if isinstance(mp, bool) or not isinstance(mp, (int, float)) or (not math.isfinite(mp)) or (not 0.1 <= mp <= 4):
             raise ValueError('MVP megapixels must be 0.1..4')
-        multiple = size.get('multiple', 32)
+        multiple = size.get('multiple', DIMENSION_MULTIPLE)
         if type(multiple) is not int or multiple not in (32, 64, 96, 128):
             raise ValueError('multiple must be 32, 64, 96 or 128')
 
 def build_prompt(workflow, uploaded_images, request, prefix):
     """Flatten this workflow's subgraph using named widgets and graph links."""
     _, subgraph, values = parameters(workflow)
-    values.update(prompt=request['prompt'], negative_prompt='', use_lora=request['use_lora'],
-                  resolution=request.get('reference_resolution', 1024), seed=request['seed'],
+    values.update(prompt=request['prompt'], negative_prompt=DEFAULT_NEGATIVE_PROMPT, use_lora=request['use_lora'],
+                  resolution=request.get('reference_resolution', DEFAULT_REFERENCE_RESOLUTION), seed=request['seed'],
                   steps=request['steps'], cfg=request['cfg'])
     size = request.get('output_size', {'mode': 'follow_image'})
     mode = size.get('mode', 'follow_image')
@@ -103,18 +111,18 @@ def build_prompt(workflow, uploaded_images, request, prefix):
             or graph['469']['inputs']['model'] != ['479', 0] or graph['479']['inputs']['model'] != ['451', 0]
             or switch['on_false'] != ['495', 0] or graph['495']['inputs']['model'] != ['451', 0]
             or inputs['steps'] != request['steps'] or inputs['cfg'] != request['cfg']
-            or inputs['negative'] != [encoder, 1] or graph[encoder]['inputs']['negative_prompt'] != ''):
+            or inputs['negative'] != [encoder, 1] or graph[encoder]['inputs']['negative_prompt'] != DEFAULT_NEGATIVE_PROMPT):
         raise ValueError('Unsupported Qwen sampling or LoRA branch')
     if request['model'] == CHATR:
         flux = graph.get('496', {})
         lora = graph['479']['inputs']
         if (graph['451']['inputs']['unet_name'] != 'qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors'
-                or graph['453']['inputs']['clip_name'] != 'qwen3vl_8b_int8_convrot.safetensors'
-                or graph['454']['inputs']['vae_name'] != 'qwen_image_2.1_vae_bf16.safetensors'
+                or graph['453']['inputs']['clip_name'] != CLIP_WEIGHT
+                or graph['454']['inputs']['vae_name'] != VAE_WEIGHT
                 or lora['lora_name'] != 'chatrlabs-omni-turbo-8step-fp32.safetensors'
-                or lora['strength_model'] != 1
+                or lora['strength_model'] != CHATR_TURBO_STRENGTH
                 or flux.get('class_type') != 'ModelSamplingFlux'
-                or flux['inputs'] != {'model': ['485', 0], 'max_shift': 0.6935483870967742, 'base_shift': 0.5,
+                or flux['inputs'] != {'model': ['485', 0], **CHATR_FLUX_SHIFT,
                                       'width': values['width'], 'height': values['height']}
                 or inputs['model'] != ['496', 0]):
             raise ValueError('Unsupported ChatR 90K model, LoRA or sampling configuration')
@@ -128,9 +136,12 @@ def build_prompt(workflow, uploaded_images, request, prefix):
 
 def dimensions(graph, size):
     if size.get('mode') == 'aspect_ratio':
-        labels = {'1:1': 'Square', '2:3': 'Portrait Photo', '3:2': 'Photo', '3:4': 'Portrait Standard', '4:3': 'Standard', '9:16': 'Portrait Widescreen', '16:9': 'Widescreen', '21:9': 'Ultrawide'}
         ratio = size['aspect_ratio']
-        graph['resolution'] = {'class_type': 'ResolutionSelector', 'inputs': {'aspect_ratio': f'{ratio} ({labels[ratio]})', 'megapixels': size.get('megapixels', 1), 'multiple': size.get('multiple', 32)}}
+        graph['resolution'] = {'class_type': 'ResolutionSelector', 'inputs': {
+            'aspect_ratio': f'{ratio} ({ASPECT_RATIO_LABELS[ratio]})',
+            'megapixels': size.get('megapixels', DEFAULT_MEGAPIXELS),
+            'multiple': size.get('multiple', DIMENSION_MULTIPLE),
+        }}
         return (['resolution', 0], ['resolution', 1])
     else:
-        return (size.get('width', 1024), size.get('height', 1024))
+        return (size.get('width', DEFAULT_OUTPUT_SIDE), size.get('height', DEFAULT_OUTPUT_SIDE))

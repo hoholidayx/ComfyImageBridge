@@ -20,9 +20,10 @@ from ...task_status.comfy import register
 from ...task_status.view import status_detail
 from .. import h3_image
 from ..h3_image.backend import H3ImageUnavailable
+from ..image_contract import SEED_BITS
 from ..image_models import enabled_models
-from ..qwen_uni.contract import CHATR, chatr_backend, default_model
-from .request import MAX_IMAGES, ImageJobError, canonical_task_id, normalize_request
+from ..qwen_uni.contract import CHATR, MAX_REFERENCES, chatr_backend, default_model
+from .request import ImageJobError, canonical_task_id, normalize_request
 from .store import ImageJobStore
 
 
@@ -60,7 +61,9 @@ class ImageJobs:
 
     @property
     def max_images(self):
-        return max(MAX_IMAGES, self.api.settings['h3_image']['max_images']) if h3_image.MODEL in self.models else MAX_IMAGES
+        if h3_image.MODEL in self.models:
+            return max(MAX_REFERENCES, self.api.settings['h3_image']['max_images'])
+        return MAX_REFERENCES
 
     @staticmethod
     def _public(row):
@@ -110,7 +113,7 @@ class ImageJobs:
                 except ValueError as exc:
                     raise ImageJobError('invalid_request', str(exc)) from exc
                 def accepted_h3_request():
-                    seed = payload['seed'] if payload['seed'] is not None else str(secrets.randbits(64))
+                    seed = payload['seed'] if payload['seed'] is not None else str(secrets.randbits(SEED_BITS))
                     return json.dumps({**payload, 'seed': seed, 'output_size': canvas}, sort_keys=True)
 
                 request = accepted_h3_request

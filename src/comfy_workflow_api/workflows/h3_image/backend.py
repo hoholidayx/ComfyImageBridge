@@ -7,8 +7,8 @@ from pathlib import Path
 
 from ...backend import BackendUnavailable
 from ...client import png_size
-from ..qwen_uni.contract import MAX_PROMPT_LENGTH
-from . import MODEL, check_budget
+from ..image_contract import MAX_PROMPT_LENGTH, PRESET_NAMES, SEED_BITS, SEED_LIMIT
+from . import DEFAULT_PRESET, MODEL, check_budget
 
 
 class H3ImageUnavailable(BackendUnavailable):
@@ -28,7 +28,7 @@ def prepare(request, config, *, choose_seed=True):
     prompt = request.get('prompt')
     if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > MAX_PROMPT_LENGTH:
         raise ValueError('Invalid H3 Image prompt')
-    if request.get('preset', 'quality') not in ('fast', 'quality'):
+    if request.get('preset', DEFAULT_PRESET) not in PRESET_NAMES:
         raise ValueError('Invalid H3 Image preset')
     refs = []
     for path in request.get('images', []):
@@ -37,8 +37,8 @@ def prepare(request, config, *, choose_seed=True):
     size = check_budget(config, request.get('output_size', {'mode': 'follow_image'}), refs)
     seed = request.get('seed')
     if seed is None and choose_seed:
-        seed = secrets.randbits(64)
-    if seed is not None and (type(seed) is not int or not 0 <= seed < 2**64):
+        seed = secrets.randbits(SEED_BITS)
+    if seed is not None and (type(seed) is not int or not 0 <= seed < SEED_LIMIT):
         raise ValueError('H3 Image seed must be an unsigned 64-bit integer')
     return {**request, 'output_size': size, 'seed': seed}
 

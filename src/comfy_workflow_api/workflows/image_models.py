@@ -2,13 +2,14 @@
 from ..platforms import host
 from . import h3_image
 from .h3_image import backend as h3
+from .image_contract import DEFAULT_OUTPUT_SIDE
 from .qwen_uni import compiler, contract, sampling
 from .qwen_uni import seed_policy as qwen_seeds
-from .qwen_uni.contract import CHATR, QWEN
+from .qwen_uni.contract import CHATR, DEFAULT_REFERENCE_RESOLUTION, EDIT_WORKFLOW, QWEN
 
 
 def edit_encoder_enabled(workflow, settings):
-    return (host.edit_encoder is not None and workflow == qwen_seeds.EDIT_WORKFLOW
+    return (host.edit_encoder is not None and workflow == EDIT_WORKFLOW
             and settings.get('qwen_image', {}).get('scoped_edit_miopen', False))
 
 
@@ -27,11 +28,12 @@ def prepare_request(workflow, request, settings, *, choose_seed=True, exclusions
     request = {'model': contract.default_model(settings), **request}
     effective = (qwen_seeds.prepare_request(request, workflow, exclude_seeds=exclusions)
                  if choose_seed else contract.normalize(request, workflow))
-    if workflow == qwen_seeds.EDIT_WORKFLOW:
+    if workflow == EDIT_WORKFLOW:
         effective.setdefault('output_size', {'mode': 'follow_image'})
-        effective.setdefault('reference_resolution', 1024)
+        effective.setdefault('reference_resolution', DEFAULT_REFERENCE_RESOLUTION)
     else:
-        effective.setdefault('output_size', {'mode': 'explicit', 'width': 1024, 'height': 1024})
+        effective.setdefault('output_size', {'mode': 'explicit', 'width': DEFAULT_OUTPUT_SIDE,
+                                             'height': DEFAULT_OUTPUT_SIDE})
     return effective
 
 

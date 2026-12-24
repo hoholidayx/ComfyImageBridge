@@ -1,16 +1,13 @@
 import hashlib
 import json
 from . import _edit, chatr
-from .contract import CHATR, normalize
+from .contract import CHATR, EDIT_WORKFLOW, MAX_REFERENCES, TEXT_WORKFLOW, normalize
 
 CHATR_90K_WORKFLOW = "ChatR-Omni-90K-8step-test.json"
 CHATR_WORKFLOW = "ChatR-Omni-v0.2-8step-Edit-INT8.json"
 UNIFIED_WORKFLOW = "qwen-image-2.1-unified.json"
 
-WORKFLOWS = {
-    "qwen-image-2.1-edit": UNIFIED_WORKFLOW,
-    "qwen-image-2.1-t2i": UNIFIED_WORKFLOW,
-}
+WORKFLOWS = dict.fromkeys((EDIT_WORKFLOW, TEXT_WORKFLOW), UNIFIED_WORKFLOW)
 
 
 def digest(value):
@@ -50,12 +47,12 @@ def compile_graph(alias, workflow, request, uploaded=None, prefix="comfy-workflo
 def compile_prepared(alias, workflow, request, uploaded, prefix):
     if alias not in WORKFLOWS:
         raise ValueError(f"Unknown workflow: {alias}")
-    if alias == "qwen-image-2.1-t2i":
+    if alias == TEXT_WORKFLOW:
         if request.get('images'):
             raise ValueError('Use edit alias for reference images')
         request.setdefault('images', [])
     elif not request.get('images'):
-        raise ValueError('Edit alias requires 1..10 images')
+        raise ValueError(f'Edit alias requires 1..{MAX_REFERENCES} images')
     _edit.validate_request(request)
     if uploaded is None:
         uploaded = [f"unsubmitted/{i}.png" for i in range(1, len(request["images"]) + 1)]

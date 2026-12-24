@@ -1,9 +1,14 @@
 """MiniMax H3 still-image model and the deployed reference-encoding limits."""
 import math
 
+from ..image_contract import (
+    ASPECT_RATIOS, DEFAULT_OUTPUT_SIDE, DIMENSION_MULTIPLE, MAX_IMAGE_PIXELS,
+    MAX_IMAGE_SIDE, MAX_OUTPUT_SIDE, MIN_OUTPUT_SIDE, QUALITY, valid_output_side,
+)
+
 MODEL = 'minimax-h3-image'
 MAX_REFERENCES = 16
-GRID = 32
+DEFAULT_PRESET = QUALITY
 DEFAULT_LIMITS = {'max_images': 2, 'max_reference_pixels': 4_194_304, 'max_total_pixels': 12_582_912}
 
 
@@ -20,29 +25,30 @@ def configure(settings):
 
 
 def aligned(value):
-    return max(GRID, round(value / GRID) * GRID)
+    return max(DIMENSION_MULTIPLE, round(value / DIMENSION_MULTIPLE) * DIMENSION_MULTIPLE)
 
 
 def canvas(size, references):
     mode = size.get('mode', 'follow_image')
     if mode == 'explicit':
         w, h = size.get('width'), size.get('height')
-        if not all(type(v) is int and 64 <= v <= 2048 and v % GRID == 0 for v in (w, h)):
-            raise ValueError('H3 Image explicit width and height must be 64..2048, divisible by 32')
+        if not all(valid_output_side(v) for v in (w, h)):
+            raise ValueError(f'H3 Image explicit width and height must be {MIN_OUTPUT_SIDE}..{MAX_OUTPUT_SIDE}, '
+                             f'divisible by {DIMENSION_MULTIPLE}')
         return w, h
     if mode == 'aspect_ratio':
         ratio = size['aspect_ratio']
-        if ratio not in ('1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9', '21:9'):
+        if ratio not in ASPECT_RATIOS:
             raise ValueError('Unsupported H3 Image aspect ratio')
         a, b = map(int, ratio.split(':'))
-        return aligned(1024 * math.sqrt(a/b)), aligned(1024 * math.sqrt(b/a))
+        return aligned(DEFAULT_OUTPUT_SIDE * math.sqrt(a/b)), aligned(DEFAULT_OUTPUT_SIDE * math.sqrt(b/a))
     if mode != 'follow_image':
         raise ValueError('Unsupported H3 Image output size')
     if not references:
-        return 1024, 1024
+        return DEFAULT_OUTPUT_SIDE, DEFAULT_OUTPUT_SIDE
     w, h = references[0]
-    scale = min(1, 2048 / max(w, h))
-    return max(64, aligned(w * scale)), max(64, aligned(h * scale))
+    scale = min(1, MAX_OUTPUT_SIDE / max(w, h))
+    return max(MIN_OUTPUT_SIDE, aligned(w * scale)), max(MIN_OUTPUT_SIDE, aligned(h * scale))
 
 
 def encoded_area(w, h, max_short):
@@ -58,7 +64,7 @@ def check_budget(config, size, references):
         raise ValueError(f"H3 Image received {count} references, limit {config['max_images']}")
     reference_pixels = 0
     for index, (w, h) in enumerate(references, 1):
-        if not (0 < w <= 8192 and 0 < h <= 8192 and w * h <= 32_000_000):
+        if not (0 < w <= MAX_IMAGE_SIDE and 0 < h <= MAX_IMAGE_SIDE and w * h <= MAX_IMAGE_PIXELS):
             raise ValueError(f'H3 Image reference {index} exceeds the input dimensions limit')
         vision = encoded_area(w, h, 1024)
         vae = encoded_area(w, h, 2048)

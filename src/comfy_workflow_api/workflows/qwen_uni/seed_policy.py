@@ -1,9 +1,8 @@
 """Choose a seed once at public preview/admission, never inside graph compilation."""
 import secrets
 
-from .contract import normalize
-
-EDIT_WORKFLOW = 'qwen-image-2.1-edit'
+from ..image_contract import SEED_BITS
+from .contract import EDIT_WORKFLOW, normalize
 
 
 def seed_policy(workflow):
@@ -22,7 +21,7 @@ def prepare_request(request, workflow, *, exclude_seeds=()):
         forbidden = set(exclude_seeds)
         forbidden.add(effective['seed'])
         while True:
-            seed = secrets.randbits(64)
+            seed = secrets.randbits(SEED_BITS)
             if seed not in forbidden:
                 effective['seed'] = seed
                 break
