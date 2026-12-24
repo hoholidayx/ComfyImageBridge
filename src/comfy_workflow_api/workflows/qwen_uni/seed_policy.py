@@ -9,14 +9,14 @@ def seed_policy(workflow):
     return 'random_per_edit' if workflow == EDIT_WORKFLOW else 'fixed'
 
 
-def prepare_request(request, workflow, *, exclude_seeds=()):
+def prepare_request(request, workflow, *, exclude_seeds=(), settings=None):
     """Keep validation deterministic, then replace every valid caller seed for edit.
 
     The returned plain request is compiled deterministically and persisted by the
     caller. Exclusions can rule out reference-image seeds; they cannot fix a seed
     or bypass random selection. Preview does not reserve the next dispatch seed.
     """
-    effective = normalize(request, workflow)
+    effective = normalize(request, workflow, settings=settings)
     if workflow == EDIT_WORKFLOW:
         forbidden = set(exclude_seeds)
         forbidden.add(effective['seed'])

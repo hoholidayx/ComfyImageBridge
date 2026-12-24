@@ -26,8 +26,8 @@ def prepare_request(workflow, request, settings, *, choose_seed=True, exclusions
     if workflow == h3_image.MODEL:
         return h3.prepare(request, settings['h3_image'], choose_seed=choose_seed)
     request = {'model': contract.default_model(settings), **request}
-    effective = (qwen_seeds.prepare_request(request, workflow, exclude_seeds=exclusions)
-                 if choose_seed else contract.normalize(request, workflow))
+    effective = (qwen_seeds.prepare_request(request, workflow, exclude_seeds=exclusions, settings=settings)
+                 if choose_seed else contract.normalize(request, workflow, settings=settings))
     if workflow == EDIT_WORKFLOW:
         effective.setdefault('output_size', {'mode': 'follow_image'})
         effective.setdefault('reference_resolution', DEFAULT_REFERENCE_RESOLUTION)

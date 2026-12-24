@@ -7,7 +7,9 @@
 | `chatr-omni` | `fast` 或省略 | Turbo LoRA 1.0，8 步，CFG 1 |
 | `chatr-omni` | `quality` | 关闭 Turbo，35 步，CFG 5 |
 | `qwen-image-2.1` | `fast` | 原版 UNI + Pruna LoRA，6 步，CFG 1 |
-| `qwen-image-2.1` | `quality` 或省略 | 原版 UNI，关闭加速，40 步，CFG 1 |
+| `qwen-image-2.1` | `quality` | 原版 UNI，关闭加速，40 步，CFG 1 |
+
+原版 UNI 省略 `preset` 时使用部署选择的默认档位，查 `tools/list` 中 `preset` 的说明。
 
 服务端固定采样器，使用原生 KSampler、simple、denoise 1。MCP 不传 steps、cfg、negative_prompt 或权重文件名。用户要 ChatR 多步版时，传 `"model":"chatr-omni","preset":"quality"`。35 步编辑建议使用 `image_submit`，同步调用默认等待 180 秒，部分编辑可能超过这个时长。超时后按原任务 ID 续查。新任务可以从 `image_status` 的 `status_detail.context` 核对模型和档位。
 

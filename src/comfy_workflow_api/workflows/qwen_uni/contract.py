@@ -40,7 +40,7 @@ def chatr_backend(settings):
 
 def default_model(settings):
     config = settings.get('qwen_image', {})
-    unknown = set(config) - {'default_model', 'scoped_edit_miopen', 'chatr_backend'}
+    unknown = set(config) - {'default_model', 'scoped_edit_miopen', 'chatr_backend', 'uni_default_preset'}
     if unknown:
         raise ValueError(f'Unknown qwen_image settings: {sorted(unknown)}')
     model = config.get('default_model', DEFAULT_MODEL)
@@ -49,7 +49,16 @@ def default_model(settings):
     return model
 
 
-def normalize(request, workflow=None):
+def default_preset(model, settings=None):
+    preset = DEFAULT_PRESETS[model]
+    if model == QWEN:
+        preset = (settings or {}).get('qwen_image', {}).get('uni_default_preset', preset)
+        if preset not in PRESET_NAMES:
+            raise ValueError('Set qwen_image.uni_default_preset to ' + ' or '.join(PRESET_NAMES))
+    return preset
+
+
+def normalize(request, workflow=None, *, settings=None):
     request = copy.deepcopy(request)
     if workflow is None:
         workflow = EDIT_WORKFLOW if request.get('images') else TEXT_WORKFLOW
@@ -66,7 +75,7 @@ def normalize(request, workflow=None):
     allowed = {'model', 'preset', 'prompt', 'images', 'seed', 'reference_resolution', 'output_size'}
     if set(request) - allowed:
         raise ValueError(f'Unknown request parameters: {set(request) - allowed}')
-    preset = request.get('preset', DEFAULT_PRESETS[model])
+    preset = request['preset'] if 'preset' in request else default_preset(model, settings)
     if preset not in PRESET_NAMES:
         raise ValueError('Use preset ' + ' or '.join(PRESET_NAMES))
     seed = request.get('seed', 0)

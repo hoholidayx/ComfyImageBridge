@@ -92,7 +92,7 @@ stdio 输入每行是一条 UTF-8 JSON-RPC 消息，最大 48 MiB。超限会关
 
 - `request_id` 是框架在调用前生成并保存的标准小写 UUID，同时也是返回的 `task_id`。重试须提交相同的模型和档位。省略参数始终按默认值解析。显式改模型、改档、修改提示词或改变参考图顺序会返回 `request_conflict`。
 - `image_submit` 和 `image_generate` 的 `model` 枚举列出已启用的模型，`default` 给出部署默认值。默认 `chatr-omni`，对应 ChatR Omni。指定 `qwen-image-2.1` 固定使用原版 UNI。`minimax-h3-image` 仍需单独启用并显式指定，默认 `quality`，两个档位均为 6 步。
-- `prompt` 最多 8000 字符。`preset` 只接受 `fast`、`quality`。ChatR 为 8 步 Turbo（默认）和 35 步无加速 CFG 5。原版为 6 步 Pruna 和 40 步无加速 CFG 1（默认）。新任务可从 `status_detail.context` 和图片结果回执确认实际模型和档位。[模型和档位](configuration.md#uni-模型和档位)
+- `prompt` 最多 8000 字符。`preset` 只接受 `fast`、`quality`。ChatR 为 8 步 Turbo（默认）和 35 步无加速 CFG 5。原版为 6 步 Pruna 和 40 步无加速 CFG 1，省略档位时跟随部署的 `uni_default_preset`，缺省为 `quality`。`tools/list` 的 `preset` 说明显示当前默认档位。新任务可从 `status_detail.context` 和图片结果回执确认实际模型和档位。[模型和档位](configuration.md#uni-模型和档位)
 - `size=auto` 时，文生图使用 1024×1024，ChatR 编辑按首图比例生成约 1 MP、32 对齐的画布，原版 Qwen 编辑跟随首图经编码后的尺寸。H3 编辑跟随首图，长边上限 2048，宽高按 32 对齐。也支持 `宽x高`，每边为 64 至 2048 且为 32 的倍数，以及比例 `1:1`、`2:3`、`3:2`、`3:4`、`4:3`、`9:16`、`16:9`、`21:9`。
 - 省略 `images` 或传空数组即文生图。编辑接收有序的 PNG Base64 字符串。Qwen 上限 10 张。H3 默认上限 2 张，部署可按实测设至 16 张，实际张数和编码像素预算均须满足。每张最多 20 MiB、每边最多 8192 像素、面积最多 3200 万像素。Base64 解码后的 PNG 文件合计最多 32 MiB，HTTP 请求体上限 48 MiB。参考图由框架发送原始字节。Qwen 用 `<image1>`、`<image2>`，H3 用 `<Picture 1>`、`<Picture 2>` 指代相应位置。[H3 编码预算](#h3-image-参考图预算)
 - `seed` 和 `seed_used` 使用无符号 64 位整数的十进制字符串。H3 文生图和编辑都采用显式 seed，省略时在受理新任务时随机一次，重试或重连沿用已保存值。Qwen 文生图保留显式 seed，省略时默认 `0`。每个新 UNI 编辑由公共运行时强制选择随机 seed；合法显式 seed 仍会校验，但不会用于执行。MCP 继续通过 SHA-256 来源索引排除参考图的已知生成 seed。原请求 ID 的重放、状态和结果查询不会重抽 seed，`seed_used` 始终是实际执行值。

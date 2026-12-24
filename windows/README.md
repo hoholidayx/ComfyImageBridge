@@ -58,7 +58,7 @@ E:\ComfyBridge\.venv\Scripts\python.exe -B -m unittest discover -s . -p "test_*.
 
 直接调用 MCP 的 `image_generate` 默认等待 180 秒，可传 1–180 秒。等待超时后用原任务 ID 续查。Pi 图片插件继续使用异步提交和轮询，见 [MCP 接入](../docs/mcp.md#pi-客户端)。
 
-默认 `chatr-omni` 对应部署选中的 ChatR Omni，`fast` 8 步，`quality` 35 步。原版用 `qwen-image-2.1`，`fast` 6 步，`quality` 40 步。省略档位时 ChatR 用 fast，原版用 quality。只切换部署默认模型时，在现有 `[qwen_image]` 下使用 `default_model = "qwen-image-2.1"`，恢复用 `"chatr-omni"`。保留现有编辑编码器设置。排空后用 `bridge.ps1 restart`，重连 MCP。无需重启 ComfyUI。
+默认 `chatr-omni` 对应部署选中的 ChatR Omni，`fast` 8 步，`quality` 35 步。原版用 `qwen-image-2.1`，`fast` 6 步，`quality` 40 步。省略档位时 ChatR 用 `fast`，原版随 `[qwen_image].uni_default_preset`，缺省为 `quality`。在现有 `[qwen_image]` 下使用 `default_model = "qwen-image-2.1"` 切换默认模型，恢复用 `"chatr-omni"`。保留现有编辑编码器设置。排空后用 `bridge.ps1 restart`，重连 MCP。无需重启 ComfyUI。
 
 计划任务继承交互登录限制。没有已登录的桌面时，手工运行该任务可能不启动进程。确认没有监听或正在加载的后端，再通过 Win32_Process.Create 从 E:\ComfyUI 执行 `cmd.exe /d /c "E:\ComfyUI\Start-ComfyUI.cmd <NUL > E:\ComfyUI\stage\comfy-task.log 2>&1"`。独立会话复查进程、端口和系统信息，不要重复启动。
 

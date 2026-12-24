@@ -6,7 +6,7 @@ from pathlib import Path
 from ..image_contract import DEFAULT_OUTPUT_SIDE, PRESET_NAMES
 from .compiler import CHATR_90K_WORKFLOW, CHATR_WORKFLOW, UNIFIED_WORKFLOW, WORKFLOWS, digest, topology
 from .contract import (
-    CHATR, CHATR_90K, CHATR_V02, DEFAULT_PRESETS, QWEN, SAMPLING, TEXT_WORKFLOW, chatr_backend, default_model,
+    CHATR, CHATR_90K, CHATR_V02, QWEN, SAMPLING, TEXT_WORKFLOW, chatr_backend, default_model, default_preset,
 )
 from ...metadata import backend_metadata
 from ...storage import cleanup_lock, now, read_json, write_json
@@ -24,10 +24,12 @@ def _profile(model, backend):
     raise ValueError(f'Unknown image model: {model}')
 
 
-def list_workflows(root, model, backend):
+def list_workflows(root, settings):
+    model = default_model(settings)
+    backend = chatr_backend(settings)
     folder, source = _profile(model, backend)
     manifest = root / folder / 'manifest.json'
-    models = {name: {'source': _profile(name, backend)[1], 'default_preset': DEFAULT_PRESETS[name],
+    models = {name: {'source': _profile(name, backend)[1], 'default_preset': default_preset(name, settings),
                      'presets': deepcopy(presets)} for name, presets in SAMPLING.items()}
     return {"registered": dict.fromkeys(WORKFLOWS, source),
             "default_model": model, "qwen_models": models,

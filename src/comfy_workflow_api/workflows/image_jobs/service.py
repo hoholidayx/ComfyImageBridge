@@ -22,7 +22,7 @@ from .. import h3_image
 from ..h3_image.backend import H3ImageUnavailable
 from ..image_contract import SEED_BITS
 from ..image_models import enabled_models
-from ..qwen_uni.contract import CHATR, MAX_REFERENCES, chatr_backend, default_model
+from ..qwen_uni.contract import CHATR, MAX_REFERENCES, chatr_backend, default_model, default_preset
 from .request import ImageJobError, canonical_task_id, normalize_request
 from .store import ImageJobStore
 
@@ -59,6 +59,9 @@ class ImageJobs:
     def models(self):
         return enabled_models(self.api.settings)
 
+    def default_preset(self, model):
+        return h3_image.DEFAULT_PRESET if model == h3_image.MODEL else default_preset(model, self.api.settings)
+
     @property
     def max_images(self):
         if h3_image.MODEL in self.models:
@@ -92,7 +95,7 @@ class ImageJobs:
         images = tuple(images)
         if model is None:
             model = default_model(self.api.settings)
-        payload = normalize_request(prompt, preset, size, seed, images, model)
+        payload = normalize_request(prompt, preset, size, seed, images, model, settings=self.api.settings)
         identity = payload if idempotency_context is None else [payload, idempotency_context]
         fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         row = self.store.find(task_id)

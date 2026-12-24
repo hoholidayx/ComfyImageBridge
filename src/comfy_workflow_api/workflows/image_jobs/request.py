@@ -10,7 +10,7 @@ from ..image_contract import (
     MAX_PROMPT_LENGTH, PRESET_NAMES, SEED_LIMIT, valid_output_side,
 )
 from ..qwen_uni.contract import (
-    CHATR, DEFAULT_MODEL, DEFAULT_PRESETS, EDIT_WORKFLOW, MAX_REFERENCES, QWEN, TEXT_WORKFLOW,
+    CHATR, DEFAULT_MODEL, EDIT_WORKFLOW, MAX_REFERENCES, QWEN, TEXT_WORKFLOW, default_preset,
 )
 
 
@@ -72,7 +72,7 @@ def _image_hashes(images, maximum):
     return hashes
 
 
-def normalize_request(prompt, preset, size, seed, images, model=DEFAULT_MODEL):
+def normalize_request(prompt, preset, size, seed, images, model=DEFAULT_MODEL, *, settings=None):
     if model in (CHATR, QWEN):
         workflow = EDIT_WORKFLOW if images else TEXT_WORKFLOW
     elif model == h3_image.MODEL:
@@ -82,7 +82,7 @@ def normalize_request(prompt, preset, size, seed, images, model=DEFAULT_MODEL):
     if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > MAX_PROMPT_LENGTH:
         raise ImageJobError('invalid_request', f'Prompt must contain 1–{MAX_PROMPT_LENGTH} characters')
     if preset is None:
-        preset = DEFAULT_PRESETS.get(model, h3_image.DEFAULT_PRESET)
+        preset = h3_image.DEFAULT_PRESET if model == h3_image.MODEL else default_preset(model, settings)
     if not isinstance(preset, str) or preset not in PRESET_NAMES:
         raise ImageJobError('invalid_request', 'Preset must be one of ' + ', '.join(PRESET_NAMES))
     if seed is not None and (not isinstance(seed, str) or not re.fullmatch(r'[0-9]{1,20}', seed)

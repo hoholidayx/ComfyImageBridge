@@ -275,6 +275,13 @@ class WorkflowsTest(unittest.TestCase):
         self.api.settings['qwen_image']['default_model'] = QWEN
         self.assertEqual(self.api.list_workflows()['default_model'], QWEN)
         self.assertEqual(self.api.compile('qwen-image-2.1-t2i', {'prompt': 'cube'})['request_used']['steps'], 40)
+        self.api.settings['qwen_image']['uni_default_preset'] = 'fast'
+        self.assertEqual(self.api.list_workflows()['qwen_models'][QWEN]['default_preset'], 'fast')
+        for alias, example in [('qwen-image-2.1-t2i', 't2i.json'), ('qwen-image-2.1-edit', 'edit-single.json')]:
+            request = self.request(example)
+            request.pop('preset', None)
+            result = self.api.compile(alias, request, ROOT / 'examples')
+            self.assertEqual(result['request_used']['steps'], 6)
 
     def test_chatr_v02_defaults_and_original_uni(self):
         self.api.settings['qwen_image']['chatr_backend'] = 'v0.2'

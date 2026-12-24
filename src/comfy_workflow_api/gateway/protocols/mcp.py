@@ -43,8 +43,8 @@ class _Arguments(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
 
 
-def _describe_preset(model, preset):
-    default_label = ' (default)' if preset == DEFAULT_PRESETS[model] else ''
+def _describe_preset(model, preset, default):
+    default_label = ' (default)' if preset == default else ''
     return f'{preset}{default_label} {SAMPLING[model][preset]["steps"]}'
 
 
@@ -52,14 +52,7 @@ class _SubmitArguments(_Arguments):
     request_id: str = Field(pattern=UUID_PATTERN, description='Stable UUID assigned by the host.')
     prompt: str = Field(min_length=1, max_length=MAX_PROMPT_LENGTH)
     model: str = Field(default=DEFAULT_MODEL, description=f'Choose {CHATR} for ChatR Omni or {QWEN} for original UNI.')
-    preset: ImagePreset = Field(
-        default=DEFAULT_PRESETS[DEFAULT_MODEL],
-        description=(
-            f'ChatR {_describe_preset(CHATR, FAST)} steps, {_describe_preset(CHATR, QUALITY)}. '
-            f'Original UNI {_describe_preset(QWEN, FAST)}, {_describe_preset(QWEN, QUALITY)}. '
-            f'H3 defaults to {h3_image.DEFAULT_PRESET}. Retry with the same model and preset.'
-        ),
-    )
+    preset: ImagePreset = DEFAULT_PRESETS[DEFAULT_MODEL]
     size: str = Field(default='auto', max_length=16, description='auto, WxH or a supported aspect ratio.')
     seed: str | None = Field(default=None, pattern=r'^[0-9]{1,20}$', description='Optional uint64 decimal text. Qwen edits select a fresh seed. H3 uses the supplied seed or selects one per task.')
     images: list[str] = Field(default_factory=list, max_length=h3_image.MAX_REFERENCES, description='Ordered base64 PNGs supplied by the host.')
@@ -164,6 +157,8 @@ def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None):
                 return _error(exc.code, str(exc), job=job)
 
     models = jobs.models
+    chatr_default = jobs.default_preset(CHATR)
+    uni_default = jobs.default_preset(QWEN)
     submit_description = f'Submit one image. Default model is {models[0]}. Use ordered reference PNGs to edit.'
     instructions = SERVER_INSTRUCTIONS
     if h3_image.MODEL in models:
@@ -176,7 +171,13 @@ def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None):
     def model_schema(arguments):
         schema = arguments.model_json_schema()
         # A single schema covers models with different defaults. Let the queue resolve omission.
-        schema['properties']['preset'].pop('default', None)
+        preset = schema['properties']['preset']
+        preset.pop('default', None)
+        preset['description'] = (
+            f'ChatR {_describe_preset(CHATR, FAST, chatr_default)} steps, {_describe_preset(CHATR, QUALITY, chatr_default)}. '
+            f'Original UNI {_describe_preset(QWEN, FAST, uni_default)}, {_describe_preset(QWEN, QUALITY, uni_default)}. '
+            f'H3 defaults to {h3_image.DEFAULT_PRESET}. Retry with the same model and preset.'
+        )
         schema['properties']['model'].update(enum=list(models), default=models[0])
         schema['properties']['images']['maxItems'] = jobs.max_images
         return schema

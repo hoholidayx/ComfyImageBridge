@@ -32,7 +32,7 @@ class WorkflowRuns(BackendContext):
         return {"system": self.client.request("/system_stats"), "queue": self.client.request("/queue")}
 
     def list_workflows(self):
-        listing = snapshots.list_workflows(self.root, default_model(self.settings), chatr_backend(self.settings))
+        listing = snapshots.list_workflows(self.root, self.settings)
         if self.settings['h3_image']['enabled']:
             listing['registered'] = {**listing['registered'], h3_image.MODEL: 'h3_image/graph.json'}
         return listing

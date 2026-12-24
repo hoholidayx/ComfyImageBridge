@@ -73,3 +73,5 @@ chatr_backend = "90k"
 原版 UNI 使用 Euler，auto 使用编码器 latent，快照在 `workflows/`。三套复用 `qwen3vl_8b_int8_convrot.safetensors` 和 `qwen_image_2.1_vae_bf16.safetensors`。显式同步只更新部署默认模型所选快照，发布前分别校验三份清单、SHA-256 和拓扑。校验失败不会自动换模型。
 
 省略 `model` 时使用 `[qwen_image]` 中的 `default_model`，默认值为 `"chatr-omni"`。如需默认使用原版，设置 `default_model = "qwen-image-2.1"`。排空队列后重启 Bridge 并重新连接 MCP。无需重启 ComfyUI。
+
+原版 `qwen-image-2.1` 省略 `preset` 时默认走 `quality`。在现有 `[qwen_image]` 段设置 `uni_default_preset = "fast"`，可让原版文生图和编辑默认走 6 步 Pruna LoRA。显式传 `preset` 优先。排空队列后重启 Bridge。MCP 的档位说明和 `comfy-workflow list-workflows` 会显示当前默认值。重放切换前的任务时，显式传原档位并沿用任务 ID。

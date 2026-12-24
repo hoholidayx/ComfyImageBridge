@@ -20,7 +20,7 @@ description: 用 ComfyImageBridge MCP 的 ChatR Omni、原版 Qwen Image 2.1 UNI
 
 ## 选择档位
 
-- ChatR 的 `fast` 为 8 步 Turbo，`quality` 为 35 步非加速。原版 UNI 的 `fast` 为 6 步，`quality` 为 40 步。省略档位时 ChatR 走 fast，原版与 H3 Image 走 quality。
+- ChatR 的 `fast` 为 8 步 Turbo，`quality` 为 35 步非加速。原版 UNI 的 `fast` 为 6 步，`quality` 为 40 步。省略档位时 ChatR 走 `fast`，H3 Image 走 `quality`。原版 UNI 的默认档位以当前部署的 `tools/list` 说明为准。
 - 重试保留原 ID、模型、参数和附件顺序。省略模型或档位均按服务默认值解析。改模型或改档位需要新任务。
 
 ## 准备与提交

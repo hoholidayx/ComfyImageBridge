@@ -237,6 +237,16 @@ class ImageJobsTest(unittest.TestCase):
         with self.assertRaises(ImageJobError):
             self.jobs.submit(job, 'A geometric robot', preset='quality')
 
+        self.api.settings['qwen_image']['default_model'] = QWEN
+        previous = self.submit()
+        self.api.settings['qwen_image']['uni_default_preset'] = 'fast'
+        self.assertEqual(self.jobs.submit(previous, 'A geometric robot', preset='quality')['task_id'], previous)
+        with self.assertRaises(ImageJobError) as conflict:
+            self.jobs.submit(previous, 'A geometric robot')
+        self.assertEqual(conflict.exception.code, 'request_conflict')
+        current = self.submit()
+        self.assertEqual(self.jobs.status(current)['status_detail']['context']['preset'], 'fast')
+
     def test_admission_checks_backend_again_before_post(self):
         self.ready = False
         with self.assertRaises(ImageJobError) as unavailable:

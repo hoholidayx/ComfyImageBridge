@@ -43,6 +43,10 @@ def png_bytes(color):
 class FakeImageJobs:
     models = ('chatr-omni', 'qwen-image-2.1')
     max_images = 10
+
+    def default_preset(self, model):
+        return {'chatr-omni': 'fast', 'qwen-image-2.1': 'quality'}[model]
+
     def __init__(self):
         self.received = []
         self.error = None
@@ -329,6 +333,9 @@ class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         for directory in ('config', 'workflows'):
             shutil.copytree(ROOT/directory, root/directory)
+        settings = root / 'config/settings.toml'
+        settings.write_text(settings.read_text().replace('default_model = "chatr-omni"',
+                            'default_model = "qwen-image-2.1"\nuni_default_preset = "fast"'))
         backend = FakeComfyUI()
         api = WorkflowAPI(root, client=backend)
         api.settings['poll_interval'] = 0
@@ -344,6 +351,11 @@ class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(response.is_error)
                     self.assertIsNone(jobs.store.find(args['request_id']))
                 tools = (await client.list_tools()).tools
+                for tool in tools:
+                    if tool.name in ('image_submit', 'image_generate'):
+                        properties = tool.input_schema['properties']
+                        self.assertEqual(properties['model']['default'], 'qwen-image-2.1')
+                        self.assertIn('Original UNI fast (default) 6, quality 40.', properties['preset']['description'])
                 for variant, model, preset, steps, cfg in (
                         ('90k', 'chatr-omni', 'fast', 8, 1), ('90k', 'chatr-omni', 'quality', 35, 5),
                         ('v0.2', 'chatr-omni', 'fast', 8, 1), ('v0.2', 'chatr-omni', 'quality', 35, 5),
@@ -353,6 +365,8 @@ class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
                     for images in ([], [base64.b64encode(ROBOT).decode('ascii')]):
                         args = {'request_id': str(uuid4()), 'prompt': 'A blue circle', 'model': model,
                                 'preset': preset, 'images': images}
+                        if model == 'qwen-image-2.1' and preset == 'fast':
+                            del args['model'], args['preset']
                         response = await client.call_tool('image_submit', args)
                         self.assertFalse(response.is_error)
                         self.assertTrue(jobs.tick())
@@ -367,6 +381,8 @@ class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual('step90000' in graph['451']['inputs']['unet_name'], model == 'chatr-omni')
                             self.assertIs(graph['485']['inputs']['switch'], preset == 'fast')
                             self.assertEqual(sampler['sampler_name'], 'euler')
+                        if model == 'qwen-image-2.1' and preset == 'fast':
+                            self.assertEqual(graph['479']['inputs']['lora_name'], 'p_q_image_2.1_6_steps_v0.2_comfyui_bf16.safetensors')
                         self.assertEqual('input_1' in graph, bool(images))
                         backend.complete()
                         self.assertTrue(jobs.tick())
