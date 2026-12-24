@@ -82,4 +82,4 @@ chatr_backend = "90k"
 
 当前仅在 `v0.2` 的 `chatr-omni` 恰好收到两张参考图时启用，`fast` 和 `quality` 均可。在 `images` 中提供深度图和人物参考图的 PNG 路径，深度图可放第 1 或第 2 张。换序时更新提示词的图片编号。使用自动画布时，首图宽高比可能影响输出尺寸。普通 UNI 编辑可传 1–10 张参考图，省略开关或传 `false`。其他工作流或参考图数量会忽略 `true`，参考图仍按原顺序参与普通编辑。
 
-启用时，`LoraLoaderModelOnly` 用强度 `1.0` 加载 `VNCCS_QI2_PoseStudioV3.safetensors`，接在 fast 的 Turbo LoRA 或 quality 的主模型之后，再进入 `QwenImage21Cache`。Bridge 在提交前核对 ComfyUI 的 LoRA 选项，缺少文件或加载节点时返回 `pose_control_unavailable`。[MCP 参数示例](mcp.md#用姿态参考深度图编辑)
+启用时，`LoraLoaderModelOnly` 用强度 `1.0` 加载 `VNCCS_QI2_PoseStudioV3.safetensors`，接在 fast 的 Turbo LoRA 或 quality 的主模型之后，再进入 `QwenImage21Cache`。Bridge 在提交前核对 ComfyUI 的 LoRA 选项，缺少文件或加载节点时抛出带 `pose_control_unavailable` 错误码的 SDK 异常。临时连接故障在直连 SDK 和 CLI 中按后端不可用报告。MCP 的队列任务会按原 ID 在派发等待时限内重试。[MCP 参数示例](mcp.md#用姿态参考深度图编辑)

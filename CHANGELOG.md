@@ -1,5 +1,9 @@
 # 变更记录
 
+## 0.24.1 · PoseStudio 预检恢复
+
+- PoseStudio 预检遇到 ComfyUI 临时连接故障时，MCP 任务会在派发等待时限内按原 ID 重试。确认缺少节点或权重时仍返回 `pose_control_unavailable`。
+
 ## 0.24.0 · PoseStudio 双参考编辑
 
 - MCP、SDK 和 CLI 支持用可选的 `pose_control: true` 显式请求 PoseStudio。Bridge 不识别深度图。仅在 ChatR Omni v0.2 的 `fast` 和 `quality` 双参考编辑中生效，其他工作流或参考图数量忽略开关。

@@ -373,6 +373,60 @@ class ImageJobsTest(unittest.TestCase):
         self.assertEqual(self.client.uploads, [])
         self.assertEqual(self.client.posts, [])
 
+    def test_transient_pose_loader_errors_retry_the_same_task_before_upload(self):
+        self.api.settings['qwen_image']['chatr_backend'] = 'v0.2'
+        args = {'images': (ROBOT, PALETTE), 'pose_control': True}
+        original = self.client.request
+        for failure in (APIError(503, 'temporarily unavailable'), TimeoutError('timed out')):
+            with self.subTest(failure=failure):
+                loader = Mock(side_effect=[failure, {'LoraLoaderModelOnly': {'input': {'required': {
+                    'lora_name': [['VNCCS_QI2_PoseStudioV3.safetensors']],
+                }}}}])
+
+                def request(path, *args, **kwargs):
+                    if path == '/object_info/LoraLoaderModelOnly':
+                        return loader()
+                    return original(path, *args, **kwargs)
+
+                task = self.submit(**args)
+                self.jobs.poll_interval = 5
+                uploads, posts = len(self.client.uploads), len(self.client.posts)
+                with patch.object(self.client, 'request', side_effect=request):
+                    self.assertTrue(self.jobs.dispatch_next())
+                    status = self.jobs.status(task)
+                    self.assertEqual(status['state'], 'pending')
+                    self.assertEqual(status['status_detail']['reason_code'], 'backend_unavailable')
+                    self.assertEqual((len(self.client.uploads), len(self.client.posts)), (uploads, posts))
+                    self.assertFalse(self.jobs.dispatch_next())
+                    self.assertEqual(loader.call_count, 1)
+
+                    self.jobs = self.reopen()
+                    self.assertEqual(self.jobs.submit(task, 'A geometric robot', **args),
+                                     {'task_id': task, 'state': 'pending'})
+                    self.assertFalse(self.jobs.dispatch_next())
+                    with self.jobs.store.transaction() as db:
+                        db.execute('UPDATE jobs SET next_check=0 WHERE task_id=?', (task,))
+                    self.assertTrue(self.jobs.dispatch_next())
+                    self.assertEqual(self.jobs.status(task)['state'], 'queued')
+                    self.assertEqual(self.client.uploads[uploads:], [ROBOT, PALETTE])
+                    self.assertEqual(len(self.client.posts), posts + 1)
+                    self.assertIn('pose_lora', self.client.posts[-1]['prompt'])
+                self.client.complete()
+                self.jobs.tick()
+                self.assertEqual(self.jobs.status(task)['state'], 'completed')
+
+    def test_pose_loader_timeout_after_retry_window_fails_as_backend_unavailable(self):
+        self.api.settings['qwen_image']['chatr_backend'] = 'v0.2'
+        task = self.submit(images=(ROBOT, PALETTE), pose_control=True)
+        with self.jobs.store.transaction() as db:
+            db.execute('UPDATE jobs SET created=0 WHERE task_id=?', (task,))
+        with patch.object(self.client, 'request', side_effect=APIError(503, 'temporarily unavailable')):
+            self.jobs.dispatch_next()
+        status = self.jobs.status(task)
+        self.assertEqual((status['state'], status['error_code']), ('failed', 'backend_unavailable'))
+        self.assertEqual(self.client.uploads, [])
+        self.assertEqual(self.client.posts, [])
+
     def test_edit_keeps_order_and_auto_latent_and_replaces_reference_seed(self):
         self.api.settings['qwen_image']['chatr_backend'] = 'v0.2'
         t2i = self.submit(seed=str(2**64 - 1))

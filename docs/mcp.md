@@ -114,6 +114,8 @@ ComfyUI 已完成但取图暂时失败时，服务在 `wait_timeout` 内重试�
 
 ### 用姿态参考深度图编辑
 
+如果 ComfyUI 的 PoseStudio 检查遇到临时连接故障，任务会保持 `pending`，在部署的 `wait_timeout` 内由 Bridge 自动重试。沿用原任务 ID 查询即可。等待到期返回 `backend_unavailable`。已确认缺少加载节点或 LoRA 权重时返回 `pose_control_unavailable`。
+
 由调用方确认哪张是姿态深度图，并在需要用它控制姿态时显式设置 `"pose_control": true`。ChatR Omni v0.2 的两张参考图可按任意先后顺序传入，深度图在第 1 或第 2 张都可启用 PoseStudio。提示词要用实际图片编号指定姿态和人物来源。普通 UNI 编辑支持 1–10 张 PNG。三张或更多图时，所有参考图都按传入顺序参与普通编辑，即使传了 `true`，PoseStudio 也会旁路。
 
 以下参数可传给 `image_submit` 或 `image_generate`。部署须选用 ChatR Omni v0.2。宿主生成新的 `request_id`，并用两张 PNG 的 Base64 字符串替换 `images` 中的占位内容。示例先传人物参考图，再传已知的姿态深度图。

@@ -266,11 +266,14 @@ class ImageJobs:
             self._finish(task_id, 'failed', exc.code)
             return
         except BackendUnavailable as exc:
-            if ((self.wait_for_environment or isinstance(exc, ThermalPaused)) and not self.store.prompt_id(task_id)
+            retry_pose = request.get('pose_control', False)
+            if ((self.wait_for_environment or retry_pose or isinstance(exc, ThermalPaused))
+                    and not self.store.prompt_id(task_id)
                     and time.time() - job['created'] < self.reconcile_seconds):
                 self.api.abandon_unsubmitted(backend_id)
                 self._release_pin(backend_id)
-                self.store.restore_pending(task_id, getattr(exc, 'code', 'backend_unavailable'))
+                next_check = time.time() + self.poll_interval if retry_pose else None
+                self.store.restore_pending(task_id, getattr(exc, 'code', 'backend_unavailable'), next_check=next_check)
             else:
                 self._finish(task_id, 'failed', 'backend_unavailable')
             return

@@ -164,9 +164,10 @@ class ImageJobStore:
             db.execute('UPDATE jobs SET output_wait_since=? WHERE task_id=?', (since, task_id))
             return since
 
-    def restore_pending(self, task_id, reason=None):
+    def restore_pending(self, task_id, reason=None, *, next_check=None):
         with self.transaction() as db:
-            db.execute("UPDATE jobs SET state='pending', backend_id=NULL WHERE task_id=?", (task_id,))
+            db.execute("UPDATE jobs SET state='pending', backend_id=NULL, next_check=COALESCE(?, next_check) WHERE task_id=?",
+                       (next_check, task_id))
             observations.observe(db, task_id, reason=reason)
 
     def next_job(self, *, pending=None):
