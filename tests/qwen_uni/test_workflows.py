@@ -335,6 +335,35 @@ class WorkflowsTest(unittest.TestCase):
             fast['prompt']['469']['inputs']['model'] = ['451', 0]
             self.assertEqual(fast['prompt'], quality['prompt'])
 
+    def test_pose_control_only_changes_the_model_path_on_chatr_v02_double_edits(self):
+        for backend, model, reference_count in (('v0.2', CHATR, 2), ('90k', CHATR, 2), ('v0.2', QWEN, 2),
+                                                ('v0.2', CHATR, 1), ('v0.2', CHATR, 0), ('v0.2', CHATR, 3),
+                                                ('v0.2', CHATR, 10)):
+            self.api.settings['qwen_image']['chatr_backend'] = backend
+            alias = 'qwen-image-2.1-edit' if reference_count else 'qwen-image-2.1-t2i'
+            example = 'edit-multi.json' if reference_count else 't2i.json'
+            for preset in ('fast', 'quality'):
+                with self.subTest(backend=backend, model=model, reference_count=reference_count, preset=preset):
+                    request = self.request(example) | {'model': model, 'preset': preset}
+                    if reference_count:
+                        request['images'] = (request['images'] * reference_count)[:reference_count]
+                    with patch('comfy_workflow_api.workflows.qwen_uni.seed_policy.secrets.randbits', return_value=99):
+                        baseline = self.api.compile(alias, request, ROOT/'examples')
+                        disabled = self.api.compile(alias, request | {'pose_control': False}, ROOT/'examples')
+                        enabled = self.api.compile(alias, request | {'pose_control': True}, ROOT/'examples')
+                    self.assertEqual(disabled, baseline)
+                    if (backend, model, reference_count) != ('v0.2', CHATR, 2):
+                        self.assertEqual(enabled, baseline)
+                        continue
+                    self.assertTrue(enabled['request_used']['pose_control'])
+                    graph = copy.deepcopy(baseline['prompt'])
+                    inputs = graph['469']['inputs']
+                    graph['pose_lora'] = {'class_type': 'LoraLoaderModelOnly', 'inputs': {
+                        'model': inputs['model'], 'lora_name': 'VNCCS_QI2_PoseStudioV3.safetensors', 'strength_model': 1.0,
+                    }}
+                    inputs['model'] = ['pose_lora', 0]
+                    self.assertEqual(enabled['prompt'], graph)
+
     def test_chatr_sync_strips_local_values_and_rejects_sampling_drift(self):
         self.api.settings['qwen_image']['chatr_backend'] = 'v0.2'
         alias = 'qwen-image-2.1-t2i'

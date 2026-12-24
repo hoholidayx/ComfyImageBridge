@@ -19,6 +19,7 @@ class ImageJobStore:
             db.executescript('''
                 CREATE TABLE IF NOT EXISTS jobs (
                     task_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, request TEXT,
+                    pose_supported INTEGER NOT NULL DEFAULT 0,
                     created REAL NOT NULL, state TEXT NOT NULL, error_code TEXT,
                     backend_id TEXT, prompt_id TEXT, chosen_seed TEXT,
                     next_check REAL DEFAULT 0, uncertain_since REAL, output_wait_since REAL,
@@ -35,6 +36,10 @@ class ImageJobStore:
                 );
             ''')
             observations.install(db)
+        with self.transaction(immediate=True) as db:
+            # Existing jobs predate PoseStudio and keep their original fingerprints.
+            if not any(column['name'] == 'pose_supported' for column in db.execute('PRAGMA table_info(jobs)')):
+                db.execute('ALTER TABLE jobs ADD COLUMN pose_supported INTEGER NOT NULL DEFAULT 0')
 
     @contextmanager
     def transaction(self, *, immediate=False):
@@ -46,14 +51,15 @@ class ImageJobStore:
 
     @staticmethod
     def _find(db, task_id):
-        return db.execute('SELECT task_id, fingerprint, state, error_code, prompt_id, created, ended, next_check FROM jobs WHERE task_id=?',
+        return db.execute('SELECT task_id, fingerprint, pose_supported, state, error_code, prompt_id, created, ended, next_check '
+                          'FROM jobs WHERE task_id=?',
                           (task_id,)).fetchone()
 
     def find(self, task_id):
         with self.transaction() as db:
             return self._find(db, task_id)
 
-    def accept(self, task_id, fingerprint, request, images, max_pending, *, context=None, cohort=None):
+    def accept(self, task_id, fingerprint, request, images, max_pending, *, context=None, cohort=None, pose_supported=False):
         with self.transaction(immediate=True) as db:
             row = self._find(db, task_id)
             if row is not None:
@@ -65,8 +71,8 @@ class ImageJobStore:
             # A new H3 request can defer its random seed until this transaction owns the key.
             stored = request() if callable(request) else request
             accepted = time.time()
-            db.execute("INSERT INTO jobs (task_id, fingerprint, request, created, state) VALUES (?, ?, ?, ?, 'pending')",
-                       (task_id, fingerprint, stored, accepted))
+            db.execute("INSERT INTO jobs (task_id, fingerprint, request, created, pose_supported, state) "
+                       "VALUES (?, ?, ?, ?, ?, 'pending')", (task_id, fingerprint, stored, accepted, pose_supported))
             observations.accept(db, task_id, context or {'kind': 'image'}, cohort, accepted)
             db.executemany('INSERT INTO references_png VALUES (?, ?, ?)',
                            ((task_id, index, image) for index, image in enumerate(images)))

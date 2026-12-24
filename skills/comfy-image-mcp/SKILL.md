@@ -1,6 +1,6 @@
 ---
 name: comfy-image-mcp
-description: 用 ComfyImageBridge MCP 的 ChatR Omni、原版 Qwen Image 2.1 UNI 或 MiniMax H3 Image 文生图、按参考图编辑、生成 2K PNG，或在超时和断线后按任务 ID 续查、取图。
+description: 用 ComfyImageBridge MCP 的 ChatR Omni、原版 Qwen Image 2.1 UNI 或 MiniMax H3 Image 文生图、按参考图编辑、用深度图控制姿态、生成 2K PNG，或在超时和断线后按任务 ID 续查、取图。
 ---
 
 # ComfyImageBridge 生图
@@ -14,6 +14,7 @@ description: 用 ComfyImageBridge MCP 的 ChatR Omni、原版 Qwen Image 2.1 UNI
 | 用户要做什么 | 模型与说明 |
 | --- | --- |
 | ChatR Omni 或未指定模型 | `chatr-omni`，未指定时可跟随服务端默认值。见[采样和参考图说明](references/qwen-uni.md)。 |
+| 明确要用深度图控制姿态 | 部署须使用 ChatR Omni v0.2，恰好两张参考图。由调用方显式传 `model: "chatr-omni"` 和 `pose_control: true`。[姿态深度图用法](references/qwen-uni.md#姿态参考深度图) |
 | 原版 Qwen UNI | `qwen-image-2.1`。见[采样和参考图说明](references/qwen-uni.md)。 |
 | 用 MiniMax H3 生成或编辑静态图片 | 显式传 `minimax-h3-image`。见 [H3 Image 的参考图预算、2K 画布与实测速度](references/h3-image.md)。 |
 | 用 H3 Omni 生成视频 | 通过已配置独立 Bearer 凭据的宿主调用原生 `/api/v1/jobs`。见 [视频接口与素材要求](https://github.com/hoholidayx/ComfyImageBridge/blob/main/docs/native-jobs.md)。 |
@@ -26,9 +27,11 @@ description: 用 ComfyImageBridge MCP 的 ChatR Omni、原版 Qwen Image 2.1 UNI
 ## 准备与提交
 
 1. 每个新任务出一张 PNG。宿主在调用前生成标准小写 UUID 作为 `request_id`，保存原会话、ID、参数和有序附件引用。返回的 `task_id` 就是该 UUID。
-2. `prompt` 为 1–8000 字符。文生图省略 `images` 或传空数组。编辑时首图作底图，其余素材按提示词的引用顺序排列。宿主读取 PNG 文件字节，逐张转为纯 Base64 字符串放进 `images`，去掉 Data URL 前缀。每张最多 20 MiB、每边最多 8192 像素、面积最多 3200 万像素。PNG 文件合计最多 32 MiB，单条 stdio 输入或 HTTP 请求体上限为 48 MiB。
+2. `prompt` 为 1–8000 字符。文生图省略 `images` 或传空数组。编辑时按提示词引用顺序排列素材。宿主读取 PNG 文件字节，逐张转为纯 Base64 字符串放进 `images`，去掉 Data URL 前缀。每张最多 20 MiB、每边最多 8192 像素、面积最多 3200 万像素。PNG 文件合计最多 32 MiB，单条 stdio 输入或 HTTP 请求体上限为 48 MiB。
 3. `size` 默认 `auto`，文生图为 1024×1024。精确画布采用 `宽x高`，例如 `1376x2048`，每边 64–2048 且可被 32 整除。比例支持 `1:1`、`2:3`、`3:2`、`3:4`、`4:3`、`9:16`、`16:9`、`21:9`。显式 `seed` 使用 uint64 十进制字符串。
 4. 需要当场取图时用 `image_generate`。默认等待 180 秒（3 分钟），`wait_timeout_seconds` 可设为 1–180 秒，宿主调用及传输超时须留出额外时间。后台交付、多参考图或预计超出等待窗口时用 `image_submit`。收到受理回执后保存并告知任务 ID。
+
+当任务明确需要用已知深度图控制姿态时，由调用方给 `image_submit` 或 `image_generate` 显式传 `"pose_control": true`。先在 `tools/list` 核对工具公开了该参数。**Bridge 不识别深度图，参考图张数也不能用来判断图片用途。** 底图加色板等普通编辑可以有两张或更多参考图，开关留空或传 `false`。当前 PoseStudio 只支持 ChatR Omni v0.2 恰好两张参考图的编辑，`fast` 和 `quality` 均可。其他组合会忽略 `true`。重试保留原值和图片顺序。
 
 ## 续查与交付
 

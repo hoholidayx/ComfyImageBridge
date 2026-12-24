@@ -21,7 +21,7 @@ Windows 原生最小部署放在 E 盘，复用同一套工作流并连接现有
 
 框架保存完整附件和任务记录，按需向模型提供简短回执或附件引用。Linux 共享 worker 的 Monitor 管理 ComfyUI 派发前检查、任务温控和按需启动，人工启停和睡眠恢复沿用同一运维逻辑。按需启动默认关闭。[环境监控与按需启动](ubuntu/README.md#共享-worker-环境监控与按需启动)
 
-- 生图接入见 [MCP 工具与客户端示例](docs/mcp.md)和[客户端 Skill](skills/comfy-image-mcp/SKILL.md)。
+- `pose_control: true` 由调用方显式请求 PoseStudio。Bridge 不识别深度图。恰好两张图是 ChatR Omni v0.2 的 PoseStudio 启用条件之一，普通 UNI 编辑仍可传 1–10 张参考图。[MCP 工具与客户端示例](docs/mcp.md) · [客户端 Skill](skills/comfy-image-mcp/SKILL.md)
 - Breeze 2 Q8 配音按实例启用，默认关闭。见 [独立 CPU 队列、WAV 交付与验收](docs/tts.md)和[独立配音 Skill](skills/comfy-tts-mcp/SKILL.md)。
 - H3 视频调用同一 Bridge 的 `/api/v1/jobs`，使用 Bearer 凭据。参考素材和输出尺寸以该实例的版本和配置为准。[H3 原生任务 API](docs/native-jobs.md) · [Toonflow 适配](docs/toonflow.md)
 

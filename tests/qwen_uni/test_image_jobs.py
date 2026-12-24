@@ -326,12 +326,21 @@ class ImageJobsTest(unittest.TestCase):
         self.assertEqual(self.client.uploads, [ROBOT])
 
     def test_pending_chatr_job_pins_backend_without_changing_public_identity(self):
+        request = self.client.request
+        def with_pose_loader(path, *args, **kwargs):
+            if path == '/object_info/LoraLoaderModelOnly':
+                return {'LoraLoaderModelOnly': {'input': {'required': {
+                    'lora_name': [['VNCCS_QI2_PoseStudioV3.safetensors']],
+                }}}}
+            return request(path, *args, **kwargs)
+        self.enterContext(patch.object(self.client, 'request', side_effect=with_pose_loader))
         for before, after, sampler in [('90k', 'v0.2', 'euler'), ('v0.2', '90k', 'er_sde')]:
             self.api.settings['qwen_image']['chatr_backend'] = before
-            task = self.submit(images=(ROBOT, PALETTE), preset='quality')
+            args = {'images': (ROBOT, PALETTE), 'preset': 'quality'}
+            task = self.submit(**args, pose_control=True)
             self.api.settings['qwen_image']['chatr_backend'] = after
             self.jobs = self.reopen()
-            replay = self.jobs.submit(task, 'A geometric robot', preset='quality', images=(ROBOT, PALETTE))
+            replay = self.jobs.submit(task, 'A geometric robot', **args, pose_control=True)
             self.assertEqual(replay['task_id'], task)
             context = self.jobs.status(task)['status_detail']['context']
             self.assertEqual(context['model'], CHATR)
@@ -339,6 +348,7 @@ class ImageJobsTest(unittest.TestCase):
             self.jobs.tick()
             graph = self.client.posts[-1]['prompt']
             self.assertEqual(graph['458']['inputs']['sampler_name'], sampler)
+            self.assertEqual('pose_lora' in graph, before == 'v0.2')
             if before == '90k':
                 self.assertEqual(graph['474']['inputs']['images.image_1'], ['input_1', 0])
                 self.assertEqual(graph['474']['inputs']['images.image_2'], ['input_2', 0])
@@ -346,6 +356,22 @@ class ImageJobsTest(unittest.TestCase):
             self.client.complete()
             self.jobs.tick()
             self.assertEqual(self.jobs.result(task)[0]['model'], CHATR)
+            self.assertEqual(self.jobs.submit(task, 'A geometric robot', **args, pose_control=True)['state'], 'completed')
+            if before == '90k':
+                self.assertEqual(self.jobs.submit(task, 'A geometric robot', **args)['task_id'], task)
+            else:
+                with self.assertRaises(ImageJobError) as conflict:
+                    self.jobs.submit(task, 'A geometric robot', **args)
+                self.assertEqual(conflict.exception.code, 'request_conflict')
+
+    def test_supported_pose_without_the_weight_fails_before_upload(self):
+        self.api.settings['qwen_image']['chatr_backend'] = 'v0.2'
+        task = self.submit(images=(ROBOT, PALETTE), pose_control=True)
+        with patch.object(self.client, 'request', return_value={}):
+            self.jobs.dispatch_next()
+        self.assertEqual(self.jobs.status(task)['error_code'], 'pose_control_unavailable')
+        self.assertEqual(self.client.uploads, [])
+        self.assertEqual(self.client.posts, [])
 
     def test_edit_keeps_order_and_auto_latent_and_replaces_reference_seed(self):
         self.api.settings['qwen_image']['chatr_backend'] = 'v0.2'

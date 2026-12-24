@@ -3,7 +3,7 @@ from ..platforms import host
 from . import h3_image
 from .h3_image import backend as h3
 from .image_contract import DEFAULT_OUTPUT_SIDE
-from .qwen_uni import compiler, contract, sampling
+from .qwen_uni import compiler, contract, pose, sampling
 from .qwen_uni import seed_policy as qwen_seeds
 from .qwen_uni.contract import CHATR, DEFAULT_REFERENCE_RESOLUTION, EDIT_WORKFLOW, QWEN
 
@@ -22,7 +22,11 @@ def seed_policy(workflow):
     return 'provided_or_random' if workflow == h3_image.MODEL else qwen_seeds.seed_policy(workflow)
 
 
-def prepare_request(workflow, request, settings, *, choose_seed=True, exclusions=()):
+def prepare_request(workflow, request, settings, *, choose_seed=True, exclusions=(), chatr_backend=None):
+    request = request.copy()
+    pose_control = request.pop('pose_control', False)
+    if type(pose_control) is not bool:
+        raise ValueError('pose_control must be a boolean')
     if workflow == h3_image.MODEL:
         return h3.prepare(request, settings['h3_image'], choose_seed=choose_seed)
     request = {'model': contract.default_model(settings), **request}
@@ -31,6 +35,10 @@ def prepare_request(workflow, request, settings, *, choose_seed=True, exclusions
     if workflow == EDIT_WORKFLOW:
         effective.setdefault('output_size', {'mode': 'follow_image'})
         effective.setdefault('reference_resolution', DEFAULT_REFERENCE_RESOLUTION)
+        if pose_control and pose.supports_pose_control(
+                workflow, effective['model'], chatr_backend or contract.chatr_backend(settings),
+                len(effective.get('images', []))):
+            effective['pose_control'] = True
     else:
         effective.setdefault('output_size', {'mode': 'explicit', 'width': DEFAULT_OUTPUT_SIDE,
                                              'height': DEFAULT_OUTPUT_SIDE})
@@ -51,5 +59,5 @@ def execution_settings(workflow, graph, request):
     if workflow == h3_image.MODEL:
         return h3.sampling_configuration(graph, request), {k: graph[k] for k in ('model', 'clip', 'vae')}
     return sampling.configuration(graph, request), {
-        k: graph[k] for k in ('451', '453', '454', '479', '469', '495', '496') if k in graph
+        k: graph[k] for k in ('451', '453', '454', '479', pose.POSE_NODE, '469', '495', '496') if k in graph
     }

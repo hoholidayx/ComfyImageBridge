@@ -4,6 +4,7 @@ from ._edit import dimensions
 from .contract import (
     CHATR, CHATR_TURBO_STRENGTH, CLIP_WEIGHT, DEFAULT_NEGATIVE_PROMPT, DEFAULT_REFERENCE_RESOLUTION, SAMPLING, VAE_WEIGHT,
 )
+from .pose import POSE_LOADER, POSE_NODE, POSE_REFERENCE_COUNT, POSE_WEIGHT
 from .sampling import CHATR_FLUX_SHIFT, CHATR_SAMPLER
 
 # Map upstream node IDs to the stable IDs used by Bridge receipts and progress.
@@ -37,7 +38,10 @@ def snapshot(ui, scoped_encoder=None):
 
 def build_prompt(workflow, uploaded, request, prefix):
     nodes = {n['id']: n for n in workflow['nodes']}
-    graph = {}
+    # Fixed edit-template node. Resolve its bypass before exporting the API graph.
+    graph = {POSE_NODE: {'class_type': POSE_LOADER, 'inputs': {
+        'model': ['479', 0], 'lora_name': POSE_WEIGHT, 'strength_model': 1.0,
+    }}}
     for key, node in nodes.items():
         args = dict(zip(WIDGETS.get(key, ()), node['widgets_values'], strict=True))
         graph[IDS[key]] = {'class_type': node['type'], 'inputs': args}
@@ -72,11 +76,17 @@ def build_prompt(workflow, uploaded, request, prefix):
         raise ValueError('Unsupported ChatR Omni v0.2 model, cache, LoRA or sampling configuration')
     sampler.pop('control')
     sampler.update(seed=request['seed'], steps=request['steps'], cfg=request['cfg'])
+    pose_inputs = graph[POSE_NODE]['inputs']
     if not request['use_lora']:
         del graph['479']
-        cache['model'] = ['451', 0]
+        pose_inputs['model'] = ['451', 0]
     elif not uploaded:
         graph['479']['class_type'] = 'LoraLoaderBypassModelOnly'
+    if request.get('pose_control') and len(uploaded) == POSE_REFERENCE_COUNT:
+        cache['model'] = [POSE_NODE, 0]
+    else:
+        cache['model'] = pose_inputs['model']
+        del graph[POSE_NODE]
 
     encoder = graph['474']['inputs']
     encoder.update(prompt=request['prompt'], negative_prompt=DEFAULT_NEGATIVE_PROMPT,

@@ -1,5 +1,9 @@
 # 变更记录
 
+## 0.24.0 · PoseStudio 双参考编辑
+
+- MCP、SDK 和 CLI 支持用可选的 `pose_control: true` 显式请求 PoseStudio。Bridge 不识别深度图。仅在 ChatR Omni v0.2 的 `fast` 和 `quality` 双参考编辑中生效，其他工作流或参考图数量忽略开关。
+
 ## 0.23.2 · 原版 UNI 默认档位
 
 - `[qwen_image].uni_default_preset` 可为原版 `qwen-image-2.1` 选择省略档位时使用的预设。缺省为 `quality`，可配置为 `fast` 以使用 6 步 Pruna LoRA。MCP 与 SDK 使用同一部署设置。

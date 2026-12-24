@@ -86,7 +86,7 @@ stdio 输入每行是一条 UTF-8 JSON-RPC 消息，最大 48 MiB。超限会关
 | 工具 | 输入 | 输出 |
 | --- | --- | --- |
 | `image_generate` | 与 `image_submit` 相同，可选 `wait_timeout_seconds` | 等待并返回一张 PNG，结果格式同 `image_result` |
-| `image_submit` | `request_id`、`prompt`，可选 `model`、`preset`、`size`、`seed`、`images` | `task_id` 和 `state` |
+| `image_submit` | `request_id`、`prompt`，可选 `model`、`preset`、`size`、`seed`、`images`、`pose_control`。传 `pose_control: true` 显式请求 PoseStudio。 | `task_id` 和 `state` |
 | `image_status` | `task_id` | `task_id`、`state`、`status_detail`，有错误时附 `error_code` |
 | `image_result` | `task_id` | 一张 PNG 的 MCP `ImageContent`，结构化字段包括 `task_id`、`width`、`height`、`sha256` 和 `seed_used`。ChatR 和原版 UNI 任务还包括 `model` 和 `preset` |
 
@@ -95,6 +95,7 @@ stdio 输入每行是一条 UTF-8 JSON-RPC 消息，最大 48 MiB。超限会关
 - `prompt` 最多 8000 字符。`preset` 只接受 `fast`、`quality`。ChatR 为 8 步 Turbo（默认）和 35 步无加速 CFG 5。原版为 6 步 Pruna 和 40 步无加速 CFG 1，省略档位时跟随部署的 `uni_default_preset`，缺省为 `quality`。`tools/list` 的 `preset` 说明显示当前默认档位。新任务可从 `status_detail.context` 和图片结果回执确认实际模型和档位。[模型和档位](configuration.md#uni-模型和档位)
 - `size=auto` 时，文生图使用 1024×1024，ChatR 编辑按首图比例生成约 1 MP、32 对齐的画布，原版 Qwen 编辑跟随首图经编码后的尺寸。H3 编辑跟随首图，长边上限 2048，宽高按 32 对齐。也支持 `宽x高`，每边为 64 至 2048 且为 32 的倍数，以及比例 `1:1`、`2:3`、`3:2`、`3:4`、`4:3`、`9:16`、`16:9`、`21:9`。
 - 省略 `images` 或传空数组即文生图。编辑接收有序的 PNG Base64 字符串。Qwen 上限 10 张。H3 默认上限 2 张，部署可按实测设至 16 张，实际张数和编码像素预算均须满足。每张最多 20 MiB、每边最多 8192 像素、面积最多 3200 万像素。Base64 解码后的 PNG 文件合计最多 32 MiB，HTTP 请求体上限 48 MiB。参考图由框架发送原始字节。Qwen 用 `<image1>`、`<image2>`，H3 用 `<Picture 1>`、`<Picture 2>` 指代相应位置。[H3 编码预算](#h3-image-参考图预算)
+- `pose_control` 是布尔开关，默认 `false`。传 `"pose_control": true` 表示调用方显式请求 PoseStudio V3。Bridge 不识别或校验哪张图是深度图，也不会根据图片张数开启开关。当前仅在 ChatR Omni v0.2 收到恰好两张参考图时生效，`fast` 和 `quality` 均可用。其他工作流或参考图数量会忽略 `true`，按普通工作流执行。用同一任务 ID 重试须保留原开关值，沿用受理时的后端。缺少节点或权重时，任务返回 `pose_control_unavailable`。[调用示例](#用姿态参考深度图编辑)
 - `seed` 和 `seed_used` 使用无符号 64 位整数的十进制字符串。H3 文生图和编辑都采用显式 seed，省略时在受理新任务时随机一次，重试或重连沿用已保存值。Qwen 文生图保留显式 seed，省略时默认 `0`。每个新 UNI 编辑由公共运行时强制选择随机 seed；合法显式 seed 仍会校验，但不会用于执行。MCP 继续通过 SHA-256 来源索引排除参考图的已知生成 seed。原请求 ID 的重放、状态和结果查询不会重抽 seed，`seed_used` 始终是实际执行值。
 
 任务状态为 `pending`、`submitting`、`queued`、`running`、`completed`、`failed`、`submission_uncertain` 或 `expired`。`completed` 时取图。提交应答丢失或已提交任务的后端状态无法查证时，进入 `submission_uncertain`，框架使用原任务 ID 续查。服务在 `wait_timeout` 窗口内自动查证，超时后保留待诊断状态并释放队列名额，框架可停止轮询。已结束任务按 `retention.max_tasks` 保留，过期任务的请求 ID 仍用于防止重提。
@@ -110,6 +111,25 @@ ComfyUI 已完成但取图暂时失败时，服务在 `wait_timeout` 内重试�
 状态工具在 `tools/list` 公布 `outputSchema`。例如 `phase=sampling`、`progress.current=12`、`progress.total=40` 表示采样已走到第 12 步。回答“何时能取图”时读 `eta.task`，只有 `eta.phase` 时可说明本阶段预计还要多久。[状态详情与完整回执示例](task-status.md)
 
 同一宿主跟踪多个任务时，按各自的 `poll_after_seconds` 错开查询。HTTP 部署的 Uvicorn 并发上限为 8，连接也计入限额。遇到暂时的 HTTP 503 或 MCP 传输错误，可退避后重查原任务 ID。正式验收中，图片和配音同时密集轮询曾触及该限额，减少并行请求后成功续查并取件。[正式机验收](mcp-rollout.md)
+
+### 用姿态参考深度图编辑
+
+由调用方确认哪张是姿态深度图，并在需要用它控制姿态时显式设置 `"pose_control": true`。两张普通图片也可以做一般编辑，例如底图加色板。普通 UNI 编辑支持 1–10 张 PNG，按任务所需传图并省略开关或传 `false`。如果有三张或更多参考图，即使其中有深度图且传了 `true`，当前仍会走普通编辑。
+
+以下参数可传给 `image_submit` 或 `image_generate`。部署须选用 ChatR Omni v0.2。宿主生成新的 `request_id`，并用两张 PNG 的 Base64 字符串替换 `images` 中的占位内容。示例先传已知的姿态深度图，再传人物参考图。提示词中的图片编号须与实际顺序一致。
+
+```json
+{
+  "request_id": "4ef4babb-4f1a-42b2-b844-9582821fd653",
+  "model": "chatr-omni",
+  "preset": "fast",
+  "prompt": "让 <image2> 中的人物采用 <image1> 深度图中的姿势与镜头构图，保留 <image2> 的人物特征。",
+  "images": ["POSE_DEPTH_PNG_BASE64", "CHARACTER_REFERENCE_PNG_BASE64"],
+  "pose_control": true
+}
+```
+
+[SDK 与 CLI 请求格式](configuration.md#posestudio-双参考编辑)
 
 ### H3 Image 参考图预算
 

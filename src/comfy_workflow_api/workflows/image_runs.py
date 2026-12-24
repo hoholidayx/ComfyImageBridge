@@ -18,7 +18,7 @@ from .image_models import compile_graph
 from ..storage import cleanup_lock, now, read_json, write_json
 from .qwen_uni.retention import cleanup_after_fetch, result_pin
 from ..metadata import backend_metadata
-from .qwen_uni import snapshots
+from .qwen_uni import pose, snapshots
 from .qwen_uni.contract import chatr_backend, default_model
 from ..task_diagnostics import TERMINAL, THERMAL_STOP, decorate, thermal_interruption
 
@@ -60,9 +60,9 @@ class WorkflowRuns(BackendContext):
                     png_size(image.read(24))
         return request
 
-    def _prepare_image_request(self, workflow, request, request_dir, exclusions=()):
+    def _prepare_image_request(self, workflow, request, request_dir, exclusions=(), backend=None):
         request = self._request(request, request_dir)
-        return image_models.prepare_request(workflow, request, self.settings, exclusions=exclusions)
+        return image_models.prepare_request(workflow, request, self.settings, exclusions=exclusions, chatr_backend=backend)
 
     def compile(self, workflow, request, request_dir=None):
         request = self._prepare_image_request(workflow, request, request_dir)
@@ -85,9 +85,9 @@ class WorkflowRuns(BackendContext):
     def submit(self, workflow, request, request_dir=None, *, task_id=None, readiness=None, before_prompt=None, check_dispatch=None,
                _edit_seed_exclusions=(), progress_binding=None, _chatr_backend=None):
         original_request = copy.deepcopy(request)
-        request = self._prepare_image_request(workflow, request, request_dir, _edit_seed_exclusions)
+        request = self._prepare_image_request(workflow, request, request_dir, _edit_seed_exclusions, _chatr_backend)
         snapshot, manifest = self._snapshot(workflow, request.get('model'), _chatr_backend)
-        compile_graph(workflow, snapshot, request, settings=self.settings)  # validate before copying or uploading
+        preview = compile_graph(workflow, snapshot, request, settings=self.settings)  # validate before uploading
         task_id = task_id or str(uuid.uuid4())
         self._directory(task_id)  # validate a caller-reserved ID before writing admission state
         with self.runtime.submitting(task_id, readiness) as service_instance_id:
@@ -97,6 +97,8 @@ class WorkflowRuns(BackendContext):
                     raise BackendUnavailable('Install the Windows Qwen Edit MIOpen node or disable scoped_edit_miopen')
             if workflow == h3_image.MODEL:
                 h3.check_nodes(self.client, snapshot, len(request.get('images', [])))
+            if pose.POSE_NODE in preview:
+                pose.check_loader(self.client)
             return self._submit_prepared(workflow, request, snapshot, manifest, original_request,
                                          task_id=task_id, service_instance_id=service_instance_id,
                                          before_prompt=before_prompt, check_dispatch=check_dispatch, progress_binding=progress_binding)

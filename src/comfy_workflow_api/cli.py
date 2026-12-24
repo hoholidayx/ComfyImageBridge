@@ -20,7 +20,9 @@ def main():
     for command in ("compile", "submit", "run"):
         p = commands.add_parser(command)
         p.add_argument("workflow")
-        p.add_argument("--request", type=Path, required=True)
+        p.add_argument("--request", type=Path, required=True,
+                       help='请求 JSON。"pose_control": true 显式请求 PoseStudio。Bridge 不识别深度图，'
+                            '仅在 ChatR Omni v0.2 的双参考编辑中启用。')
         if command == "run":
             p.add_argument("--timeout", type=float)
     for command in ("status", "wait", "fetch", "cancel"):

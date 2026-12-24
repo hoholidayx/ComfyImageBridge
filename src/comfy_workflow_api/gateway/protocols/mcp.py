@@ -28,9 +28,14 @@ MAX_HTTP_BODY = 48 * 1024**2
 MAX_IMAGE_WAIT_SECONDS = 180
 UUID_PATTERN = r'^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
 _POLL_SECONDS = 0.5
+POSE_CONTROL_INSTRUCTION = (
+    'Set pose_control to true to explicitly request PoseStudio. '
+    'Bridge does not detect depth maps or infer pose intent from the number of references.'
+)
 SERVER_INSTRUCTIONS = (
     'Use image_generate to submit and wait for one image (ChatR Omni or original Qwen UNI) or edit in a single call. '
     'Use image_submit, image_status and image_result for background work or to resume after a wait timeout. '
+    f'{POSE_CONTROL_INSTRUCTION} '
     'Keep the host-generated request_id for submission retries. It is also the task_id. '
     'Status tools include status_detail with measured phase progress, separate phase and result-ready ETA ranges, '
     'observation freshness and a recommended next action. Use relevant facts when a user asks for progress. '
@@ -55,7 +60,16 @@ class _SubmitArguments(_Arguments):
     preset: ImagePreset = DEFAULT_PRESETS[DEFAULT_MODEL]
     size: str = Field(default='auto', max_length=16, description='auto, WxH or a supported aspect ratio.')
     seed: str | None = Field(default=None, pattern=r'^[0-9]{1,20}$', description='Optional uint64 decimal text. Qwen edits select a fresh seed. H3 uses the supplied seed or selects one per task.')
-    images: list[str] = Field(default_factory=list, max_length=h3_image.MAX_REFERENCES, description='Ordered base64 PNGs supplied by the host.')
+    images: list[str] = Field(default_factory=list, max_length=h3_image.MAX_REFERENCES, description=(
+        'Ordered base64 PNGs supplied by the host. Ordinary edits can use any reference count allowed by the model. '
+        'When explicitly requesting depth-guided PoseStudio, supply a known pose depth map and a character reference. '
+        'Identify their roles in the prompt using <image1> and <image2>.'
+    ))
+    pose_control: bool = Field(default=False, description=(
+        f'{POSE_CONTROL_INSTRUCTION} PoseStudio V3 runs only for ChatR Omni v0.2 edits with exactly two references '
+        'in fast or quality. Other workflows and reference counts ignore the flag. '
+        'Omit or use false for regular edits. Keep the original value when retrying the same request ID.'
+    ))
 
 
 class _GenerateArguments(_SubmitArguments):
@@ -97,7 +111,8 @@ def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None):
         return jobs.submit(request.request_id, request.prompt,
                            request.preset if 'preset' in request.model_fields_set else None,
                            request.size, request.seed, images,
-                           model=request.model if 'model' in request.model_fields_set else None)
+                           model=request.model if 'model' in request.model_fields_set else None,
+                           pose_control=request.pose_control)
 
     async def accept(request):
         while True:
@@ -159,7 +174,10 @@ def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None):
     models = jobs.models
     chatr_default = jobs.default_preset(CHATR)
     uni_default = jobs.default_preset(QWEN)
-    submit_description = f'Submit one image. Default model is {models[0]}. Use ordered reference PNGs to edit.'
+    submit_description = (
+        f'Submit one image. Default model is {models[0]}. Use ordered reference PNGs to edit. {POSE_CONTROL_INSTRUCTION}'
+        ' PoseStudio V3 is available on ChatR Omni v0.2 with exactly two references in either preset.'
+    )
     instructions = SERVER_INSTRUCTIONS
     if h3_image.MODEL in models:
         limit = jobs.api.settings['h3_image']['max_images']

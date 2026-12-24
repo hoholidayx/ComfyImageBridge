@@ -13,7 +13,7 @@ import tempfile
 import time
 import uuid
 
-from ...backend import BackendUnavailable, ExternalGpuBusy, OutputUnavailable, ThermalPaused
+from ...backend import BackendUnavailable, ExternalGpuBusy, OutputUnavailable, ThermalPaused, WorkflowRejected
 from ...client import APIError, png_file_size, png_size
 from ...task_status import TERMINAL
 from ...task_status.comfy import register
@@ -22,12 +22,18 @@ from .. import h3_image
 from ..h3_image.backend import H3ImageUnavailable
 from ..image_contract import SEED_BITS
 from ..image_models import enabled_models
+from ..qwen_uni.pose import supports_pose_control
 from ..qwen_uni.contract import CHATR, MAX_REFERENCES, chatr_backend, default_model, default_preset
 from .request import ImageJobError, canonical_task_id, normalize_request
 from .store import ImageJobStore
 
 
 LOG = logging.getLogger('comfy_workflow_api.image_jobs')
+
+
+def _fingerprint(payload, idempotency_context):
+    identity = payload if idempotency_context is None else [payload, idempotency_context]
+    return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
 
 @contextmanager
@@ -76,8 +82,9 @@ class ImageJobs:
         return result
 
     @staticmethod
-    def _existing(row, fingerprint):
-        if row['fingerprint'] != fingerprint:
+    def _existing(row, fingerprint, pose_fingerprint):
+        expected = pose_fingerprint if row['pose_supported'] else fingerprint
+        if row['fingerprint'] != expected:
             raise ImageJobError('request_conflict', 'Request ID was used with different image parameters')
         return ImageJobs._public(row)
 
@@ -90,20 +97,27 @@ class ImageJobs:
     def _admission_ready(self, instance_id):
         return self.api.runtime.admission_ready(instance_id, self.readiness)
 
-    def submit(self, request_id, prompt, preset=None, size='auto', seed=None, images=(), *, model=None, idempotency_context=None):
+    def submit(self, request_id, prompt, preset=None, size='auto', seed=None, images=(), *, model=None, pose_control=False,
+               idempotency_context=None):
         task_id = canonical_task_id(request_id)
+        if type(pose_control) is not bool:
+            raise ImageJobError('invalid_request', 'pose_control must be a boolean')
         images = tuple(images)
         if model is None:
             model = default_model(self.api.settings)
         payload = normalize_request(prompt, preset, size, seed, images, model, settings=self.api.settings)
-        identity = payload if idempotency_context is None else [payload, idempotency_context]
-        fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+        fingerprint = _fingerprint(payload, idempotency_context)
+        pose_fingerprint = (_fingerprint({**payload, 'pose_control': True}, idempotency_context)
+                            if pose_control else fingerprint)
         row = self.store.find(task_id)
         if row is not None:
-            return self._existing(row, fingerprint)
-        # Pin the backend at admission. A retry is identified by public arguments only.
+            return self._existing(row, fingerprint, pose_fingerprint)
+        # Pin the backend and PoseStudio support when the task is accepted.
         if model == CHATR:
             payload['chatr_backend'] = chatr_backend(self.api.settings)
+        pose_supported = supports_pose_control(payload['workflow'], model, payload.get('chatr_backend'), len(images))
+        if pose_supported and pose_control:
+            payload['pose_control'] = True
         request = json.dumps(payload, sort_keys=True)
         try:
             if model not in self.models:
@@ -126,17 +140,18 @@ class ImageJobs:
                 context = {'kind': 'image', 'model': model, 'preset': payload['preset'], 'reference_count': len(images),
                            **{k: canvas[k] for k in ('width', 'height', 'aspect_ratio') if k in canvas}}
                 cohort = [payload.get('chatr_backend', model), payload['preset'], canvas, references]
-                row = self.store.accept(task_id, fingerprint, request, images, self.max_pending,
-                                        context=context, cohort=cohort)
+                accepted_fingerprint = pose_fingerprint if pose_supported else fingerprint
+                row = self.store.accept(task_id, accepted_fingerprint, request, images, self.max_pending,
+                                        context=context, cohort=cohort, pose_supported=pose_supported)
         except (ImageJobError, BackendUnavailable) as exc:
             row = self.store.find(task_id)
             if row is not None:
-                return self._existing(row, fingerprint)
+                return self._existing(row, fingerprint, pose_fingerprint)
             if isinstance(exc, BackendUnavailable):
                 raise ImageJobError(getattr(exc, 'code', 'backend_unavailable'), str(exc)) from exc
             raise
         if row is not None:
-            return self._existing(row, fingerprint)
+            return self._existing(row, fingerprint, pose_fingerprint)
         return {'task_id': task_id, 'state': 'pending'}
 
     def status(self, task_id):
@@ -214,6 +229,8 @@ class ImageJobs:
         excluded = self.store.begin_submission(task_id, backend_id, seed, request['image_hashes'])
         workflow = request['workflow']
         effective = {key: request[key] for key in ('prompt', 'preset', 'output_size')}
+        if request.get('pose_control'):
+            effective['pose_control'] = True
         if workflow != h3_image.MODEL:
             effective['model'] = request['model']
         effective['seed'] = seed
@@ -243,6 +260,10 @@ class ImageJobs:
         except H3ImageUnavailable as exc:
             LOG.warning('H3 Image preflight failed for %s: %s', task_id, exc)
             self._finish(task_id, 'failed', 'h3_image_unavailable')
+            return
+        except WorkflowRejected as exc:
+            LOG.warning('Image workflow preflight failed for %s: %s', task_id, exc)
+            self._finish(task_id, 'failed', exc.code)
             return
         except BackendUnavailable as exc:
             if ((self.wait_for_environment or isinstance(exc, ThermalPaused)) and not self.store.prompt_id(task_id)

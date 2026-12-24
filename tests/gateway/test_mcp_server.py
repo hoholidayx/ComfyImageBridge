@@ -49,6 +49,7 @@ class FakeImageJobs:
 
     def __init__(self):
         self.received = []
+        self.received_pose = []
         self.error = None
         self.png = png_bytes('orange')
         self.state = 'completed'
@@ -56,10 +57,11 @@ class FakeImageJobs:
     def run(self, stop):
         stop.wait()
 
-    def submit(self, request_id, prompt, preset, size, seed, images, *, model):
+    def submit(self, request_id, prompt, preset, size, seed, images, *, model, pose_control=False):
         if self.error:
             raise self.error
         self.received.append((request_id, prompt, preset, size, seed, images))
+        self.received_pose.append(pose_control)
         return {'task_id': request_id, 'state': 'queued'}
 
     def status(self, task_id):
@@ -112,8 +114,24 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('Qwen UNI', client.instructions or '')
             self.assertIn('image_generate', client.instructions or '')
             self.assertIn('/api/v1/jobs', client.instructions or '')
+            pose_instruction = 'Set pose_control to true to explicitly request PoseStudio.'
+            depth_instruction = 'Bridge does not detect depth maps or infer pose intent from the number of references.'
+            self.assertIn(pose_instruction, client.instructions or '')
+            self.assertIn(depth_instruction, client.instructions or '')
             tools = {tool.name: tool for tool in (await client.list_tools()).tools}
             self.assertEqual(set(tools), {'image_submit', 'image_status', 'image_result', 'image_generate'})
+            for name in ('image_submit', 'image_generate'):
+                tool = tools[name]
+                self.assertIn(pose_instruction, tool.description)
+                self.assertIn(depth_instruction, tool.description)
+                self.assertIn('ChatR Omni v0.2 with exactly two references', tool.description)
+                self.assertNotIn('pose_control', tool.input_schema['required'])
+                pose_property = tool.input_schema['properties']['pose_control']
+                self.assertEqual(pose_property['type'], 'boolean')
+                self.assertIs(pose_property['default'], False)
+                self.assertIn(pose_instruction, pose_property['description'])
+                self.assertIn(depth_instruction, pose_property['description'])
+                self.assertIn('Other workflows and reference counts ignore the flag.', pose_property['description'])
             submit_schema = tools['image_submit'].input_schema
             self.assertNotIn('n', submit_schema['properties'])
             self.assertEqual(submit_schema['properties']['model']['enum'], list(self.jobs.models))
@@ -152,14 +170,16 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
                     args = {'request_id': str(uuid4()), 'prompt': 'A red circle'}
                     if preset:
                         args['preset'] = preset
+                        args['pose_control'] = True
                     response = await client.call_tool(name, args)
                     self.assertFalse(response.is_error)
                     self.assertEqual(self.jobs.received[-1][2], preset)
+                    self.assertIs(self.jobs.received_pose[-1], preset is not None)
 
     async def test_invalid_arguments_and_backend_error_are_structured(self):
         async with self.client() as client:
             arguments = {'request_id': str(uuid4()), 'prompt': 'Geometric shapes'}
-            for bad in ({'preset': 'chatr'}, {'n': 4}, {'images': ['%%%']}, {'seed': 42},
+            for bad in ({'preset': 'chatr'}, {'n': 4}, {'images': ['%%%']}, {'seed': 42}, {'pose_control': 'true'},
                         {'images': [base64.b64encode(b'not a PNG').decode('ascii')]},
                         {'images': [base64.b64encode(png_bytes('black')[:32]).decode('ascii')]}):
                 result = await client.call_tool('image_submit', arguments | bad)

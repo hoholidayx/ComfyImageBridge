@@ -51,7 +51,7 @@ ComfyUI 的 uv 环境与本模块 `.venv` 相互独立。管理脚本会检查�
 | `qwen-image-2.1` | `fast` | Pruna | 6 | 1 |
 | `qwen-image-2.1` | `quality` 或省略 | 关闭 | 40 | 1 |
 
-四种组合均使用原生 KSampler、simple、denoise 1，负向提示词固定为空。编辑接受 1–10 张有序 PNG。文生图保留 seed，编辑每次新任务独立抽取。SDK、CLI 和 MCP 均不接受步数、CFG、LoRA 开关或负向提示词。H3 Image 仍默认 quality，两档均为 6 步。
+四种组合均使用原生 KSampler、simple、denoise 1，负向提示词固定为空。编辑接受 1–10 张有序 PNG。文生图保留 seed，编辑每次新任务独立抽取。SDK、CLI 和 MCP 均不接受自定义步数、CFG、加速 LoRA 开关或负向提示词。H3 Image 仍默认 quality，两档均为 6 步。
 
 ### ChatR 后端切换
 
@@ -68,10 +68,18 @@ chatr_backend = "90k"
 | `90k`（默认） | `qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors` | `chatrlabs-omni-turbo-8step-fp32.safetensors` | Euler | `workflows/chatr-omni-90k/` |
 | `v0.2` | `qwen-image-2.1-omni-v0.2-INT8-ConvRot-comfy.safetensors` | `chatrlabs-omni-turbo-v0.2-8step-fp32.safetensors` | er_sde | `workflows/chatr/` |
 
-两套均经过 ModelSamplingFlux（max_shift 0.6935483870967742，base_shift 0.5）。90K 通过子图开关选择 Turbo 或直连主模型，编辑 auto 使用编码器 latent。v0.2 采用[官方固定版本 d0d74a2](https://huggingface.co/chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized/tree/d0d74a2/omni_v0.2/ComfyUI_workflows)的图结构。fast 文生图使用 `LoraLoaderBypassModelOnly`，编辑使用 `LoraLoaderModelOnly`。quality 不创建 LoRA 节点。v0.2 编辑 auto 按首图宽高比（截到 1:4 至 4:1）计算约 1 MP、32 对齐的画布。4 步仅用于独立 UI 测试。
+两套均经过 ModelSamplingFlux（max_shift 0.6935483870967742，base_shift 0.5）。90K 通过子图开关选择 Turbo 或直连主模型，编辑 auto 使用编码器 latent。v0.2 采用[官方固定版本 d0d74a2](https://huggingface.co/chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized/tree/d0d74a2/omni_v0.2/ComfyUI_workflows)的图结构。fast 文生图使用 `LoraLoaderBypassModelOnly`，编辑使用 `LoraLoaderModelOnly`。quality 旁路 Turbo LoRA。v0.2 编辑 auto 按首图宽高比（截到 1:4 至 4:1）计算约 1 MP、32 对齐的画布。4 步仅用于独立 UI 测试。
 
 原版 UNI 使用 Euler，auto 使用编码器 latent，快照在 `workflows/`。三套复用 `qwen3vl_8b_int8_convrot.safetensors` 和 `qwen_image_2.1_vae_bf16.safetensors`。显式同步只更新部署默认模型所选快照，发布前分别校验三份清单、SHA-256 和拓扑。校验失败不会自动换模型。
 
 省略 `model` 时使用 `[qwen_image]` 中的 `default_model`，默认值为 `"chatr-omni"`。如需默认使用原版，设置 `default_model = "qwen-image-2.1"`。排空队列后重启 Bridge 并重新连接 MCP。无需重启 ComfyUI。
 
 原版 `qwen-image-2.1` 省略 `preset` 时默认走 `quality`。在现有 `[qwen_image]` 段设置 `uni_default_preset = "fast"`，可让原版文生图和编辑默认走 6 步 Pruna LoRA。显式传 `preset` 优先。排空队列后重启 Bridge。MCP 的档位说明和 `comfy-workflow list-workflows` 会显示当前默认值。重放切换前的任务时，显式传原档位并沿用任务 ID。
+
+### PoseStudio 双参考编辑
+
+调用方需要用已知的姿态深度图控制姿态时，在 SDK `qwen-image-2.1-edit` 的请求对象或 CLI `--request` JSON 中显式传 `"pose_control": true`。这个值表示请求启用 PoseStudio。Bridge 不识别图片是不是深度图，也不会根据图片张数开启开关。
+
+当前仅在 `v0.2` 的 `chatr-omni` 恰好收到两张参考图时启用，`fast` 和 `quality` 均可。使用深度图时，在 `images` 中提供深度图和人物参考图的 PNG 路径，按提示词里的图片编号排列。普通 UNI 编辑可传 1–10 张参考图，省略开关或传 `false`。其他工作流或参考图数量会忽略 `true`。
+
+启用时，`LoraLoaderModelOnly` 用强度 `1.0` 加载 `VNCCS_QI2_PoseStudioV3.safetensors`，接在 fast 的 Turbo LoRA 或 quality 的主模型之后，再进入 `QwenImage21Cache`。Bridge 在提交前核对 ComfyUI 的 LoRA 选项，缺少文件或加载节点时返回 `pose_control_unavailable`。[MCP 参数示例](mcp.md#用姿态参考深度图编辑)

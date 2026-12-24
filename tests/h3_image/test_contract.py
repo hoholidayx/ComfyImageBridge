@@ -43,7 +43,8 @@ class H3ImageTest(unittest.TestCase):
                 jobs.submit(ident, **fields)
                 self.assertEqual(json.loads(jobs.store.next_job(pending=True)['request'])['seed'], '42')
                 api.settings['h3_image']['max_images'] = 1
-                self.assertEqual(ImageJobs(api, readiness=lambda: False).submit(ident, **fields)['task_id'], ident)
+                replay = ImageJobs(api, readiness=lambda: False).submit(ident, **fields, pose_control=True)
+                self.assertEqual(replay['task_id'], ident)
                 random.assert_called_once()
                 with self.assertRaisesRegex(ImageJobError, '2 references, limit 1'):
                     jobs.submit(str(uuid4()), **fields)
@@ -98,7 +99,7 @@ class H3ImageTest(unittest.TestCase):
         api.settings['retention']['auto_cleanup'] = False
         self.enterContext(patch.object(backend, 'check_nodes'))
         for images, count in (([], 1), (['robot.png', 'palette.png'], 3)):
-            request = {'prompt': 'Draw shapes', 'preset': 'quality', 'seed': 21, 'images': images}
+            request = {'prompt': 'Draw shapes', 'preset': 'quality', 'seed': 21, 'images': images, 'pose_control': True}
             batch = api.submit_batch(h3_image.MODEL, request, count, request_dir=ROOT / 'examples')
             expected = list(range(21, 21 + count))
             self.assertEqual([child['seed_used'] for child in batch['children']], expected)
