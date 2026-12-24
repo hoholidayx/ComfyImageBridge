@@ -114,22 +114,22 @@ ComfyUI 已完成但取图暂时失败时，服务在 `wait_timeout` 内重试�
 
 ### 用姿态参考深度图编辑
 
-由调用方确认哪张是姿态深度图，并在需要用它控制姿态时显式设置 `"pose_control": true`。两张普通图片也可以做一般编辑，例如底图加色板。普通 UNI 编辑支持 1–10 张 PNG，按任务所需传图并省略开关或传 `false`。如果有三张或更多参考图，即使其中有深度图且传了 `true`，当前仍会走普通编辑。
+由调用方确认哪张是姿态深度图，并在需要用它控制姿态时显式设置 `"pose_control": true`。ChatR Omni v0.2 的两张参考图可按任意先后顺序传入，深度图在第 1 或第 2 张都可启用 PoseStudio。提示词要用实际图片编号指定姿态和人物来源。普通 UNI 编辑支持 1–10 张 PNG。三张或更多图时，所有参考图都按传入顺序参与普通编辑，即使传了 `true`，PoseStudio 也会旁路。
 
-以下参数可传给 `image_submit` 或 `image_generate`。部署须选用 ChatR Omni v0.2。宿主生成新的 `request_id`，并用两张 PNG 的 Base64 字符串替换 `images` 中的占位内容。示例先传已知的姿态深度图，再传人物参考图。提示词中的图片编号须与实际顺序一致。
+以下参数可传给 `image_submit` 或 `image_generate`。部署须选用 ChatR Omni v0.2。宿主生成新的 `request_id`，并用两张 PNG 的 Base64 字符串替换 `images` 中的占位内容。示例先传人物参考图，再传已知的姿态深度图。
 
 ```json
 {
   "request_id": "4ef4babb-4f1a-42b2-b844-9582821fd653",
   "model": "chatr-omni",
   "preset": "fast",
-  "prompt": "让 <image2> 中的人物采用 <image1> 深度图中的姿势与镜头构图，保留 <image2> 的人物特征。",
-  "images": ["POSE_DEPTH_PNG_BASE64", "CHARACTER_REFERENCE_PNG_BASE64"],
+  "prompt": "让 <image1> 中的人物采用 <image2> 深度图中的姿势与镜头构图，保留 <image1> 的人物特征。",
+  "images": ["CHARACTER_REFERENCE_PNG_BASE64", "POSE_DEPTH_PNG_BASE64"],
   "pose_control": true
 }
 ```
 
-[SDK 与 CLI 请求格式](configuration.md#posestudio-双参考编辑)
+换序时更新提示词中的图片编号并使用新的 `request_id`。如果要对比顺序的影响，可以显式指定相同的画布尺寸，避免 `size=auto` 随首图宽高比变化。编辑在公开入口会随机选 seed，实机验收通过重放 ComfyUI 执行图固定 seed，观察到主要姿态相近而画面细节有差异。[SDK 与 CLI 请求格式](configuration.md#posestudio-双参考编辑) · [位置实测](../windows/README.md#0240-posestudio-参考图位置实测)
 
 ### H3 Image 参考图预算
 

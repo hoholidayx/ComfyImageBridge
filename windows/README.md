@@ -80,6 +80,25 @@ $app='E:\ComfyBridge\app'
 
 用 `--model chatr-omni` 或 `--model qwen-image-2.1` 选模型，分别加 `--preset fast` 或 `--preset quality`。可传 `--edit robot.png palette.png` 验双图。省略模型和档位使用部署默认值。
 
+### 0.24.0 PoseStudio 参考图位置实测
+
+2026-12-24，Windows RX 7900 XTX 和 ComfyUI 0.50.0 上，用 Bridge 0.24.0（`0f41ea3`）完成 12 次 MCP 生成和 5 次固定 seed 的 ComfyUI 执行图回放。验收使用独立 Bridge 任务库和合成素材，连接同一台 ComfyUI。画布为 512×512，换参考图顺序时同步更新提示词里的图片编号。核对了每个参考图槽位加载的 PNG 哈希、模型链路及结果 PNG 解码。
+
+| 参考图数 | 深度图位置 | 档位 | `pose_control` | PoseStudio | ComfyUI 执行时间 |
+| --- | --- | --- | --- | --- | --- |
+| 2 | 第 1 张 | fast | `true` | 启用 | 19.02 秒 |
+| 2 | 第 2 张 | fast | `true` | 启用 | 14.86 秒 |
+| 2 | 第 2 张 | fast | `false` | 旁路 | 16.89 秒 |
+| 3 | 第 2 张 | fast | `true` | 旁路 | 23.46 秒 |
+| 3 | 第 3 张 | fast | `true` | 旁路 | 23.65 秒 |
+| 2 | 第 2 张 | quality | `true` | 启用 | 40.10 秒 |
+
+双图启用的 fast 固定 seed 对照中，两个位置都复现了样例的抬臂和分腿，构图和手臂角度略有不同。深度图在第 2 张且关闭开关时，样例出现多余手臂，双腿未跟随参考姿态。三图的两次固定 seed 对照均按原顺序读取全部参考图，主要姿态相近，头部等细节有差异。画面观察来自一组合成素材。表中耗时为各请求单次实测。
+
+深度图位置不会改变 LoRA 的启用条件。需要 PoseStudio 时，用 ChatR Omni v0.2 双参考编辑并显式传 `"pose_control": true`。使用更多参考图时，全部参考图仍参与普通编辑。[MCP 参数与位置示例](../docs/mcp.md#用姿态参考深度图编辑)
+
+### 初始 Windows 烟测
+
 2026-12-10，实际 Windows / RX 7900 XTX，ComfyUI 0.48.0、保留 1 GiB 显存。以下是三次**单次端到端耗时**（提交、轮询、取件与校验），非吞吐基准：
 
 - Qwen fast 512×512：MCP 文生图 6.8 秒，单图编辑 30.7 秒。都用第二个 MCP 连接取件，Pillow 实际解码 PNG，SHA-256 与服务器匹配。

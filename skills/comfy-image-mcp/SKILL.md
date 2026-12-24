@@ -31,7 +31,12 @@ description: 用 ComfyImageBridge MCP 的 ChatR Omni、原版 Qwen Image 2.1 UNI
 3. `size` 默认 `auto`，文生图为 1024×1024。精确画布采用 `宽x高`，例如 `1376x2048`，每边 64–2048 且可被 32 整除。比例支持 `1:1`、`2:3`、`3:2`、`3:4`、`4:3`、`9:16`、`16:9`、`21:9`。显式 `seed` 使用 uint64 十进制字符串。
 4. 需要当场取图时用 `image_generate`。默认等待 180 秒（3 分钟），`wait_timeout_seconds` 可设为 1–180 秒，宿主调用及传输超时须留出额外时间。后台交付、多参考图或预计超出等待窗口时用 `image_submit`。收到受理回执后保存并告知任务 ID。
 
-当任务明确需要用已知深度图控制姿态时，由调用方给 `image_submit` 或 `image_generate` 显式传 `"pose_control": true`。先在 `tools/list` 核对工具公开了该参数。**Bridge 不识别深度图，参考图张数也不能用来判断图片用途。** 底图加色板等普通编辑可以有两张或更多参考图，开关留空或传 `false`。当前 PoseStudio 只支持 ChatR Omni v0.2 恰好两张参考图的编辑，`fast` 和 `quality` 均可。其他组合会忽略 `true`。重试保留原值和图片顺序。
+需要用已知深度图控制姿态时，先用 `tools/list` 确认工具公开了 `pose_control`，再显式传 `"pose_control": true`。Bridge 不识别深度图，普通编辑即使有两张或更多图也可以省略开关。
+
+- ChatR Omni v0.2 恰好两张参考图时，`fast` 和 `quality` 均支持 PoseStudio。深度图可放第 1 或第 2 张，按实际顺序在提示词中指明姿态和人物各取自哪张图。换序时同步更新编号并使用新任务 ID。
+- 三张或更多参考图会依序参与普通编辑，`pose_control: true` 会被忽略。即使深度图在第 2 或第 3 张，也按普通编辑说明结果。用户明确需要 PoseStudio 且提供了额外参考图时，说明当前只支持两张。
+
+[图片编号示例与实测结论](references/qwen-uni.md#姿态参考深度图)
 
 ## 续查与交付
 

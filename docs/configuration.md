@@ -80,6 +80,6 @@ chatr_backend = "90k"
 
 调用方需要用已知的姿态深度图控制姿态时，在 SDK `qwen-image-2.1-edit` 的请求对象或 CLI `--request` JSON 中显式传 `"pose_control": true`。这个值表示请求启用 PoseStudio。Bridge 不识别图片是不是深度图，也不会根据图片张数开启开关。
 
-当前仅在 `v0.2` 的 `chatr-omni` 恰好收到两张参考图时启用，`fast` 和 `quality` 均可。使用深度图时，在 `images` 中提供深度图和人物参考图的 PNG 路径，按提示词里的图片编号排列。普通 UNI 编辑可传 1–10 张参考图，省略开关或传 `false`。其他工作流或参考图数量会忽略 `true`。
+当前仅在 `v0.2` 的 `chatr-omni` 恰好收到两张参考图时启用，`fast` 和 `quality` 均可。在 `images` 中提供深度图和人物参考图的 PNG 路径，深度图可放第 1 或第 2 张。换序时更新提示词的图片编号。使用自动画布时，首图宽高比可能影响输出尺寸。普通 UNI 编辑可传 1–10 张参考图，省略开关或传 `false`。其他工作流或参考图数量会忽略 `true`，参考图仍按原顺序参与普通编辑。
 
 启用时，`LoraLoaderModelOnly` 用强度 `1.0` 加载 `VNCCS_QI2_PoseStudioV3.safetensors`，接在 fast 的 Turbo LoRA 或 quality 的主模型之后，再进入 `QwenImage21Cache`。Bridge 在提交前核对 ComfyUI 的 LoRA 选项，缺少文件或加载节点时返回 `pose_control_unavailable`。[MCP 参数示例](mcp.md#用姿态参考深度图编辑)
