@@ -17,8 +17,11 @@ class SubmitArguments(BaseModel):
                             description='Stable native idempotency key. Keep it when retrying the same model and inputs.')
     model: str | None = Field(default=None, description='Video model alias from this Bridge’s enabled models.')
     prompt: str = Field(min_length=1, max_length=8000)
-    first_frame: str | None = Field(default=None, description='Base64 PNG. Required for DWD.')
-    last_frame: str | None = Field(default=None, description='Base64 PNG. Only for Omni.')
+    first_frame: str | None = Field(default=None, description='Base64 PNG first-frame guide. DWD needs at least one frame guide.')
+    last_frame: str | None = Field(default=None, description='Base64 PNG last-frame guide. DWD accepts it alone or with first_frame.')
+    generate_audio: bool = Field(default=True, description=(
+        'DWD only. Omit or use true for a generated 32 kHz stereo soundtrack. Use false for an MP4 without an audio stream.'
+    ))
     reference_images: list[str] | None = Field(default=None, max_length=9,
                                                description='Ordered base64 PNG references. Only for enabled Omni workflows.')
     reference_videos: list[str] | None = Field(default=None, max_length=1,
@@ -44,7 +47,7 @@ def tools_for(jobs, clients, worker_ready, structured):
     slots = CallSlots(jobs.home, 'video-upload')
     schema = SubmitArguments.model_json_schema()
     schema['properties']['model'] = {'type': 'string', 'enum': list(models.adapters),
-                                     'description': 'Select DWD explicitly for 2-step silent first-frame video.'}
+                                     'description': 'Select DWD explicitly for 2-step frame-guided video.'}
     if models.default is None:
         schema['required'].append('model')
     else:
@@ -57,7 +60,7 @@ def tools_for(jobs, clients, worker_ready, structured):
     async def submit(ctx, args):
         client = owner(ctx)
         request = SubmitArguments.model_validate(args)
-        payload = request.model_dump(exclude={'request_id', 'model'}, exclude_none=True)
+        payload = request.model_dump(exclude={'request_id', 'model'}, exclude_none=True, exclude_unset=True)
         workflow = models.workflow(request.model, payload)
         while worker_ready():
             with slots.claim() as acquired:

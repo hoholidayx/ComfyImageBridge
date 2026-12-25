@@ -17,7 +17,7 @@ description: 用 ComfyImageBridge MCP 的 ChatR Omni、原版 Qwen Image 2.1 UNI
 | 明确要用深度图控制姿态 | 部署须使用 ChatR Omni v0.2，恰好两张参考图。由调用方显式传 `model: "chatr-omni"` 和 `pose_control: true`。[姿态深度图用法](references/qwen-uni.md#姿态参考深度图) |
 | 原版 Qwen UNI | `qwen-image-2.1`。见[采样和参考图说明](references/qwen-uni.md)。 |
 | 用 MiniMax H3 生成或编辑静态图片 | 显式传 `minimax-h3-image`。见 [H3 Image 的参考图预算、2K 画布与实测速度](references/h3-image.md)。 |
-| 生成 H3 视频 | 使用配置了原生 Bearer 凭据的 HTTP MCP，调用 `video_submit`、`video_status` 和 `video_result`。默认 `minimax-h3-omni`。需要两步静音首帧视频时显式传 `minimax-h3-dwd`。见 [视频工具与素材要求](https://github.com/hoholidayx/ComfyImageBridge/blob/main/docs/mcp.md#视频工具)。 |
+| 生成 H3 视频 | 使用配置了原生 Bearer 凭据的 HTTP MCP，调用 `video_submit`、`video_status` 和 `video_result`。默认 `minimax-h3-omni`。需要两步帧引导视频时显式传 `minimax-h3-dwd`。见 [视频工具与素材要求](https://github.com/hoholidayx/ComfyImageBridge/blob/main/docs/mcp.md#视频工具)。 |
 
 ## 选择档位
 
@@ -53,6 +53,6 @@ description: 用 ComfyImageBridge MCP 的 ChatR Omni、原版 Qwen Image 2.1 UNI
 
 ## H3 视频
 
-- 从 `GET /api/v1/video/capabilities` 确认目标实例启用的模型、尺寸与素材。Windows 的 Omni 普通视频默认有声，支持首尾帧与独立参考。DWD 只接受一张已知首帧 PNG，固定两步，交付静音 MP4。用户的素材要求与所选模型不符时说明模型限制，并保留所有素材交由用户选择。
+- 从 `GET /api/v1/video/capabilities` 确认目标实例启用的模型、尺寸与素材。Windows 的 Omni 普通视频默认有声，支持首尾帧与独立参考。DWD 固定两步，接受首帧 PNG、尾帧 PNG 或两帧。显式选 DWD 时，省略 `generate_audio` 或传 `true` 会生成 32 kHz 立体声音轨。需要静音 MP4 时传 `false`。独立参考素材使用支持该输入的 Omni 路线。
 - 用户没有指定输出尺寸时，按目标画幅选已公布的约 480p 样片。明确要求升格时才传更高的 `resolution`。依据回执说明实际交付尺寸、调整原因和慢速状态。
-- 宿主为提交生成稳定的 `request_id`，从回执保存 `task_id`。按原样重试提交。改模型时用新请求 ID。任务 `completed` 后调用 `video_result`，用连接中的同一 Bearer 凭据从 `download_path` 下载并校验 MP4。
+- 宿主为提交生成稳定的 `request_id`，从回执保存 `task_id`。按原样重试提交。改模型或音频开关时用新请求 ID。任务 `completed` 后调用 `video_result`，用连接中的同一 Bearer 凭据从 `download_path` 下载并校验 MP4。

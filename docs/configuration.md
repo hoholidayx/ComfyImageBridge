@@ -88,6 +88,6 @@ chatr_backend = "90k"
 
 ## H3 DWD 部署配置
 
-Windows 使用 `[h3_dwd].enabled` 单独启用 H3 FL2VA 1.5 两步首帧视频。每条 `[[h3_dwd.resource_limits]]` 填目标机已验证的偶数 `resolution` 和预计出片上界 `seconds`。资源档位只应用于 `minimax-h3-dwd`，首帧像素预算由该档位的 32 像素渲染网格面积确定。通过已认证的 `GET /api/v1/video/capabilities` 查看正式配置。模型和采样参数固定在版本化工作流中。
+Windows 使用 `[h3_dwd].enabled` 单独启用 H3 FL2VA 1.5 两步帧引导视频。每条 `[[h3_dwd.resource_limits]]` 填目标机已验证的偶数 `resolution` 和预计出片上界 `seconds`。资源档位只应用于 `minimax-h3-dwd`，单帧像素预算取 32 像素网格对齐后的渲染面积，双帧加总。每个请求通过 `generate_audio` 选择是否交付音轨，默认开启。通过已认证的 `GET /api/v1/video/capabilities` 查看正式配置。模型和采样参数固定在版本化工作流中。
 
-Windows 视频验证可共用 `[video].ffprobe_path`，省略时沿用已有 `[omni].ffprobe_path`。Ubuntu 的正式配置保持 DWD 禁用。[节点安装与 Windows 验收](../windows/README.md#h3-dwd-两步首帧视频)
+Windows 视频验证可共用 `[video].ffprobe_path`，省略时沿用已有 `[omni].ffprobe_path`。Ubuntu 的正式配置保持 DWD 禁用。[节点安装与 Windows 验收](../windows/README.md#h3-dwd-两步帧引导视频)

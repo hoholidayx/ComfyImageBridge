@@ -1,4 +1,4 @@
-"""Compile the pinned single-first-frame FL2VA graph."""
+"""Compile the pinned FL2VA graph."""
 from hashlib import sha256
 from importlib.resources import files
 import json
@@ -12,6 +12,7 @@ output_namespace = 'video/comfy-bridge-dwd'
 frames = 124
 fps = 24
 steps = 2
+guide_fields = {'first_frame': 'first_png', 'last_frame': 'last_png'}
 max_output_side = 1280
 
 
@@ -28,12 +29,13 @@ def dimensions_allowed(width, height):
     return min(width, height) >= render_grid and max(width, height) <= max_output_side and width % 2 == height % 2 == 0
 
 
-def compile_graph(task_id, prompt, seed, first, resolution):
+def compile_graph(task_id, prompt, seed, first, resolution, *, last=None, generate_audio=True):
     if not is_job_id(task_id) or not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= 8000:
         raise ValueError('Invalid H3 DWD task ID or prompt')
     if type(seed) is not int or not 0 <= seed < 2**53:
         raise ValueError('Invalid H3 DWD seed')
-    validate_input_path(first, '.png')
+    if first is None and last is None:
+        raise ValueError('H3 DWD requires a first frame or a last frame')
     width, height = parse_resolution(resolution)
     if not dimensions_allowed(width, height):
         raise ValueError('H3 DWD requires even output dimensions from 32 to 1280 pixels')
@@ -41,8 +43,19 @@ def compile_graph(task_id, prompt, seed, first, resolution):
     _, graph = snapshot()
     graph['92']['inputs']['filename_prefix'] = f'{output_namespace}/{task_id}/clip'
     graph['129']['inputs']['noise_seed'] = seed
-    graph['1000']['inputs']['image'] = first
-    graph['1090']['inputs'].update(width=render_width, height=render_height)
+    conditioning = graph['136']['inputs']
+    for field, loader, path in (('first_frame', '1000', first), ('last_frame', '1001', last)):
+        if path is None:
+            del graph[loader], conditioning[field]
+        else:
+            validate_input_path(path, '.png')
+            graph[loader]['inputs']['image'] = path
+    if first is None:
+        del graph['1090']
+    else:
+        graph['1090']['inputs'].update(width=render_width, height=render_height)
+    if not generate_audio:
+        del graph['120'], graph['121'], graph['130']['inputs']['audio']
     graph['136']['inputs'].update(prompt=prompt.strip(), width=render_width, height=render_height)
     graph['1160']['inputs'].update(width=width, height=height)
     return graph

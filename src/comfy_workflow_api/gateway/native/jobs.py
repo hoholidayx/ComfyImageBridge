@@ -57,12 +57,14 @@ class Jobs:
                     item.update(elapsed_seconds=elapsed, slow=elapsed > slow_seconds)
         return item
 
-    def _replay(self, row, fingerprint, legacy_fingerprint):
-        legacy = (legacy_fingerprint == row['fingerprint']
-                  and not json.loads(row['payload']).get('preparation', {}).get('resource_policy'))
-        if row['fingerprint'] != fingerprint and not legacy:
-            raise JobError(409, 'request_conflict', 'Idempotency key is already bound to other inputs')
-        return self._public(row)
+    def _replay(self, row, fingerprint, runner, normalized, image_hashes):
+        if row['fingerprint'] == fingerprint:
+            return self._public(row)
+        legacy_payload = getattr(runner, 'legacy_payload', None)
+        original = legacy_payload(normalized, json.loads(row['payload'])) if legacy_payload is not None else None
+        if original is not None and row['fingerprint'] == request_fingerprint(runner.workflow, original, image_hashes):
+            return self._public(row)
+        raise JobError(409, 'request_conflict', 'Idempotency key is already bound to other inputs')
 
     def submit(self, owner, request_key, workflow, payload):
         if workflow not in self.runners:
@@ -78,14 +80,8 @@ class Jobs:
             raise JobError(400, 'invalid_request', str(exc)) from exc
         image_hashes = {key: sha256(data).hexdigest() for key, data in inputs.items()}
         fingerprint = request_fingerprint(workflow, normalized, image_hashes)
-        legacy_fingerprint = None
-        legacy_payload = getattr(runner, 'legacy_payload', None)
-        if legacy_payload is not None:
-            original = legacy_payload(normalized)
-            if original is not None:
-                legacy_fingerprint = request_fingerprint(workflow, original, image_hashes)
         if row:
-            return self._replay(row, fingerprint, legacy_fingerprint)
+            return self._replay(row, fingerprint, runner, normalized, image_hashes)
 
         # Media inspection can run a subprocess. Allow other submissions and observations to use SQLite meanwhile.
         task_id = str(uuid.uuid4())
@@ -99,7 +95,7 @@ class Jobs:
                 with self.store.transaction(immediate=True) as db:
                     row = self.store.by_key(db, owner, request_key)
                     if row:
-                        return self._replay(row, fingerprint, legacy_fingerprint)
+                        return self._replay(row, fingerprint, runner, normalized, image_hashes)
                     if self.store.pending_count(db) >= self.max_pending:
                         raise JobError(429, 'queue_full', 'The Bridge native task queue is full')
                     context = {'kind': 'video', 'workflow': workflow}
@@ -117,7 +113,7 @@ class Jobs:
             with self.store.transaction() as db:
                 row = self.store.by_key(db, owner, request_key)
             if row:
-                return self._replay(row, fingerprint, legacy_fingerprint)
+                return self._replay(row, fingerprint, runner, normalized, image_hashes)
             raise JobError(503, getattr(exc, 'code', 'backend_unavailable'), str(exc)) from exc
 
     def _owned(self, db, owner, task_id):

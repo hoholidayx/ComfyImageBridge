@@ -57,8 +57,9 @@ class OmniRunner(VideoRunner):
     def check_graph(self, graph):
         check_live(self.client, graph)
 
-    def legacy_payload(self, normalized):
-        if self.resource_profile is not None and normalized.get('resolution') == default_resolution:
+    def legacy_payload(self, normalized, stored):
+        if (self.resource_profile is not None and normalized.get('resolution') == default_resolution
+                and not stored.get('preparation', {}).get('resource_policy')):
             return {key: value for key, value in normalized.items() if key != 'resolution'}
         return None
 

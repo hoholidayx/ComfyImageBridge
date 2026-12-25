@@ -16,7 +16,7 @@ from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
 from comfy_workflow_api.gateway.app import create_app
-from comfy_workflow_api.gateway.native.jobs import JobError
+from comfy_workflow_api.gateway.native.jobs import JobError, request_fingerprint
 from comfy_workflow_api.shared.queues import native_queue
 from comfy_workflow_api.storage import read_json
 from comfy_workflow_api.workflows.h3_dwd import compiler
@@ -38,19 +38,31 @@ class DwdTests(unittest.TestCase):
         self.payload = {'first_frame': b64encode(ROBOT).decode(), 'prompt': 'A blue geometric robot waves',
                         'resolution': '720x1280'}
 
-    def test_snapshot_compiles_only_the_fixed_dwd_sampling_and_silent_output(self):
+    def test_compiles_all_frame_modes_and_preserves_fixed_sampling(self):
         manifest, original = compiler.snapshot()
-        self.assertEqual(manifest['steps'], 2)
-        self.assertEqual(manifest['frames'], 124)
-        graph = compiler.compile_graph(str(uuid4()), 'A blue circle', 8, 'frozen/first.png', '720x1280')
-        self.assertEqual({key for key in graph if graph[key] != original[key]}, {'92', '1000', '129', '136'})
-        inputs = graph['136']['inputs']
-        self.assertEqual((inputs['width'], inputs['height'], inputs['length']), (704, 1280, 124))
-        self.assertNotIn('last_frame', inputs)
-        self.assertEqual(graph['1160']['inputs']['width'], 720)
-        self.assertEqual(graph['122']['class_type'], 'DWD Decode')
-        self.assertEqual(graph['130']['inputs']['fps'], 24)
-        self.assertNotIn('audio', graph['130']['inputs'])
+        self.assertEqual((manifest['steps'], manifest['frames']), (2, 124))
+        for first, last, generate_audio in (
+                ('frozen/first.png', None, True), (None, 'frozen/last.png', True),
+                ('frozen/first.png', 'frozen/last.png', True), ('frozen/first.png', 'frozen/last.png', False)):
+            with self.subTest(first=first, last=last, audio=generate_audio):
+                graph = compiler.compile_graph(str(uuid4()), 'A blue circle', 8, first, '720x1280',
+                                               last=last, generate_audio=generate_audio)
+                inputs = graph['136']['inputs']
+                self.assertEqual((inputs['width'], inputs['height'], inputs['length']), (704, 1280, 124))
+                self.assertEqual('first_frame' in inputs, first is not None)
+                self.assertEqual('last_frame' in inputs, last is not None)
+                self.assertEqual('1090' in graph, first is not None)
+                self.assertEqual(graph['1160']['inputs']['width'], 720)
+                self.assertEqual(graph['130']['inputs']['fps'], 24)
+                self.assertEqual(graph['122']['class_type'], 'DWD Decode')
+                self.assertEqual(graph['124'], original['124'])
+                self.assertEqual(graph['143'], original['143'])
+                self.assertEqual('audio' in graph['130']['inputs'], generate_audio)
+                if generate_audio:
+                    self.assertEqual(graph['121']['inputs']['samples'], graph['122']['inputs']['samples'])
+                else:
+                    self.assertNotIn('120', graph)
+                    self.assertNotIn('121', graph)
 
     def test_dwd_only_admission_and_replay_keep_frozen_model_and_size(self):
         configure(self.api.settings, supported=True)
@@ -64,6 +76,7 @@ class DwdTests(unittest.TestCase):
         self.assertEqual(task['estimated_seconds'], 103)
         self.assertEqual(task['warnings'][0]['reasons'], ['mp4_even_dimensions'])
         self.assertEqual(native.submit('owner', 'abc', compiler.workflow_id, request), task)
+        self.assertEqual(native.submit('owner', 'abc', compiler.workflow_id, request | {'generate_audio': True}), task)
         with native.store.transaction() as db:
             row = native.store.owned(db, 'owner', task['task_id'])
         frozen = json.loads(row['payload'])
@@ -74,8 +87,43 @@ class DwdTests(unittest.TestCase):
         with patch.object(runner, 'check_graph'):
             runner._stage(scope, row, frozen, {'first_png': ROBOT})
         receipt = read_json(scope / 'receipt.json')
-        self.assertTrue(receipt['forbid_audio'])
-        self.assertFalse(receipt['require_audio'])
+        self.assertTrue(task['generate_audio'])
+        self.assertTrue(receipt['require_audio'])
+        self.assertNotIn('forbid_audio', receipt)
+        with self.assertRaises(JobError) as error:
+            native.submit('owner', 'abc', compiler.workflow_id, request | {'generate_audio': False})
+        self.assertEqual(error.exception.code, 'request_conflict')
+        silent = native.submit('owner', 'silent', compiler.workflow_id,
+                               request | {'generate_audio': False, 'last_frame': request['first_frame']})
+        self.assertFalse(silent['generate_audio'])
+        self.assertEqual(silent['image_count'], 2)
+        self.assertEqual(silent['conditioning_pixels'], 2 * task['conditioning_pixels'])
+        with native.store.transaction() as db:
+            silent_row = native.store.owned(db, 'owner', silent['task_id'])
+        silent_scope = runner.scope(silent['task_id'])
+        with patch.object(runner, 'check_graph'):
+            runner._stage(silent_scope, silent_row, json.loads(silent_row['payload']), {'first_png': ROBOT, 'last_png': ROBOT})
+        silent_receipt = read_json(silent_scope / 'receipt.json')
+        self.assertTrue(silent_receipt['forbid_audio'])
+        self.assertFalse(silent_receipt['require_audio'])
+
+    def test_replays_legacy_silent_jobs_when_audio_is_explicitly_disabled(self):
+        native = native_queue(self.api, None, retake=False)
+        runner = native.runners[compiler.workflow_id]
+        payload, sources = runner.normalize(self.payload)
+        payload.pop('generate_audio')
+        task = str(uuid4())
+        fingerprint = request_fingerprint(compiler.workflow_id, payload, {'first_png': sha256(ROBOT).hexdigest()})
+        with native.store.transaction(immediate=True) as db:
+            native.store.insert(db, task, 'owner', 'old', fingerprint, compiler.workflow_id, 'old-version',
+                                payload | {'preparation': {'requested_resolution': '720x1280',
+                                                           'actual_resolution': '720x1280', 'warnings': [],
+                                                           'resource_policy': True}}, 8, sources)
+        replay = native.submit('owner', 'old', compiler.workflow_id, self.payload | {'generate_audio': False})
+        self.assertEqual(replay['task_id'], task)
+        with self.assertRaises(JobError) as error:
+            native.submit('owner', 'old', compiler.workflow_id, self.payload)
+        self.assertEqual(error.exception.code, 'request_conflict')
 
     def test_measured_aspect_default_and_disabled_model_keep_existing_result(self):
         self.api.settings['omni'].update(enabled=True, multiref_enabled=True)
@@ -102,7 +150,7 @@ class DwdTests(unittest.TestCase):
         native = native_queue(self.api, None, retake=False)
         for fields, expected in [
             ({'resolution': '864x486'}, 'resolution_unavailable'),
-            ({'last_frame': self.payload['first_frame']}, 'invalid_request'),
+            ({'generate_audio': 'false'}, 'invalid_request'),
             ({'reference_images': [self.payload['first_frame']]}, 'invalid_request'),
             ({'reference_audios': []}, 'invalid_request'),
             ({'steps': 8}, 'invalid_request'),
@@ -133,7 +181,10 @@ class DwdTests(unittest.TestCase):
 
                     capabilities = (await http.get('/api/v1/video/capabilities', headers=tokens['first'])).json()
                     self.assertEqual(capabilities['default_model'], 'minimax-h3-omni')
-                    self.assertEqual(capabilities['models']['minimax-h3-dwd']['output_audio'], 'silent')
+                    dwd_caps = capabilities['models']['minimax-h3-dwd']
+                    self.assertEqual(dwd_caps['output_audio'], 'generated')
+                    self.assertTrue(dwd_caps['generate_audio']['default'])
+                    self.assertEqual(set(dwd_caps['modes']), {'first_frame', 'last_frame', 'first_and_last'})
                     self.assertEqual((await http.get('/api/v1/video/capabilities')).status_code, 401)
                     async with mcp() as client:
                         denied = await client.call_tool('video_submit', self.payload | {'request_id': 'example'})
@@ -146,6 +197,7 @@ class DwdTests(unittest.TestCase):
                         dwd_args = self.payload | {'model': 'minimax-h3-dwd', 'request_id': 'dwd'}
                         dwd = await client.call_tool('video_submit', dwd_args)
                         self.assertFalse(dwd.is_error, dwd)
+                        self.assertTrue(dwd.structured_content['generate_audio'])
                         task = dwd.structured_content['task_id']
                         self.assertEqual(default.structured_content['workflow'], 'h3-omni-hybrid-v1')
                         conflict = await client.call_tool('video_submit', dwd_args | {'request_id': 'omni'})

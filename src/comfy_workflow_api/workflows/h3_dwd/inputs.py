@@ -1,22 +1,26 @@
-"""Validate first-frame inputs and sizing intent for H3 DWD."""
+"""Validate frame guides and sizing intent for H3 DWD."""
 from math import gcd
 import re
 
 from ...backend import WorkflowRejected
 from ..video.graph import parse_resolution
 from ..video.images import decode_pictures, max_source_bytes
+from .compiler import guide_fields
 
 
 def normalize(payload):
     if not isinstance(payload, dict):
         raise ValueError('Expected an H3 DWD request object')
-    accepted = {'prompt', 'first_frame', 'resolution', 'aspect_ratio'}
-    if payload.keys() - accepted or 'first_frame' not in payload:
-        raise ValueError('H3 DWD accepts one first_frame PNG. Tail frames and independent references are unsupported')
+    accepted = {'prompt', 'resolution', 'aspect_ratio', 'generate_audio', *guide_fields}
+    if payload.keys() - accepted or not payload.keys() & guide_fields.keys():
+        raise ValueError('H3 DWD accepts one or both PNG frame guides, first_frame and last_frame')
+    generate_audio = payload.get('generate_audio', True)
+    if type(generate_audio) is not bool:
+        raise ValueError('H3 DWD generate_audio must be a boolean')
     prompt = payload.get('prompt')
     if not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= 8000:
         raise ValueError('H3 DWD requires a text prompt up to 8000 characters')
-    output = {'prompt': prompt.strip()}
+    output = {'prompt': prompt.strip(), 'generate_audio': generate_audio}
     if 'resolution' in payload:
         output['resolution'] = '{}x{}'.format(*parse_resolution(payload['resolution']))
     elif 'aspect_ratio' in payload:
@@ -26,7 +30,8 @@ def normalize(payload):
         width, height = map(int, ratio.split(':'))
         divisor = gcd(width, height)
         output['aspect_ratio'] = f'{width // divisor}:{height // divisor}'
-    return output, decode_pictures({'first_png': payload['first_frame']}, max_source_bytes, max_source_bytes)
+    pictures = {role: payload[field] for field, role in guide_fields.items() if field in payload}
+    return output, decode_pictures(pictures, max_source_bytes, max_source_bytes)
 
 
 def unsupported_resolution(requested, resolutions):

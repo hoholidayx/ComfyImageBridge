@@ -8,7 +8,7 @@
 
 Windows Bridge 自 0.25.1 起，Omni 普通视频默认交付 124 帧、24 fps 的有声 MP4，包含可解码的 32 kHz 立体声 H3 生成音轨。节点显示实际尺寸、调整原因和慢速状态。Agent 可在 `node:getConfig` 查看已受理任务的回执。超过 180 秒标为慢速，600 秒是实测档位的准入估算上限。请求超出资源范围时，读取 Bridge 给出的触发项和建议尺寸。已受理任务按原执行流程完成。
 
-当前 Toonflow 适配器使用 Omni 的原生工作流 ID。Bridge 新增的 DWD 模型只支持单首帧和静音交付，由原生 ID `h3-dwd-fl2va-v1` 或 MCP 显式模型 `minimax-h3-dwd` 选择。Toonflow 现有首尾帧与独立参考图交付继续使用 Omni。
+当前 Toonflow 适配器使用 Omni 的原生工作流 ID。Bridge 的 DWD 由原生 ID `h3-dwd-fl2va-v1` 或 MCP 显式模型 `minimax-h3-dwd` 选择。DWD 可用首帧、尾帧或两帧出片，默认生成音轨，显式传 `generate_audio: false` 可取静音片。Toonflow 现有首尾帧与独立参考图交付继续使用 Omni。
 
 ## 视频 API
 

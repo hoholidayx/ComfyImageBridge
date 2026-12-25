@@ -60,16 +60,30 @@ E:\ComfyBridge\.venv\Scripts\python.exe -B -m unittest discover -s . -p "test_*.
 
 测试 Bridge 使用独立数据、回环端口和凭据。正式切换前排空图片、视频和 ComfyUI 队列，只用现有管理脚本停止和启动 Bridge。保留上一版 app 与配置作为回滚入口，并核对 ComfyUI 监听进程和旧结果。调用方约定见 [Windows 普通视频 API](../docs/native-jobs.md#windows-普通视频)。
 
-## H3 DWD 两步首帧视频
+## H3 DWD 两步帧引导视频
 
-原生工作流 `h3-dwd-fl2va-v1` 独立于 Omni。MCP 显式选 `minimax-h3-dwd`。第一期使用一张首帧 PNG，固定两步，交付 124 帧、24 fps 的静音 MP4。首尾帧、独立参考、默认生成音轨继续使用 Omni。
+原生工作流 `h3-dwd-fl2va-v1` 独立于 Omni。MCP 显式选 `minimax-h3-dwd`。传首帧 PNG、尾帧 PNG 或两帧，固定两步，交付 124 帧、24 fps，默认包含 32 kHz 立体声。需要静音时传 `generate_audio: false`。独立参考素材使用具备对应能力的 Omni。
 
 - 在同一个 ComfyUI 的 `custom_nodes` 安装 [ComfyUI-piFlow v1.4.4](https://github.com/Lakonik/ComfyUI-piFlow/tree/d36494a309254a44c175b558abc7cd0719e78082)，固定提交 `d36494a309254a44c175b558abc7cd0719e78082`。停机前排空 Bridge 和 ComfyUI 队列，从原 `Start-ComfyUI.cmd` 入口重启一次加载节点。核对 `DWD Decode`、`Load LakonLab Adapter` 和 `pi-Flow Scheduler` 的节点信息。
-- 在已有模型目录保留 `diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors`、`loras/pi_h3_1_5_2step_dwd_adapter_int8_convrot.safetensors`、`qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors` 和 `minimax_h3_video_vae_int8_convrot.safetensors`。最后一项用于首帧编码。DWD 节点直接还原视频帧，采样仍用实测的 Euler 和固定参数。
+- 在已有模型目录保留 `diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors`、`loras/pi_h3_1_5_2step_dwd_adapter_int8_convrot.safetensors`、`qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors` 和 `minimax_h3_video_vae_int8_convrot.safetensors`。视频 VAE 用于帧引导编码。DWD 节点直接还原视频帧，默认音轨由同一采样结果经 `minimax_h3_audio_vae_fp32.safetensors` 解码。采样仍用实测的 Euler 和固定参数。
 - 用回环候选 Bridge、独立数据和生产 ComfyUI 完成测试。按目标机出片实测登记 `[[h3_dwd.resource_limits]]`，每条填写 `resolution`（偶数宽高、长边最多 1280）和覆盖目标机切换冷跑的整数 `seconds`。只为通过的档位打开正式配置的 `[h3_dwd].enabled`。取片复用已有 ffprobe，可用 `[video].ffprobe_path` 指定，继续兼容 `[omni].ffprobe_path`。
 - 发布按固定 Git 提交构建，沿用正式 Bridge 的独立 Python 环境、锁文件和数据目录。排空后由 `bridge.ps1` 切换并核对两个端口、健康、带 Bearer 的能力接口和既有结果。只需要停止新增 DWD 请求时可禁用 `[h3_dwd].enabled` 后重启 Bridge。回退整个版本时恢复上一版 app 和部署配置，保留数据。
 
-### H3 DWD 实机验收
+### 0.27.0 H3 DWD 首尾帧与音轨验收
+
+在原 Windows RX 7900 XTX、ComfyUI 0.50.0 与 paired AIMDO 环境用隔离 Bridge 验收。所有视频均通过 MCP 提交、查状态和取片，核对为 124 帧、24 fps。默认有声样片逐条解码 AAC，确认 32 kHz 双声道及非零声音信号。静音样片验证 MP4 没有音频流。
+
+| 引导与音轨 | 成片尺寸 | 端到端（秒） | 专用 / 共享显存峰值（GiB） |
+| --- | --- | ---: | ---: |
+| 单首帧，默认音轨 | 486×864 | 38.42 | 23.43 / 2.91 |
+| 单尾帧，默认音轨 | 486×864 | 37.49 | 23.39 / 2.91 |
+| 首尾双帧，默认音轨 | 864×486 | 45.52 | 23.40 / 2.91 |
+| 首尾双帧，`generate_audio: false` | 486×864 | 44.49 | 23.42 / 2.98 |
+| 首尾双帧，默认音轨 | 720×1280 | 103.18 | 23.42 / 3.26 |
+
+双帧样片第 0 帧的蓝球出现在左侧，最后一帧出现在右侧。单尾帧样片在片尾符合右侧引导。三种尺寸沿用正式档位，单帧像素预算为 414,720、414,720、901,120，双帧总预算翻倍。约 480p 准入估算为 80 秒，竖屏 720p 为 105 秒。实测在已运行的正式 ComfyUI 上完成，原节点、采样参数和显存配置沿用现有部署。
+
+### 0.26.0 H3 DWD 静音实测
 
 2026-12-25 在 Windows RX 7900 XTX、ComfyUI 0.50.0 与 paired AIMDO 环境测试。原启动入口加载固定 piFlow 节点后，回环候选 Bridge 依次运行 Omni → DWD → ChatR v0.2 → DWD → Omni，再运行 DWD 冷热对照和两个约 480p 档位。窗口内只使用这一套 ComfyUI。测试通过 MCP 提交和续查，并使用原生 Bearer 下载与校验结果。ChatR 首次通过后用了实际 ComfyUI 执行 ID 重查权重和回执，随后在同一 ComfyUI 进程续跑。
 

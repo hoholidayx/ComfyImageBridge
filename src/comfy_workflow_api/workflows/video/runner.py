@@ -51,7 +51,6 @@ def write_video(scope, data):
 
 class VideoRunner:
     input_extensions = {}
-    forbid_audio = False
     output_node = '92'
 
     def __init__(self, api, config):
@@ -108,6 +107,9 @@ class VideoRunner:
             if not handed_off:
                 owner.close()
 
+    def audio_policy(self, payload, inputs):
+        return {'require_audio': self.requires_audio(inputs)}
+
     def _stage(self, scope, job, payload, inputs):
         task_id = job['task_id']
         filenames = {role: sha256(data).hexdigest() + self.input_extensions.get(role, '.png')
@@ -127,8 +129,7 @@ class VideoRunner:
             'inputs': list(filenames.values()),
             'width': context['width'],
             'height': context['height'],
-            'require_audio': self.requires_audio(inputs),
-            **({'forbid_audio': True} if self.forbid_audio else {}),
+            **self.audio_policy(payload, inputs),
             **({'frames': payload['target_frames']} if 'target_frames' in payload else {}),
         })
 

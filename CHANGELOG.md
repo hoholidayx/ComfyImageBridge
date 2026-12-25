@@ -1,5 +1,10 @@
 # 变更记录
 
+## 0.27.0 · H3 DWD 首尾帧与默认音轨
+
+- Windows DWD 支持单首帧、单尾帧和首尾双帧，沿用两步采样与 124 帧、24 fps 输出。原生 API 和 MCP 可传 `generate_audio`，省略时生成 32 kHz 立体声音轨，传 `false` 时交付无音轨 MP4。
+- 视频回执记录音频选项。同一幂等键改变选项时返回冲突。可用 `generate_audio: false` 重放 0.26.0 的静音请求。[原生视频接口](docs/native-jobs.md#windows-h3-dwd-帧引导视频)
+
 ## 0.26.0 · H3 DWD 两步首帧视频
 
 - Windows 可启用独立 `h3-dwd-fl2va-v1`，固定 piFlow 两步、124 帧、24 fps，验证静音 MP4。DWD 使用自己的实测尺寸、首帧预算和耗时估算。

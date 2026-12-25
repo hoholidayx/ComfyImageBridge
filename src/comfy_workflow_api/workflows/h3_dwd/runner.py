@@ -18,7 +18,6 @@ class DwdRunner(VideoRunner):
     model = DWD_MODEL
     input_namespace = 'comfy-bridge-dwd'
     output_namespace = output_namespace
-    forbid_audio = True
     normalize = staticmethod(normalize)
 
     def __init__(self, api):
@@ -27,14 +26,17 @@ class DwdRunner(VideoRunner):
         self.profile = ResourceProfile(config['resource_limits'])
         snapshot_hash = snapshot()[0]['snapshot_sha256']
         limits = json.dumps(self.profile.limits, sort_keys=True, separators=(',', ':'))
-        self.version = sha256(f'{self.workflow}:1:{snapshot_hash}:{limits}'.encode()).hexdigest()
+        self.version = sha256(f'{self.workflow}:2:{snapshot_hash}:{limits}'.encode()).hexdigest()
 
     def status_context(self, payload):
         width, height = parse_resolution(payload['resolution'])
-        return {'width': width, 'height': height, 'frames': frames, 'fps': fps, 'model': self.model}
+        return {'width': width, 'height': height, 'frames': frames, 'fps': fps, 'model': self.model,
+                'generate_audio': payload['generate_audio']}
 
     def capabilities(self):
-        return {'modes': {'first_frame': self.workflow}, 'output_audio': 'silent', 'frames': frames,
+        return {'modes': dict.fromkeys(('first_frame', 'last_frame', 'first_and_last'), self.workflow),
+                'output_audio': 'generated', 'generate_audio': {'default': True, 'sample_rate': 32000, 'channels': 2},
+                'frames': frames,
                 'fps': fps, 'steps': steps, **self.profile.capabilities()}
 
     def select(self, payload):
@@ -47,18 +49,27 @@ class DwdRunner(VideoRunner):
         resolution = payload['resolution']
         if resolution not in self.profile.limits:
             raise unsupported_resolution(resolution, self.profile.limits)
-        if payload['preparation']['prepared_pixels'] > self.profile.pixel_budget(resolution):
-            raise WorkflowRejected('invalid_request', 'H3 DWD first frame exceeds the profile pixel budget')
+        preparation = payload['preparation']
+        if preparation['prepared_pixels'] > self.profile.pixel_budget(resolution, preparation['image_count']):
+            raise WorkflowRejected('invalid_request', 'H3 DWD frame guides exceed the profile pixel budget')
 
     def validate_submission(self, payload, inputs):
-        validate_png(inputs['first_png'], max_side=max_image_side, max_pixels=max_image_pixels)
+        for picture in inputs.values():
+            validate_png(picture, max_side=max_image_side, max_pixels=max_image_pixels)
 
     def compile_task(self, job, payload, paths):
-        return compile_graph(job['task_id'], payload['prompt'], job['seed'], paths['first_png'], payload['resolution'])
+        return compile_graph(job['task_id'], payload['prompt'], job['seed'], paths.get('first_png'), payload['resolution'],
+                             last=paths.get('last_png'), generate_audio=payload['generate_audio'])
 
     @staticmethod
-    def requires_audio(inputs):
-        return False
+    def audio_policy(payload, inputs):
+        return {'require_audio': True} if payload['generate_audio'] else {'require_audio': False, 'forbid_audio': True}
+
+    @staticmethod
+    def legacy_payload(normalized, stored):
+        if not normalized['generate_audio'] and 'generate_audio' not in stored:
+            return {key: value for key, value in normalized.items() if key != 'generate_audio'}
+        return None
 
     def check_graph(self, graph):
         try:
