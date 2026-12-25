@@ -220,8 +220,8 @@ uv run --project . --locked --extra mcp python examples/verify_image_mcp.py \
 | `video_status` | 带原 `task_id` 续查，按 `status_detail` 显示阶段、耗时和预计剩余时间。 |
 | `video_result` | 任务 `completed` 后传 `task_id`。工具返回已校验的字节数、SHA-256 和 `download_path`。拼接 Bridge 地址，用同一 Bearer 下载 MP4 并核对摘要。 |
 
-- `model` 缺省走 `minimax-h3-omni`。Windows 的普通 8 步路线支持单首帧、单尾帧、双帧、纯参考图及部署已启用的混合参考，默认生成 32 kHz 立体声。参考图放在有序 `reference_images` 数组。`reference_images`、`reference_videos` 和 `reference_audios` 的空数组等同于省略。支持的音视频参考见部署能力。
+- 启用 `minimax-h3-omni` 时，省略 `model` 走 Omni。仅启用 DWD 的实例须显式传 `model`。Windows 的 Omni 普通 8 步路线支持单首帧、单尾帧、双帧、纯参考图及部署已启用的混合参考，默认生成 32 kHz 立体声。参考图放在有序 `reference_images` 数组。Omni 请求的 `reference_images`、`reference_videos` 和 `reference_audios` 可省略或传空数组。支持的音视频参考见部署能力。
 - 两步视频显式传 `model: "minimax-h3-dwd"`。传 `first_frame`、`last_frame` 或同时传两者，PNG 由宿主转为纯 Base64。独立参考素材使用部署已启用的 Omni 路线。
 - DWD 的 `generate_audio` 默认 `true`，仅提供图片即可收到模型生成的 32 kHz 立体声。只有需要静音 MP4 时才传 `false`。从受理或状态回执核对实际值。改开关用新请求 ID，重复提交 0.26.0 已受理的静音请求时在原 ID 上明确传 `false`。
-- 先查 `GET /api/v1/video/capabilities` 或工具的 `model` 枚举。省略 `resolution` 时可传目标 `aspect_ratio`，按已验收的约 480p 档试跑。高分辨率由调用方显式指定，格式为 `720x1280`。显式尺寸优先。
+- 从工具的 `model` 枚举核对模型，从 `GET /api/v1/video/capabilities` 核对素材能力和尺寸。省略 `resolution` 时可按目标模型的 `default_resolutions` 选 `aspect_ratio`，试跑约 480p。高分辨率由调用方显式指定，格式为 `720x1280`。显式尺寸优先。用受理或状态回执的 `actual_resolution` 查成片尺寸，`render_resolution` 和 `render_adjustment` 说明内部渲染调整。
 - `request_id` 用作原生幂等键，和返回的 `task_id` 分别保存。丢失受理回执时用原模型、原素材顺序和原参数重试，也可用 `GET /api/v1/jobs?request_key=...` 找回任务。切换模型须使用新键，否则返回 `request_conflict`。

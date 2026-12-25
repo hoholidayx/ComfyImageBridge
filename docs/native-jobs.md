@@ -32,7 +32,7 @@ Windows 两条普通视频工作流默认交付带 H3 生成音轨的 MP4。只�
 
 DWD 固定 2 步、124 帧、24 fps。原生 `input.generate_audio` 和 MCP `generate_audio` 接受布尔值。省略或传 `true` 时从同一次采样的音频 latent 解码 32 kHz 立体声音轨，取片时验证其可解码。传 `false` 时跳过音频解码并验证 MP4 没有音轨。受理与状态回执返回实际使用的 `generate_audio`。改变音频开关须使用新幂等键。重放 0.26.0 中已经受理的 DWD 静音请求时，保留原键及原参数并明确传 `false`。
 
-尺寸沿用 `GET /api/v1/video/capabilities` 公布的 DWD 实测档位。省略 `resolution` 时按 `aspect_ratio` 或第一张可用帧的画幅试跑约 480p。指定高分辨率时处理同一套档位。若请求尺寸含奇数边，只有相邻偶数尺寸已经验收才自动调整。例如 719×1280 可交付 720×1280。超出档位返回 `resolution_unavailable` 并给出可用尺寸。
+尺寸沿用 `GET /api/v1/video/capabilities` 公布的 DWD 实测档位。省略 `resolution` 时按 `aspect_ratio` 或第一张可用帧的画幅查 `default_resolutions`，试跑约 480p。等价比例先约分，例如 `18:32` 对应 `9:16`。指定高分辨率时处理同一套档位。若请求尺寸含奇数边，只有相邻偶数尺寸已经验收才自动调整。例如 719×1280 可交付 720×1280。超出档位返回 `resolution_unavailable` 并给出可用尺寸。
 
 每档对任务副本做等比缩放。单帧预算等于内部渲染宽×高，双帧使用两倍总像素预算。回执列出请求尺寸、实际尺寸、渲染尺寸、素材调整、处理像素和独立 `estimated_seconds`。内部宽高向下对齐 32px，720×1280 使用 704×1280 渲染，回执以 `render_adjustment: "h3_render_grid"` 标明原因。畸形 PNG 返回 `400 invalid_request`。超过 180 秒标记慢速，600 秒是档位准入估算上限。节点或权重缺失时任务报告 `dwd_unavailable`。[Windows 实机记录](../windows/README.md#0270-h3-dwd-首尾帧与音轨验收)
 
@@ -102,7 +102,7 @@ H3 派发后由 ComfyUI 管理执行队列，由 Bridge Monitor 提供任务温�
 
 ### 模型发现与任务标识
 
-`GET /api/v1/video/capabilities` 使用相同的原生 Bearer 凭据，返回 `default_model`、`models` 和 `disabled_models`。每个启用模型公布输入模式到工作流 ID 的映射、步数、帧率、音轨和可用尺寸。Omni 的兼容路径 `GET /api/v1/h3-omni/capabilities` 继续提供原来的资源信息。
+`GET /api/v1/video/capabilities` 使用相同的原生 Bearer 凭据，返回 `default_model`、`models` 和 `disabled_models`。每个启用模型公布输入模式到工作流 ID 的映射、步数、帧率、音轨和可用尺寸。仅启用 DWD 时 `default_model` 为 `null`，MCP 请求须显式指定模型。Omni 的兼容路径 `GET /api/v1/h3-omni/capabilities` 提供已配置的实测资源信息，无实测档位时返回 404。
 
 原生请求仍直接指定 `workflow`。MCP 的 `video_submit` 接受 `model`，按输入模式映射到工作流。两种提交入口使用同一个任务库和幂等命名空间。MCP 的 `request_id` 等于原生 HTTP 的 `Idempotency-Key`，受理后使用 Bridge 返回的 `task_id` 查状态、取片。相同身份和幂等键下切换模型或改素材返回 `request_conflict`。任务在受理时记录工作流及版本，续查、取片和派发恢复按该记录执行。[MCP 视频工具](mcp.md#视频工具)
 

@@ -17,7 +17,7 @@ description: 用 ComfyImageBridge MCP 的 ChatR Omni、原版 Qwen Image 2.1 UNI
 | 明确要用深度图控制姿态 | 部署须使用 ChatR Omni v0.2，恰好两张参考图。由调用方显式传 `model: "chatr-omni"` 和 `pose_control: true`。[姿态深度图用法](references/qwen-uni.md#姿态参考深度图) |
 | 原版 Qwen UNI | `qwen-image-2.1`。见[采样和参考图说明](references/qwen-uni.md)。 |
 | 用 MiniMax H3 生成或编辑静态图片 | 显式传 `minimax-h3-image`。见 [H3 Image 的参考图预算、2K 画布与实测速度](references/h3-image.md)。 |
-| 生成 H3 视频 | 使用配置了原生 Bearer 凭据的 HTTP MCP，调用 `video_submit`、`video_status` 和 `video_result`。默认 `minimax-h3-omni`。需要两步帧引导视频时显式传 `minimax-h3-dwd`。见 [视频工具与素材要求](https://github.com/hoholidayx/ComfyImageBridge/blob/main/docs/mcp.md#视频工具)。 |
+| 生成 H3 视频 | 使用配置了原生 Bearer 凭据的 HTTP MCP，调用 `video_submit`、`video_status` 和 `video_result`。目标实例启用 Omni 时默认使用 `minimax-h3-omni`。两步帧引导视频须显式传 `minimax-h3-dwd`。见 [视频工具与素材要求](https://github.com/hoholidayx/ComfyImageBridge/blob/main/docs/mcp.md#视频工具)。 |
 
 ## 选择档位
 
