@@ -13,9 +13,15 @@ from ...task_status.view import status_detail
 
 
 class JobError(ValueError):
-    def __init__(self, status, code, message):
+    def __init__(self, status, code, message, *, details=None):
         super().__init__(message)
         self.status, self.code = status, code
+        self.details = details
+
+
+def request_fingerprint(workflow, normalized, image_hashes):
+    signature = json.dumps([workflow, normalized, image_hashes], sort_keys=True, separators=(',', ':'))
+    return sha256(signature.encode()).hexdigest()
 
 
 class Jobs:
@@ -42,10 +48,18 @@ class Jobs:
         preparation = json.loads(row['payload']).get('preparation')
         if preparation is not None:
             item.update({key: preparation[key] for key in ('requested_resolution', 'actual_resolution', 'warnings')})
+            if preparation.get('resource_policy'):
+                item.update({key: value for key, value in preparation.items() if key != 'resource_policy'})
+                elapsed = item.get('result', {}).get('elapsed_seconds')
+                if elapsed is not None:
+                    from ...workflows.h3_omni.resources import slow_seconds
+                    item.update(elapsed_seconds=elapsed, slow=elapsed > slow_seconds)
         return item
 
-    def _replay(self, row, fingerprint):
-        if row['fingerprint'] != fingerprint:
+    def _replay(self, row, fingerprint, legacy_fingerprint):
+        legacy = (legacy_fingerprint == row['fingerprint']
+                  and not json.loads(row['payload']).get('preparation', {}).get('resource_policy'))
+        if row['fingerprint'] != fingerprint and not legacy:
             raise JobError(409, 'request_conflict', 'Idempotency key is already bound to other inputs')
         return self._public(row)
 
@@ -57,13 +71,18 @@ class Jobs:
             normalized, inputs = runner.normalize(payload)
         except ValueError as exc:
             raise JobError(400, 'invalid_request', str(exc)) from exc
-        signature = json.dumps([workflow, normalized, {key: sha256(data).hexdigest() for key, data in inputs.items()}],
-                               sort_keys=True, separators=(',', ':'))
-        fingerprint = sha256(signature.encode()).hexdigest()
+        image_hashes = {key: sha256(data).hexdigest() for key, data in inputs.items()}
+        fingerprint = request_fingerprint(workflow, normalized, image_hashes)
+        legacy_fingerprint = None
+        if getattr(runner, 'resource_profile', None) is not None:
+            from ...workflows.h3_omni.compiler import default_resolution
+            if normalized.get('resolution') == default_resolution:
+                legacy_fingerprint = request_fingerprint(workflow, {key: value for key, value in normalized.items()
+                                                                    if key != 'resolution'}, image_hashes)
         with self.store.transaction() as db:
             row = self.store.by_key(db, owner, request_key)
         if row:
-            return self._replay(row, fingerprint)
+            return self._replay(row, fingerprint, legacy_fingerprint)
 
         # Media inspection can run a subprocess. Allow other submissions and observations to use SQLite meanwhile.
         task_id = str(uuid.uuid4())
@@ -77,7 +96,7 @@ class Jobs:
                 with self.store.transaction(immediate=True) as db:
                     row = self.store.by_key(db, owner, request_key)
                     if row:
-                        return self._replay(row, fingerprint)
+                        return self._replay(row, fingerprint, legacy_fingerprint)
                     if self.store.pending_count(db) >= self.max_pending:
                         raise JobError(429, 'queue_full', 'The Bridge native task queue is full')
                     context = {'kind': 'video', 'workflow': workflow}
@@ -86,7 +105,7 @@ class Jobs:
                                       normalized, secrets.randbelow(2**31), inputs, context)
                     return self._public(self._owned(db, owner, task_id))
         except WorkflowRejected as exc:
-            raise JobError(400, exc.code, str(exc)) from exc
+            raise JobError(400, exc.code, str(exc), details=exc.details) from exc
         except JobError:
             raise
         except ValueError as exc:
@@ -95,7 +114,7 @@ class Jobs:
             with self.store.transaction() as db:
                 row = self.store.by_key(db, owner, request_key)
             if row:
-                return self._replay(row, fingerprint)
+                return self._replay(row, fingerprint, legacy_fingerprint)
             raise JobError(503, getattr(exc, 'code', 'backend_unavailable'), str(exc)) from exc
 
     def _owned(self, db, owner, task_id):
@@ -118,6 +137,11 @@ class Jobs:
                         result['environment_error'] = error
             result['status_detail'] = status_detail(db, row, 'video', self.home.parent, environment=snapshot,
                                                     environment_error=result.get('environment_error'))
+            if 'estimated_seconds' in result:
+                from ...workflows.h3_omni.resources import slow_seconds
+                elapsed = result['status_detail']['timing']['elapsed_seconds']
+                if row['state'] not in TERMINAL and elapsed is not None and elapsed > slow_seconds:
+                    result['slow'] = True
         return result
 
     def list(self, owner, limit, before, request_key):
@@ -206,6 +230,9 @@ class Jobs:
             except (OSError, RuntimeError, KeyError, TypeError):
                 self._update(task_id, 'collecting', 'output_unavailable', delay=5)
             else:
+                preparation = json.loads(row['payload']).get('preparation', {})
+                if preparation.get('resource_policy'):
+                    result['elapsed_seconds'] = round(max(0, time.time() - row['created']), 2)
                 self._update(task_id, 'completed', result=result)
         elif state == 'staged':
             self._update(task_id, 'dispatching', delay=1)

@@ -48,9 +48,10 @@ class OutputUnavailable(RuntimeError):
 class WorkflowRejected(ValueError):
     """The requested workflow or inputs are disabled by the deployment."""
 
-    def __init__(self, code, message):
+    def __init__(self, code, message, *, details=None):
         super().__init__(message)
         self.code = code
+        self.details = details
 
 
 class GenerationRuntime(Protocol):

@@ -23,9 +23,10 @@ from ...task_status.comfy import register
 from . import max_av_image_pixels, max_total_image_pixels
 from .compiler import (
     check_live, compile_graph, default_dimensions, default_resolution, dimensions_allowed,
-    max_output_side, output_namespace, parse_resolution, snapshot, workflow_id,
+    frame_count, max_output_side, output_namespace, parse_resolution, snapshot, video_only, workflow_id,
 )
 from .inputs import normalize_guides, prepare_omni_pngs, validate_omni_pngs
+from .resources import ResourceProfile, metrics
 from .video import verify_mp4
 
 input_namespace = 'comfy-bridge-omni'
@@ -70,6 +71,10 @@ class OmniRunner:
         snapshot_hash = snapshot()[0]['snapshot_sha256']
         self.version = sha256(f'{self.workflow}:{self.compiler_revision}:{snapshot_hash}'.encode('ascii')).hexdigest()
         config = api.settings['omni']
+        self.resource_profile = ResourceProfile(config['image_resource_limits']) if 'image_resource_limits' in config else None
+        if self.resource_profile is not None:
+            limits = json.dumps(self.resource_profile.limits, sort_keys=True, separators=(',', ':'))
+            self.version = sha256(f'{self.version}:windows-image-v1:{limits}'.encode()).hexdigest()
         self.output_dimensions = config.get('output_dimensions')
         self.image_profiles = {parse_resolution(item['resolution']): item['max_images']
                                for item in config.get('image_profiles', [])}
@@ -88,7 +93,7 @@ class OmniRunner:
     @staticmethod
     def status_context(payload):
         width, height = parse_resolution(payload.get('resolution', default_resolution))
-        return {'width': width, 'height': height, 'frames': payload.get('target_frames', 124), 'fps': 24}
+        return {'width': width, 'height': height, 'frames': payload.get('target_frames', frame_count), 'fps': 24}
 
     def scope(self, task_id):
         if not is_job_id(task_id):
@@ -98,12 +103,17 @@ class OmniRunner:
     def result_path(self, task_id):
         return self.scope(task_id) / 'result.mp4'
 
-    normalize = staticmethod(normalize_guides)
+    normalize_input = staticmethod(normalize_guides)
+
+    def normalize(self, payload):
+        return self.normalize_input(payload, measured=self.resource_profile is not None)
 
     def prepare_submission(self, payload, inputs):
         # Native AV and retake keep their own admission contracts and image budgets.
         if reference_extensions.keys() & inputs.keys():
             return payload, inputs
+        if self.resource_profile is not None:
+            return self.resource_profile.prepare(payload, inputs, self.image_pixel_budget)
         requested = payload.get('resolution', default_resolution)
         actual = self.image_resolution(requested, len(inputs))
         prepared, warnings = prepare_omni_pngs(inputs, self.image_pixel_budget)
@@ -156,6 +166,10 @@ class OmniRunner:
         resolution = payload.get('resolution', default_resolution)
         width, height = parse_resolution(resolution)
         preparation = payload.get('preparation', {})
+        if self.resource_profile is not None and not payload.get('has_video_reference') and not payload.get('has_audio_reference'):
+            if self.resource_profile.estimate((width, height), {key: preparation[key] for key in metrics}) is None:
+                raise WorkflowRejected('invalid_request', 'H3 Omni task exceeds this Bridge resource profile')
+            return
         if self.image_profiles and 'image_count' in preparation:
             requested = parse_resolution(preparation['requested_resolution'])
             bounds = self.image_bounds(*requested, preparation['image_count'])
@@ -169,8 +183,9 @@ class OmniRunner:
             raise WorkflowRejected('invalid_request', f'H3 Omni resolution {resolution} is not enabled on this Bridge')
 
     def compile_task(self, job, payload, paths):
-        return compile_graph(job['task_id'], payload['prompt'], job['seed'], paths.get('first_png'), paths.get('last_png'),
-                             resolution=payload.get('resolution', default_resolution))
+        graph = compile_graph(job['task_id'], payload['prompt'], job['seed'], paths.get('first_png'), paths.get('last_png'),
+                              resolution=payload.get('resolution', default_resolution))
+        return video_only(graph) if self.resource_profile is not None else graph
 
     def _require_dispatch(self):
         if self.environment is not None:

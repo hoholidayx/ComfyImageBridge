@@ -1,7 +1,7 @@
 """Normalize H3 guides and references before dispatch."""
 import base64
 from io import BytesIO
-from math import sqrt
+from math import gcd, sqrt
 import re
 
 from PIL import Image, ImageOps
@@ -62,7 +62,7 @@ def fit_png(data, original, size, byte_limit):
                 size = scaled_size(size, 0.75)
 
 
-def prepare_omni_pngs(inputs, pixel_budget):
+def prepare_omni_pngs(inputs, pixel_budget, *, explain=False):
     original = {role: png_size(data) for role, data in inputs.items()}
     sizes = {}
     for role, (width, height) in original.items():
@@ -80,13 +80,27 @@ def prepare_omni_pngs(inputs, pixel_budget):
             targets = {role: scaled_size(size, scale) for role, size in sizes.items()}
         sizes = targets
     prepared = {role: fit_png(data, original[role], sizes[role], max_png_bytes) for role, data in inputs.items()}
+    byte_limited = {role for role, (_, size) in prepared.items()
+                    if len(inputs[role]) > max_png_bytes or size not in (sizes[role], sizes[role][::-1])}
     if sum(len(data) for data, _ in prepared.values()) > max_input_bytes:
         share = max_input_bytes // len(prepared)
+        byte_limited.update(role for role, (data, _) in prepared.items() if len(data) > share)
         prepared = {role: fit_png(data, size, size, share) for role, (data, size) in prepared.items()}
     warnings = [
         {'code': 'image_resized', 'slot': role, 'from': '{}x{}'.format(*original[role]), 'to': '{}x{}'.format(*size)}
         for role, (data, size) in prepared.items() if data != inputs[role]
     ]
+    if explain:
+        for warning in warnings:
+            role = warning['slot']
+            reason = []
+            if max(original[role]) > max_working_image_side:
+                reason.append('image_long_edge')
+            if pixels > pixel_budget:
+                reason.append('prepared_pixels')
+            if role in byte_limited:
+                reason.append('encoded_bytes')
+            warning['reasons'] = reason or ['image_orientation_or_encoding']
     return {role: data for role, (data, _) in prepared.items()}, warnings
 
 
@@ -124,8 +138,11 @@ def decode_media_reference(items, format_name, max_bytes):
     return data
 
 
-def normalize_guides(payload):
-    if not isinstance(payload, dict) or 'prompt' not in payload or payload.keys() - guide_fields.keys() - {'prompt', 'resolution'}:
+def normalize_guides(payload, *, measured=False):
+    fields = {'prompt', 'resolution', *guide_fields}
+    if measured:
+        fields.add('aspect_ratio')
+    if not isinstance(payload, dict) or 'prompt' not in payload or payload.keys() - fields:
         raise ValueError('Expected prompt and one or both frame guides')
     if not isinstance(payload['prompt'], str):
         raise ValueError('Expected a text prompt')
@@ -134,7 +151,7 @@ def normalize_guides(payload):
         value.lstrip('0') != '1' for value in re.findall(r'<Picture\s+(\d+)>', prompt, re.I)
     ):
         raise ValueError('H3 Omni requires a prompt up to 8000 characters with at most <Picture 1>')
-    normalized = {'prompt': prompt, **normalize_resolution(payload)}
+    normalized = {'prompt': prompt, **output_intent(payload, measured)}
     pictures = guide_images(payload)
     if not pictures:
         raise ValueError('H3 Omni requires a first frame or a last frame')
@@ -152,8 +169,10 @@ def decode_pictures(pictures, total_bytes, image_bytes):
     return dict(zip(pictures, decoded, strict=True))
 
 
-def normalize_multiref(payload):
+def normalize_multiref(payload, *, measured=False):
     fields = {'prompt', 'resolution', 'reference_images', 'reference_videos', 'reference_audios', *guide_fields}
+    if measured:
+        fields.add('aspect_ratio')
     if not isinstance(payload, dict) or 'prompt' not in payload or payload.keys() - fields:
         raise ValueError('Expected prompt and H3 Omni reference inputs')
     prompt = payload['prompt']
@@ -168,7 +187,8 @@ def normalize_multiref(payload):
     validate_references(prompt, len(references), has_video=video is not None, has_audio=audio is not None)
     pictures = guide_images(payload)
     pictures.update((f'reference_png_{index}', image) for index, image in enumerate(references))
-    normalized = {'prompt': prompt, 'reference_count': len(references), **normalize_resolution(payload)}
+    normalized = {'prompt': prompt, 'reference_count': len(references),
+                  **output_intent(payload, measured and video is None and audio is None)}
     inputs = {}
     if video is not None:
         normalized['has_video_reference'] = True
@@ -182,3 +202,15 @@ def normalize_multiref(payload):
     else:
         inputs = decode_pictures(pictures, max_source_bytes, max_source_bytes)
     return normalized, inputs
+
+
+def output_intent(payload, measured):
+    size = normalize_resolution(payload, preserve_default=measured)
+    if 'aspect_ratio' not in payload or (measured and size):
+        return size
+    ratio = payload['aspect_ratio']
+    if not measured or not isinstance(ratio, str) or not re.fullmatch(r'[1-9][0-9]{0,3}:[1-9][0-9]{0,3}', ratio):
+        raise ValueError('H3 Omni aspect_ratio must be two positive integers, such as 16:9')
+    width, height = map(int, ratio.split(':'))
+    divisor = gcd(width, height)
+    return {'aspect_ratio': f'{width // divisor}:{height // divisor}'}

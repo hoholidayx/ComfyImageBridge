@@ -249,6 +249,55 @@ class OmniDimensionsTests(unittest.TestCase):
                                      f"{'reference_png_0' if runner is self.mixed_runner else role}.png")
         self.assert_job_error(400, 'invalid_request', 'missing-both', self.base_runner, {'prompt': '<Picture 1>'})
 
+    def test_measured_default_and_explicit_legacy_resolution_have_distinct_identity(self):
+        original = self.submit('old', self.base_runner, self.request)
+        self.api.settings['omni']['image_resource_limits'] = [
+            {'resolution': '864x486', 'prepared_pixels': 1_000_000, 'conditioning_pixels': 1_000_000, 'seconds': 172},
+        ]
+        self.open(mixed=True)
+        explicit = self.request | {'resolution': '768x448'}
+        implicit = self.request | {'aspect_ratio': '16:9'}
+        self.assertEqual(self.submit('old', self.base_runner, explicit), original)
+        current = self.submit('current', self.base_runner, implicit)
+        self.assertEqual(current['actual_resolution'], '864x486')
+        self.assertEqual(current['render_resolution'], '864x480')
+        self.assertEqual(self.submit('current', self.base_runner, implicit | {'aspect_ratio': '32:18'}), current)
+        self.assert_job_error(409, 'request_conflict', 'current', self.base_runner, explicit)
+        self.assertEqual(self.submit('explicit', self.base_runner, explicit)['actual_resolution'], '768x448')
+
+    def test_measured_budget_accepts_ordered_small_slots_and_suggests_same_aspect(self):
+        self.api.settings['omni']['image_resource_limits'] = [
+            {'resolution': '700x700', 'prepared_pixels': 2_000_000, 'conditioning_pixels': 1_100_000, 'seconds': 205},
+        ]
+        self.open(mixed=True)
+        request = self.request | {'reference_images': [solid_png(128, 128)] * 9, 'resolution': '701x701'}
+        receipt = self.submit('wide-slots', self.mixed_runner, request)
+        self.assertEqual((receipt['actual_resolution'], receipt['render_resolution']), ('700x700', '672x672'))
+        self.assertEqual(receipt['prepared_pixels'], 9 * 128**2 + 2 * 4**2)
+        self.assertEqual(receipt['conditioning_pixels'], 2 * 672**2 + 9 * 128**2)
+        self.assertEqual(len(receipt['image_sizes']), 11)
+        self.assertEqual(receipt['warnings'][0]['reasons'], ['mp4_even_dimensions'])
+        self.assertTrue(receipt['slow'])
+        with self.assertRaises(JobError) as rejected:
+            self.submit('too-large', self.mixed_runner, request | {'resolution': '800x800'})
+        self.assertIn('render_pixel_frames', rejected.exception.details['limits'])
+        suggestion = rejected.exception.details['suggested_resolution']
+        self.assertEqual(suggestion.split('x')[0], suggestion.split('x')[1])
+        smaller = self.submit('suggestion', self.mixed_runner, request | {'resolution': suggestion})
+        self.assertEqual(len(smaller['image_sizes']), 11)
+
+    def test_measured_budget_can_select_the_profile_with_more_encoding_capacity(self):
+        self.api.settings['omni']['image_resource_limits'] = [
+            {'resolution': '720x1280', 'prepared_pixels': 442_368, 'conditioning_pixels': 442_368, 'seconds': 260},
+            {'resolution': '720x1280', 'prepared_pixels': 399_360, 'conditioning_pixels': 1_315_840, 'seconds': 280},
+        ]
+        self.open(mixed=True)
+        payload = {'prompt': self.request['prompt'], 'first_frame': solid_png(832, 1472), 'resolution': '720x1280'}
+        receipt = self.submit('large-guide', self.base_runner, payload)
+        self.assertEqual(receipt['actual_resolution'], '720x1280')
+        self.assertLessEqual(receipt['prepared_pixels'], 399_360)
+        self.assertEqual(receipt['warnings'][0]['reasons'], ['prepared_pixels'])
+
     def test_reference_images_without_frame_guides(self):
         self.open(mixed=True)
         for count in (1, 3, 9):

@@ -2,7 +2,7 @@
 
 from ...backend import BackendUnavailable, WorkflowRejected
 from ...platforms import host
-from .compiler import compile_guided_graph, default_dimensions, default_resolution, parse_resolution, validate_input_path
+from .compiler import compile_guided_graph, default_dimensions, default_resolution, parse_resolution, validate_input_path, video_only
 from .inputs import normalize_multiref, validate_references
 from .reference_media import ReferenceInspectorUnavailable, verify_reference_mp4
 from .runner import OmniRunner, main
@@ -68,7 +68,7 @@ class OmniMultirefRunner(OmniRunner):
             if payload.get('resolution', default_resolution) != default_resolution:
                 raise WorkflowRejected('invalid_request', f'H3 Omni audio and video references require {default_resolution}')
 
-    normalize = staticmethod(normalize_multiref)
+    normalize_input = staticmethod(normalize_multiref)
 
     def validate_submission(self, payload, inputs):
         super().validate_submission(payload, inputs)
@@ -81,9 +81,10 @@ class OmniMultirefRunner(OmniRunner):
 
     def compile_task(self, job, payload, paths):
         references = [paths[f'reference_png_{index}'] for index in range(payload['reference_count'])]
-        return compile_graph(job['task_id'], payload['prompt'], job['seed'], paths.get('first_png'), paths.get('last_png'),
-                             references, payload.get('resolution', default_resolution),
-                             reference_video=paths.get('reference_mp4'), reference_audio=paths.get('reference_wav'))
+        graph = compile_graph(job['task_id'], payload['prompt'], job['seed'], paths.get('first_png'), paths.get('last_png'),
+                              references, payload.get('resolution', default_resolution),
+                              reference_video=paths.get('reference_mp4'), reference_audio=paths.get('reference_wav'))
+        return video_only(graph) if self.resource_profile is not None else graph
 
 
 if __name__ == '__main__':

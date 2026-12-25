@@ -32,6 +32,7 @@ Linux 部署保留完整仓库目录结构，包括配置、脚本、工作流�
 | `h3_image.max_reference_pixels` | 4194304，每张参考图的视觉、VAE 两条编码路径各自允许的最大像素数。 |
 | `h3_image.max_total_pixels` | 12582912，预算为输出画布面积加每张参考图两条编码路径的面积之和，重复参考逐张计入。[计算方法与示例](mcp.md#h3-image-参考图预算) |
 | `omni.av_references_enabled` | `false`。与 `omni.multiref_enabled` 同时开启后，H3 混合入口可接收独立 WAV 和无声 MP4，输出固定为 768×448。MP4 参考由 ComfyUI 环境已有的 PyAV 检查。[H3 音视频参考](native-jobs.md#音视频参考) |
+| `omni.image_resource_limits` | Windows 普通视频的实测放行记录。启用后省略尺寸按画幅试跑约 480p，所有显式尺寸统一校验工作图、编码和渲染像素预算。[Windows 实测配置](../windows/README.md#h3-omni-普通视频) |
 | `omni.max_total_image_pixels` | `48000000`，取 1 至 48000000 的整数。限制 H3 新任务首尾帧和参考图的像素总和。带音视频时有效上限取此值与 `8000000` 中的较小值。[H3 原生任务接口](native-jobs.md) |
 
 原生工作流与调用方凭据配置见[任务接口部署](native-jobs.md)。

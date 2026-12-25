@@ -29,6 +29,13 @@ def routes(jobs, clients, worker_ready):
     async def handle(request):
         try:
             owner = authorize(request)
+            if request.url.path == '/api/v1/h3-omni/capabilities':
+                from ...workflows.h3_omni.compiler import workflow_id
+                runner = jobs.runners.get(workflow_id)
+                profile = getattr(runner, 'resource_profile', None)
+                if profile is None:
+                    raise JobError(404, 'unknown_workflow', 'Measured H3 Omni capabilities are unavailable')
+                return JSONResponse(profile.capabilities(), headers={'Cache-Control': 'no-store'})
             task_id = request.path_params.get('task_id')
             if task_id is not None and not is_job_id(task_id):
                 raise JobError(404, 'task_not_found', 'Task was not found')
@@ -78,9 +85,13 @@ def routes(jobs, clients, worker_ready):
             headers = {'Cache-Control': 'no-store'}
             if exc.status == 401:
                 headers['WWW-Authenticate'] = 'Bearer'
-            return JSONResponse({'error': {'code': exc.code, 'message': str(exc)}}, exc.status, headers=headers)
+            error = {'code': exc.code, 'message': str(exc)}
+            if exc.details is not None:
+                error['details'] = exc.details
+            return JSONResponse({'error': error}, exc.status, headers=headers)
 
     return [
+        Route('/api/v1/h3-omni/capabilities', handle, methods=['GET']),
         Route('/api/v1/jobs', handle, methods=['POST', 'GET']),
         Route('/api/v1/jobs/{task_id}', handle, methods=['GET']),
         Route('/api/v1/jobs/{task_id}/cancel', handle, methods=['POST']),

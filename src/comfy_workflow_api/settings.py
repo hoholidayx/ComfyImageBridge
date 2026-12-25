@@ -89,6 +89,9 @@ def load_settings(root):
     for key in ('multiref_enabled', 'av_references_enabled'):
         if type(omni.setdefault(key, False)) is not bool:
             raise ValueError(f'omni.{key} must be a boolean')
+    if 'image_resource_limits' in omni and (host.requires_pci or omni['av_references_enabled']
+                                          or 'image_profiles' in omni or 'output_dimensions' in omni):
+        raise ValueError('omni.image_resource_limits applies to Windows ordinary image-guided video')
     from .workflows.h3_omni.compiler import max_output_side, parse_resolution
     image_profiles = omni.get('image_profiles', [])
     if not isinstance(image_profiles, list):

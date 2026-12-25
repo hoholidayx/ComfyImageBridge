@@ -1,5 +1,9 @@
 # 变更记录
 
+## 0.25.0 · Windows H3 Omni 普通视频
+
+- Windows 支持单首帧、单尾帧、双帧、纯参考图和混合参考。启用实测资源档位后按画幅默认约 480p，预设和自定义尺寸共用像素预算，回执记录尺寸、调整原因和慢速状态。调用方可查询同一套实测规格。[原生任务接口](docs/native-jobs.md#windows-普通视频)
+
 ## 0.24.1 · PoseStudio 预检恢复
 
 - PoseStudio 预检遇到 ComfyUI 临时连接故障时，MCP 任务会在派发等待时限内按原 ID 重试。确认缺少节点或权重时仍返回 `pose_control_unavailable`。

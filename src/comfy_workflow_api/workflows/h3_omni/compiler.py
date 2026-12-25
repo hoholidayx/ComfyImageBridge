@@ -13,6 +13,8 @@ output_namespace = 'video/comfy-bridge-omni'
 default_dimensions = (768, 448)
 default_resolution = '{}x{}'.format(*default_dimensions)
 max_output_side = 1280
+frame_count = 124
+render_grid = 32
 input_loaders = {'LoadImage': 'image', 'LoadVideo': 'file', 'LoadAudio': 'audio'}
 
 
@@ -25,11 +27,20 @@ def parse_resolution(value):
     raise ValueError('H3 Omni resolution must be a positive integer width and height, such as 768x448')
 
 
-def normalize_resolution(payload):
+def normalize_resolution(payload, *, preserve_default=False):
     if 'resolution' not in payload:
         return {}
     width, height = parse_resolution(payload['resolution'])
-    return {} if (width, height) == default_dimensions else {'resolution': f'{width}x{height}'}
+    return {} if not preserve_default and (width, height) == default_dimensions else {'resolution': f'{width}x{height}'}
+
+
+def render_size(width, height):
+    return tuple(side // render_grid * render_grid for side in (width, height))
+
+
+def video_only(graph):
+    del graph['130']['inputs']['audio'], graph['121']
+    return graph
 
 
 def dimensions_allowed(dimensions, limits):
@@ -72,7 +83,7 @@ def compile_guided_graph(task_id, prompt, seed, first, last, references=(), *, r
     inputs['prompt'] = prompt.strip()
     width, height = parse_resolution(resolution)
     # H3 guide latents are patchified on a 32-pixel grid. Fit decoded frames to the delivery size.
-    render_width, render_height = width // 32 * 32, height // 32 * 32
+    render_width, render_height = render_size(width, height)
     inputs['width'], inputs['height'] = render_width, render_height
     if (render_width, render_height) != (width, height):
         graph['1160'] = {'class_type': 'ImageScale', 'inputs': {
