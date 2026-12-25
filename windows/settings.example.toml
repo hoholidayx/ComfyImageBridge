@@ -32,7 +32,7 @@ ffprobe_path = "E:/Apps/FFmepg/bin/ffprobe.exe"
 
 [h3_dwd]
 enabled = false
-# 按目标机实测结果填写 [[h3_dwd.resource_limits]] 的 resolution 和 seconds。
+# 按目标机实测填写 [[h3_dwd.resource_limits]] 的 resolution 和 seconds，作为预设与自定义尺寸的渲染预算档位。
 # [video] 下可选 ffprobe_path。省略时沿用已有的 omni.ffprobe_path。
 
 [gateway.client_tokens]

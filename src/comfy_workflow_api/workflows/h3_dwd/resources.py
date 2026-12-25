@@ -1,76 +1,89 @@
 """Independent Windows admission profiles for DWD frame guides."""
+from math import prod
+
+from ...backend import WorkflowRejected
 from ...client import png_size
-from ...media_input import oriented_png_size
 from ..video import maximum_seconds, slow_seconds
-from ..video.graph import parse_resolution, render_size
+from ..video.graph import max_output_side, measured_size_allowed, parse_resolution, render_grid, render_size
 from ..video.images import prepare_video_pngs
-from .inputs import unsupported_resolution
-
-
-sample_sizes = {'9:16': '486x864', '16:9': '864x486', '1:1': '480x480'}
-
-
-def orientation(width, height):
-    return '16:9' if width > height else '9:16' if height > width else '1:1'
+from ..video.sizing import dimensions, even_size, output_limits, presets, sample_sizes, size_text, suggest_resolution
+from .compiler import frames
 
 
 class ResourceProfile:
     def __init__(self, limits):
         self.limits = {item['resolution']: item['seconds'] for item in limits}
+        self.seconds_by_area = {}
+        for resolution, seconds in self.limits.items():
+            area = prod(render_size(*parse_resolution(resolution)))
+            self.seconds_by_area[area] = max(self.seconds_by_area.get(area, 0), seconds)
 
-    def dimensions(self, payload, image):
-        if 'resolution' in payload:
-            requested = payload['resolution']
-            if requested in self.limits:
-                return requested, requested
-            width, height = parse_resolution(requested)
-            candidates = [(parse_resolution(size), size) for size in self.limits]
-            compatible = [(abs(w / h - width / height), w * h, size) for (w, h), size in candidates
-                          if abs(w - width) <= width % 2 and abs(h - height) <= height % 2]
-            if compatible:
-                return requested, min(compatible)[2]
-            raise unsupported_resolution(requested, self.limits)
-        ratio = payload.get('aspect_ratio')
-        if ratio is None:
-            ratio = orientation(*oriented_png_size(image))
-        size = sample_sizes.get(ratio)
-        if size not in self.limits:
-            raise unsupported_resolution(ratio, self.limits)
-        return size, size
+    def estimate(self, size):
+        if measured_size_allowed(size):
+            # DWD encodes each guide at the render size and uses a fixed frame count.
+            area = prod(render_size(*size))
+            return min((seconds for measured, seconds in self.seconds_by_area.items() if area <= measured), default=None)
+        return None
+
+    def reject(self, size):
+        exceeded = output_limits(size) or {'render_pixel_frames': {
+            'actual': self.pixel_budget(size, 1) * frames,
+            'limit': max(self.seconds_by_area) * frames,
+        }}
+        key, value = next(iter(exceeded.items()))
+        label = {'output_long_edge': '成片长边', 'output_short_edge': '成片短边',
+                 'render_pixel_frames': '渲染像素 × 帧数'}[key]
+        bound = value.get('limit', value.get('minimum'))
+        message = f"H3 DWD 超出实测范围（{label} {value['actual']:,} / {bound:,}）。"
+        alternative = suggest_resolution(size, lambda candidate: self.estimate(candidate) is not None)
+        if alternative:
+            message += f'保留画幅和全部素材可试 {alternative}。'
+        raise WorkflowRejected('resolution_unavailable', message,
+                               details={'limits': exceeded, 'suggested_resolution': alternative})
 
     def prepare(self, payload, inputs):
-        requested, actual = self.dimensions(payload, next(iter(inputs.values())))
-        width, height = render_size(*parse_resolution(actual))
+        requested = dimensions(payload, inputs)
+        actual = even_size(requested)
+        seconds = self.estimate(actual)
+        if seconds is None:
+            self.reject(actual)
+        render = render_size(*actual)
         guide_count = len(inputs)
-        budget = self.pixel_budget(actual, guide_count)
+        budget = prod(render) * guide_count
         prepared, warnings = prepare_video_pngs(inputs, budget, explain=True)
         if requested != actual:
-            warnings.insert(0, {'code': 'resolution_adjusted', 'from': requested, 'to': actual,
+            warnings.insert(0, {'code': 'resolution_adjusted', 'from': size_text(requested), 'to': size_text(actual),
                                 'reasons': ['mp4_even_dimensions']})
-        seconds = self.limits[actual]
-        prepared_pixels = sum(w * h for w, h in map(png_size, prepared.values()))
-        render = f'{width}x{height}'
+        image_sizes = {slot: png_size(data) for slot, data in prepared.items()}
         receipt = {
-            'requested_resolution': requested, 'actual_resolution': actual, 'warnings': warnings,
-            'resource_policy': True, 'image_count': guide_count, 'render_resolution': render,
-            'prepared_pixels': prepared_pixels, 'conditioning_pixels': budget,
-            'generate_audio': payload['generate_audio'],
+            'requested_resolution': size_text(requested), 'actual_resolution': size_text(actual), 'warnings': warnings,
+            'resource_policy': True, 'image_count': guide_count, 'render_resolution': size_text(render),
+            'prepared_pixels': sum(map(prod, image_sizes.values())), 'conditioning_pixels': budget,
+            'render_pixel_frames': prod(render) * frames, 'generate_audio': payload['generate_audio'],
+            'image_sizes': {slot: size_text(size) for slot, size in image_sizes.items()},
             'estimated_seconds': seconds, 'slow': seconds > slow_seconds,
         }
         if render != actual:
             receipt['render_adjustment'] = 'h3_render_grid'
-        return {**payload, 'resolution': actual, 'preparation': receipt}, prepared
+        return {**payload, 'resolution': size_text(actual), 'preparation': receipt}, prepared
 
     def capabilities(self):
-        return {'presets': list(self.limits), 'default_resolutions': {
-                    ratio: size for ratio, size in sample_sizes.items() if size in self.limits},
-                'profiles': [{'resolution': size, 'estimated_seconds': seconds,
-                              'first_frame_pixel_budget': self.pixel_budget(size, 1),
-                              'dual_frame_pixel_budget': self.pixel_budget(size, 2)}
-                             for size, seconds in self.limits.items()],
-                'slow_seconds': slow_seconds, 'max_estimated_seconds': maximum_seconds}
+        available = dict.fromkeys(size_text(size) for size in presets if self.estimate(size) is not None)
+        available.update(dict.fromkeys(self.limits))
+        profiles = []
+        for resolution, seconds in self.limits.items():
+            area = self.pixel_budget(parse_resolution(resolution), 1)
+            profiles.append({'resolution': resolution, 'estimated_seconds': seconds,
+                             'first_frame_pixel_budget': area, 'dual_frame_pixel_budget': area * 2,
+                             'render_pixel_frames': area * frames})
+        return {
+            'presets': list(available), 'profiles': profiles,
+            'default_resolutions': {ratio: size_text(size) for ratio, size in sample_sizes.items()
+                                    if size_text(size) in available},
+            'max_output_side': max_output_side, 'min_output_side': render_grid,
+            'slow_seconds': slow_seconds, 'max_estimated_seconds': maximum_seconds,
+        }
 
     @staticmethod
-    def pixel_budget(resolution, guide_count):
-        width, height = render_size(*parse_resolution(resolution))
-        return width * height * guide_count
+    def pixel_budget(size, guide_count):
+        return prod(render_size(*size)) * guide_count

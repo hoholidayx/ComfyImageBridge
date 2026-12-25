@@ -2,7 +2,6 @@
 from math import gcd
 import re
 
-from ...backend import WorkflowRejected
 from ..video.graph import parse_resolution
 from ..video.images import decode_pictures, max_source_bytes
 from .compiler import guide_fields
@@ -32,8 +31,3 @@ def normalize(payload):
         output['aspect_ratio'] = f'{width // divisor}:{height // divisor}'
     pictures = {role: payload[field] for field, role in guide_fields.items() if field in payload}
     return output, decode_pictures(pictures, max_source_bytes, max_source_bytes)
-
-
-def unsupported_resolution(requested, resolutions):
-    return WorkflowRejected('resolution_unavailable', f'H3 DWD has no measured profile for {requested}',
-                            details={'available_resolutions': list(resolutions)})

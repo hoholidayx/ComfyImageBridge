@@ -9,7 +9,7 @@ from ..video.graph import check_live, parse_resolution
 from ..video.images import max_image_pixels, max_image_side
 from ..video.runner import VideoRunner, main
 from .compiler import compile_graph, fps, frames, output_namespace, snapshot, steps, workflow_id
-from .inputs import normalize, unsupported_resolution
+from .inputs import normalize
 from .resources import ResourceProfile
 
 
@@ -47,11 +47,11 @@ class DwdRunner(VideoRunner):
         return self.profile.prepare(payload, inputs)
 
     def check_admission(self, payload):
-        resolution = payload['resolution']
-        if resolution not in self.profile.limits:
-            raise unsupported_resolution(resolution, self.profile.limits)
+        size = parse_resolution(payload['resolution'])
+        if self.profile.estimate(size) is None:
+            self.profile.reject(size)
         preparation = payload['preparation']
-        if preparation['prepared_pixels'] > self.profile.pixel_budget(resolution, preparation['image_count']):
+        if preparation['prepared_pixels'] > self.profile.pixel_budget(size, preparation['image_count']):
             raise WorkflowRejected('invalid_request', 'H3 DWD frame guides exceed the profile pixel budget')
 
     def validate_submission(self, payload, inputs):

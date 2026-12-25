@@ -11,7 +11,6 @@ workflow_id = 'h3-omni-hybrid-v1'
 output_namespace = 'video/comfy-bridge-omni'
 default_dimensions = (768, 448)
 default_resolution = '{}x{}'.format(*default_dimensions)
-max_output_side = 1280
 frame_count = 124
 
 

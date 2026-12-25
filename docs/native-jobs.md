@@ -32,9 +32,11 @@ Windows 两条普通视频工作流默认交付带 H3 生成音轨的 MP4。只�
 
 DWD 固定 2 步、124 帧、24 fps。原生 `input.generate_audio` 和 MCP `generate_audio` 接受布尔值。省略或传 `true` 时从同一次采样的音频 latent 解码 32 kHz 立体声音轨，取片时验证其可解码。传 `false` 时跳过音频解码并验证 MP4 没有音轨。受理与状态回执返回实际使用的 `generate_audio`。改变音频开关须使用新幂等键。重放 0.26.0 中已经受理的 DWD 静音请求时，保留原键及原参数并明确传 `false`。
 
-尺寸沿用 `GET /api/v1/video/capabilities` 公布的 DWD 实测档位。省略 `resolution` 时按 `aspect_ratio` 或第一张可用帧的画幅查 `default_resolutions`，试跑约 480p。等价比例先约分，例如 `18:32` 对应 `9:16`。指定高分辨率时处理同一套档位。若请求尺寸含奇数边，只有相邻偶数尺寸已经验收才自动调整。例如 719×1280 可交付 720×1280。超出档位返回 `resolution_unavailable` 并给出可用尺寸。
+自 0.28.0 起，DWD 和 Windows Omni 的输出尺寸规则一致。预设和自定义宽×高共用资源校验，边长范围为 32–1280 px，横、竖、方共用 DWD 的实测渲染预算。省略 `resolution` 时，按显式 `aspect_ratio` 或第一张可用引导帧的实际画幅试跑约 480p。`18:32` 与 `9:16` 等价，也可传 `4:3`。通过预算校验的偶数尺寸按请求交付，奇数边对齐至最近偶数。
 
-每档对任务副本做等比缩放。单帧预算等于内部渲染宽×高，双帧使用两倍总像素预算。回执列出请求尺寸、实际尺寸、渲染尺寸、素材调整、处理像素和独立 `estimated_seconds`。内部宽高向下对齐 32px，720×1280 使用 704×1280 渲染，回执以 `render_adjustment: "h3_render_grid"` 标明原因。畸形 PNG 返回 `400 invalid_request`。超过 180 秒标记慢速，600 秒是档位准入估算上限。节点或权重缺失时任务报告 `dwd_unavailable`。[Windows 实机记录](../windows/README.md#0270-h3-dwd-首尾帧与音轨验收)
+能力接口的 `profiles` 列出目标机实测记录，`presets` 和 `default_resolutions` 列出按预算可提交的常用尺寸。请求的内部渲染像素乘帧数落在某一 DWD 实测档位内时，沿用覆盖该负载的 DWD 耗时上界。超限返回 `400 resolution_unavailable`，`error.details.limits` 标明成片边长或渲染负载上限，`error.details.suggested_resolution` 在有可用尺寸时给出保留画幅和全部素材的建议。
+
+每张引导图的工作副本预算等于请求的内部渲染宽×高，双帧使用两倍总像素预算。内部宽高向下对齐 32 px，例如 720×1280 使用 704×1280 渲染。回执记录 `requested_resolution`、`actual_resolution`、`render_resolution`、`render_pixel_frames`、素材尺寸、告警及 `estimated_seconds`。内部网格调整用 `render_adjustment: "h3_render_grid"` 表示。畸形 PNG 返回 `400 invalid_request`。超过 180 秒标记慢速，600 秒是档位准入估算上限。节点或权重缺失时任务报告 `dwd_unavailable`。[Windows 实机记录](../windows/README.md#0270-h3-dwd-首尾帧与音轨验收)
 
 ### Ubuntu 普通视频
 

@@ -29,8 +29,9 @@ class SubmitArguments(BaseModel):
                                                description='One base64 MP4 where Omni AV references are enabled.')
     reference_audios: list[str] | None = Field(default=None, max_length=1,
                                                description='One base64 WAV where Omni AV references are enabled.')
-    resolution: str | None = Field(default=None, max_length=24,
-                                  description='Output width x height. Explicit dimensions take priority.')
+    resolution: str | None = Field(default=None, max_length=24, description=(
+        'Explicit output width x height, e.g. 576x1024. Measured deployments check custom sizes against the selected model’s resource limits.'
+    ))
     aspect_ratio: str | None = Field(default=None, max_length=9,
                                    description='Target ratio for the approximately 480p trial where supported, e.g. 9:16.')
     mode: Literal['recreate', 'transfer'] | None = Field(default=None, description='Only for enabled Omni retake.')

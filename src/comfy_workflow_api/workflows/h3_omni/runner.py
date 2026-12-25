@@ -5,11 +5,12 @@ from math import log
 import os
 
 from ...backend import WorkflowRejected
+from ..video.graph import max_output_side
 from ..video.runner import VideoRunner, main as run_worker
 from . import max_av_image_pixels, max_total_image_pixels
 from .compiler import (
     check_live, compile_graph, default_dimensions, default_resolution, dimensions_allowed,
-    frame_count, max_output_side, output_namespace, parse_resolution, snapshot, workflow_id,
+    frame_count, output_namespace, parse_resolution, snapshot, workflow_id,
 )
 from .inputs import normalize_guides, prepare_omni_pngs, validate_omni_pngs
 from .resources import ResourceProfile, metrics

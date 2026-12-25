@@ -6,7 +6,7 @@ from importlib.resources import files
 import json
 
 from ...storage import is_job_id
-from ..video.graph import parse_resolution, render_grid, render_size, validate_input_path
+from ..video.graph import measured_size_allowed, parse_resolution, render_size, validate_input_path
 
 
 workflow_id = 'h3-dwd-fl2va-v1'
@@ -15,7 +15,6 @@ frames = 124
 fps = 24
 steps = 2
 guide_fields = {'first_frame': 'first_png', 'last_frame': 'last_png'}
-max_output_side = 1280
 
 
 @cache
@@ -32,10 +31,6 @@ def snapshot():
     return deepcopy(_snapshot())
 
 
-def dimensions_allowed(width, height):
-    return min(width, height) >= render_grid and max(width, height) <= max_output_side and width % 2 == height % 2 == 0
-
-
 def compile_graph(task_id, prompt, seed, first, resolution, *, last=None, generate_audio=True):
     if not is_job_id(task_id) or not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= 8000:
         raise ValueError('Invalid H3 DWD task ID or prompt')
@@ -44,7 +39,7 @@ def compile_graph(task_id, prompt, seed, first, resolution, *, last=None, genera
     if first is None and last is None:
         raise ValueError('H3 DWD requires a first frame or a last frame')
     width, height = parse_resolution(resolution)
-    if not dimensions_allowed(width, height):
+    if not measured_size_allowed((width, height)):
         raise ValueError('H3 DWD requires even output dimensions from 32 to 1280 pixels')
     render_width, render_height = render_size(width, height)
     _, graph = snapshot()

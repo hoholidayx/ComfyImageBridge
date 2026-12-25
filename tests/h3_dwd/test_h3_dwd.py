@@ -151,7 +151,7 @@ class DwdTests(unittest.TestCase):
     def test_dwd_rejects_sizes_and_material_outside_verified_profiles(self):
         native = native_queue(self.api, None, retake=False)
         for fields, expected in [
-            ({'resolution': '864x486'}, 'resolution_unavailable'),
+            ({'resolution': '1024x1024'}, 'resolution_unavailable'),
             ({'generate_audio': 'false'}, 'invalid_request'),
             ({'reference_images': [self.payload['first_frame']]}, 'invalid_request'),
             ({'reference_audios': []}, 'invalid_request'),
@@ -163,6 +163,47 @@ class DwdTests(unittest.TestCase):
         self.assertIsNone(native.pending())
         with self.assertRaisesRegex(ValueError, 'Windows only'):
             configure(self.api.settings, supported=False)
+
+    def test_custom_sizes_and_trials_use_the_measured_dwd_budget(self):
+        self.api.settings['h3_dwd']['resource_limits'].append({'resolution': '864x486', 'seconds': 41})
+        native = native_queue(self.api, None, retake=False)
+        caps = native.video_models.capabilities()['models']['minimax-h3-dwd']
+        self.assertEqual(caps['default_resolutions'], {'16:9': '864x486', '9:16': '486x864', '1:1': '480x480'})
+        self.assertIn('1280x720', caps['presets'])
+        self.assertNotIn('700x700', [profile['resolution'] for profile in caps['profiles']])
+        request = {key: value for key, value in self.payload.items() if key != 'resolution'}
+        for fields, actual, render, seconds in [
+            ({'resolution': '576x1024'}, '576x1024', '576x1024', 103),
+            ({'resolution': '1280x720'}, '1280x720', '1280x704', 103),
+            ({'resolution': '701x701'}, '700x700', '672x672', 103),
+            ({'aspect_ratio': '4:3'}, '640x480', '640x480', 41),
+            ({'aspect_ratio': '1:1'}, '480x480', '480x480', 41),
+        ]:
+            with self.subTest(fields=fields):
+                task = native.submit('owner', actual, compiler.workflow_id, request | fields)
+                self.assertEqual((task['actual_resolution'], task['render_resolution'], task['estimated_seconds']),
+                                 (actual, render, seconds))
+                self.assertEqual(task['render_pixel_frames'], task['conditioning_pixels'] * compiler.frames)
+                graph = compiler.compile_graph(task['task_id'], request['prompt'], 8, 'frozen/first.png', actual)
+                for node, size in (('136', render), ('1160', actual)):
+                    inputs = graph[node]['inputs']
+                    self.assertEqual((inputs['width'], inputs['height']), tuple(map(int, size.split('x'))))
+
+    def test_over_budget_reports_the_limit_and_a_submittable_same_shape_size(self):
+        native = native_queue(self.api, None, retake=False)
+        request = self.payload | {'last_frame': self.payload['first_frame']}
+        for resolution, metric in (('1024x1024', 'render_pixel_frames'), ('1300x730', 'output_long_edge')):
+            with self.subTest(resolution=resolution):
+                with self.assertRaises(JobError) as error:
+                    native.submit('owner', resolution, compiler.workflow_id, request | {'resolution': resolution})
+                self.assertEqual(error.exception.code, 'resolution_unavailable')
+                self.assertIn(metric, error.exception.details['limits'])
+                suggestion = error.exception.details['suggested_resolution']
+                task = native.submit('owner', 'smaller-' + resolution, compiler.workflow_id, request | {'resolution': suggestion})
+                self.assertEqual(task['actual_resolution'], suggestion)
+                width, height = map(int, suggestion.split('x'))
+                self.assertEqual(width == height, resolution == '1024x1024')
+                self.assertEqual(set(task['image_sizes']), {'first_png', 'last_png'})
 
     def test_dwd_only_work_is_visible_ahead_of_an_image_task(self):
         self.api.settings.update(image_jobs={'max_pending_tasks': 8}, retention={'max_tasks': 8}, poll_interval=1)
@@ -222,16 +263,18 @@ class DwdTests(unittest.TestCase):
                             'model': 'minimax-h3-dwd', 'request_id': 'bad',
                         })
                         self.assertEqual(invalid_mcp.structured_content['error_code'], 'invalid_request')
-                        dwd_args = self.payload | {'model': 'minimax-h3-dwd', 'request_id': 'dwd'}
+                        custom = self.payload | {'resolution': '576x1024'}
+                        dwd_args = custom | {'model': 'minimax-h3-dwd', 'request_id': 'dwd'}
                         dwd = await client.call_tool('video_submit', dwd_args)
                         self.assertFalse(dwd.is_error, dwd)
                         self.assertTrue(dwd.structured_content['generate_audio'])
+                        self.assertEqual(dwd.structured_content['actual_resolution'], '576x1024')
                         task = dwd.structured_content['task_id']
                         self.assertEqual(default.structured_content['workflow'], 'h3-omni-hybrid-v1')
                         conflict = await client.call_tool('video_submit', dwd_args | {'request_id': 'omni'})
                         self.assertEqual(conflict.structured_content['error_code'], 'request_conflict')
                         replay = await http.post('/api/v1/jobs', headers=tokens['first'] | {'Idempotency-Key': 'dwd'},
-                                                 json={'workflow': compiler.workflow_id, 'input': self.payload})
+                                                 json={'workflow': compiler.workflow_id, 'input': custom})
                         self.assertEqual(replay.json()['task_id'], task)
                         path = native.runners[compiler.workflow_id].result_path(task)
                         path.parent.mkdir()

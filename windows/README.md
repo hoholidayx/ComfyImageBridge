@@ -66,8 +66,20 @@ E:\ComfyBridge\.venv\Scripts\python.exe -B -m unittest discover -s . -p "test_*.
 
 - 在同一个 ComfyUI 的 `custom_nodes` 安装 [ComfyUI-piFlow v1.4.4](https://github.com/Lakonik/ComfyUI-piFlow/tree/d36494a309254a44c175b558abc7cd0719e78082)，固定提交 `d36494a309254a44c175b558abc7cd0719e78082`。停机前排空 Bridge 和 ComfyUI 队列，从原 `Start-ComfyUI.cmd` 入口重启一次加载节点。核对 `DWD Decode`、`Load LakonLab Adapter` 和 `pi-Flow Scheduler` 的节点信息。
 - 在已有模型目录保留 `diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors`、`loras/pi_h3_1_5_2step_dwd_adapter_int8_convrot.safetensors`、`qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors` 和 `minimax_h3_video_vae_int8_convrot.safetensors`。视频 VAE 用于帧引导编码。DWD 节点直接还原视频帧，默认音轨由同一采样结果经 `minimax_h3_audio_vae_fp32.safetensors` 解码。采样仍用实测的 Euler 和固定参数。
-- 用回环候选 Bridge、独立数据和生产 ComfyUI 完成测试。按目标机出片实测登记 `[[h3_dwd.resource_limits]]`，每条填写 `resolution`（偶数宽高、长边最多 1280）和覆盖目标机切换冷跑的整数 `seconds`。只为通过的档位打开正式配置的 `[h3_dwd].enabled`。取片复用已有 ffprobe，可用 `[video].ffprobe_path` 指定，继续兼容 `[omni].ffprobe_path`。
+- 用回环候选 Bridge、独立数据和生产 ComfyUI 完成测试。按目标机出片实测登记 `[[h3_dwd.resource_limits]]`，每条填写 `resolution`（偶数宽高、长边最多 1280）和覆盖目标机切换冷跑的整数 `seconds`。从 0.28.0 起，这些记录作为所有画幅和尺寸的渲染预算档位，配置格式沿用原值。仅为通过实测的目标机打开 `[h3_dwd].enabled`。取片复用已有 ffprobe，可用 `[video].ffprobe_path` 指定，继续兼容 `[omni].ffprobe_path`。
 - 发布按固定 Git 提交构建，沿用正式 Bridge 的独立 Python 环境、锁文件和数据目录。排空后由 `bridge.ps1` 切换并核对两个端口、健康、带 Bearer 的能力接口和既有结果。只需要停止新增 DWD 请求时可禁用 `[h3_dwd].enabled` 后重启 Bridge。回退整个版本时恢复上一版 app 和部署配置，保留数据。
+
+### 0.28.0 H3 DWD 自定义尺寸验收
+
+2026-12-25 在 Windows RX 7900 XTX、ComfyUI 0.50.0 和 paired AIMDO 环境使用回环候选 Bridge，通过 MCP 从空队列逐条提交合成图形首尾两帧。配置沿用 864×486、486×864、720×1280 的 80、80、105 秒实测档。三条成片均完整解码，交付 124 帧、24 fps，默认 AAC 音轨为 32 kHz 立体声且有非零信号。表中耗时从受理到可取片，显存按 WDDM 计数器采样。
+
+| 请求与成片尺寸 | 内部渲染尺寸 | 处理后素材像素 | 可取片（秒） | 专用 / 共享显存峰值（GiB） |
+| --- | --- | ---: | ---: | ---: |
+| 576×1024 | 576×1024 | 1,179,648 | 64.56 | 23.40 / 2.51 |
+| 700×700 | 672×672 | 903,168 | 48.58 | 23.40 / 2.48 |
+| 1280×720 | 1280×704 | 1,798,830 | 104.46 | 23.42 / 3.29 |
+
+`1024×1024` 在提交前触发 `render_pixel_frames` 上限，返回 `resolution_unavailable` 和同画幅建议 `958×958`。三条已测尺寸沿用现有档位给出的 105 秒估算。
 
 ### 0.27.0 H3 DWD 首尾帧与音轨验收
 

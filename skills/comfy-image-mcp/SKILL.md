@@ -54,5 +54,5 @@ description: 用 ComfyImageBridge MCP 的 ChatR Omni、原版 Qwen Image 2.1 UNI
 ## H3 视频
 
 - 从 `GET /api/v1/video/capabilities` 确认目标实例启用的模型、尺寸与素材。Windows 的 Omni 普通视频默认有声，支持首尾帧与独立参考。DWD 固定两步，接受首帧 PNG、尾帧 PNG 或两帧。显式选 DWD 时，省略 `generate_audio` 或传 `true` 会生成 32 kHz 立体声音轨。需要静音 MP4 时传 `false`。独立参考素材使用支持该输入的 Omni 路线。
-- Omni 的三个参考数组可省略或传 `[]`。用户未指定输出尺寸时，从目标实例公布的 `default_resolutions` 中选约 480p 样片。明确要求升格时才传更高的 `resolution`。依据回执说明实际交付尺寸、内部渲染调整和慢速状态。
+- Omni 的三个参考数组可省略或传 `[]`。用户未指定输出尺寸时，按目标画幅试跑约 480p。明确指定宽高时，启用实测预算的 Omni 和 0.28.0 起的 DWD 均可传自定义 `resolution`。预设与自定义尺寸由所选模型的实测预算放行。超限时读 Bridge 的尺寸建议，按回执说明成片尺寸、内部渲染调整和慢速状态。
 - 宿主为提交生成稳定的 `request_id`，从回执保存 `task_id`。按原样重试提交。改模型或音频开关时用新请求 ID。任务 `completed` 后调用 `video_result`，用连接中的同一 Bearer 凭据从 `download_path` 下载并校验 MP4。

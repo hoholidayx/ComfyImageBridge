@@ -5,6 +5,7 @@ from urllib.parse import quote
 
 
 render_grid = 32
+max_output_side = 1280
 input_loaders = {'LoadImage': 'image', 'LoadVideo': 'file', 'LoadAudio': 'audio'}
 weight_choices = {'UNETLoader': {'unet_name'}, 'VAELoader': {'vae_name'}, 'CLIPLoader': {'clip_name'},
                   'Load LakonLab Adapter': {'adapter_name'}}
@@ -21,6 +22,10 @@ def parse_resolution(value):
 
 def render_size(width, height):
     return tuple(side // render_grid * render_grid for side in (width, height))
+
+
+def measured_size_allowed(size):
+    return render_grid <= min(size) and max(size) <= max_output_side and all(side % 2 == 0 for side in size)
 
 
 def validate_input_path(name, suffix):
