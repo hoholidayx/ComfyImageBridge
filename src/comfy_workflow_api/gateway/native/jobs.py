@@ -10,6 +10,7 @@ from ...backend import BackendUnavailable, ExternalGpuBusy, ThermalPaused, Workf
 from .store import NativeJobStore
 from ...task_status import TERMINAL
 from ...task_status.view import status_detail
+from ...workflows.video import RUN_DIRECTORY, slow_seconds
 
 
 class JobError(ValueError):
@@ -26,11 +27,12 @@ def request_fingerprint(workflow, normalized, image_hashes):
 
 class Jobs:
     def __init__(self, data, runners, max_pending, *, environment=None, environment_timeout=None,
-                 thermal_timeout=None, accepting=nullcontext):
+                 thermal_timeout=None, accepting=nullcontext, video_models=None):
         self.home = data / 'gateway'
         self.home.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.slot = self.home / 'gpu.lock'
         self.runners = {runner.workflow: runner for runner in runners}
+        self.video_models = video_models
         self.max_pending = max_pending
         self.environment = environment
         self.accepting = accepting
@@ -52,7 +54,6 @@ class Jobs:
                 item.update({key: value for key, value in preparation.items() if key != 'resource_policy'})
                 elapsed = item.get('result', {}).get('elapsed_seconds')
                 if elapsed is not None:
-                    from ...workflows.h3_omni.resources import slow_seconds
                     item.update(elapsed_seconds=elapsed, slow=elapsed > slow_seconds)
         return item
 
@@ -67,6 +68,10 @@ class Jobs:
         if workflow not in self.runners:
             raise JobError(400, 'unknown_workflow', 'Workflow is not enabled')
         runner = self.runners[workflow]
+        with self.store.transaction() as db:
+            row = self.store.by_key(db, owner, request_key)
+        if row and row['workflow'] != workflow:
+            raise JobError(409, 'request_conflict', 'Idempotency key is already bound to another workflow')
         try:
             normalized, inputs = runner.normalize(payload)
         except ValueError as exc:
@@ -74,13 +79,11 @@ class Jobs:
         image_hashes = {key: sha256(data).hexdigest() for key, data in inputs.items()}
         fingerprint = request_fingerprint(workflow, normalized, image_hashes)
         legacy_fingerprint = None
-        if getattr(runner, 'resource_profile', None) is not None:
-            from ...workflows.h3_omni.compiler import default_resolution
-            if normalized.get('resolution') == default_resolution:
-                legacy_fingerprint = request_fingerprint(workflow, {key: value for key, value in normalized.items()
-                                                                    if key != 'resolution'}, image_hashes)
-        with self.store.transaction() as db:
-            row = self.store.by_key(db, owner, request_key)
+        legacy_payload = getattr(runner, 'legacy_payload', None)
+        if legacy_payload is not None:
+            original = legacy_payload(normalized)
+            if original is not None:
+                legacy_fingerprint = request_fingerprint(workflow, original, image_hashes)
         if row:
             return self._replay(row, fingerprint, legacy_fingerprint)
 
@@ -138,7 +141,6 @@ class Jobs:
             result['status_detail'] = status_detail(db, row, 'video', self.home.parent, environment=snapshot,
                                                     environment_error=result.get('environment_error'))
             if 'estimated_seconds' in result:
-                from ...workflows.h3_omni.resources import slow_seconds
                 elapsed = result['status_detail']['timing']['elapsed_seconds']
                 if row['state'] not in TERMINAL and elapsed is not None and elapsed > slow_seconds:
                     result['slow'] = True
@@ -166,7 +168,9 @@ class Jobs:
             row = self._owned(db, owner, task_id)
             if row['state'] != 'completed':
                 raise JobError(409, 'result_not_ready', 'The task result is not ready')
-            path = self.runners[row['workflow']].result_path(task_id)
+            runner = self.runners.get(row['workflow'])
+            path = (runner.result_path(task_id) if runner is not None
+                    else self.home.parent / RUN_DIRECTORY / task_id / 'result.mp4')
             metadata = json.loads(row['result'])
         if path.is_symlink() or not path.is_file():
             raise JobError(409, 'result_unavailable', 'The verified result is unavailable')
@@ -207,6 +211,8 @@ class Jobs:
             runner.start(row, payload, inputs, slot)
         except ExternalGpuBusy as exc:
             self._update(task_id, 'failed', exc.code)
+        except WorkflowRejected as exc:
+            self._update(task_id, 'failed', exc.code if exc.code != 'unknown_workflow' else 'workflow_unavailable')
         except BackendUnavailable as exc:
             self._wait_for_backend(row, getattr(exc, 'code', 'backend_unavailable'))
         except (OSError, ValueError, RuntimeError, KeyError, TypeError):
@@ -215,7 +221,10 @@ class Jobs:
     def _observe(self, row):
         task_id = row['task_id']
         try:
-            runner = self.runners[row['workflow']]
+            runner = self.runners.get(row['workflow'])
+            if runner is None:
+                self._update(task_id, 'unknown', 'workflow_unavailable', delay=5)
+                return
             receipt = runner.status(task_id)
             state = receipt['state']
         except (OSError, RuntimeError, ValueError, KeyError, TypeError):

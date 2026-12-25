@@ -30,6 +30,11 @@ av_references_enabled = false
 ffprobe_path = "E:/Apps/FFmepg/bin/ffprobe.exe"
 # 启用普通混合参考前，按 Windows 部署文档登记本机实测的 [[omni.image_resource_limits]]。
 
+[h3_dwd]
+enabled = false
+# 按目标机实测结果填写 [[h3_dwd.resource_limits]] 的 resolution 和 seconds。
+# [video] 下可选 ffprobe_path。省略时沿用已有的 omni.ffprobe_path。
+
 [gateway.client_tokens]
 local = "E:/ComfyBridge/secrets/local.token"
 

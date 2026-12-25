@@ -7,13 +7,13 @@ from PIL import Image
 from ...backend import WorkflowRejected
 from ...client import png_size
 from . import max_total_image_pixels
-from .compiler import frame_count, max_output_side, parse_resolution, render_grid, render_size
+from ..video import maximum_seconds, slow_seconds
+from ..video.graph import parse_resolution, render_grid, render_size
+from .compiler import frame_count, max_output_side
 from .inputs import max_references, prepare_omni_pngs
 
 
 sample_short_edge = 480
-slow_seconds = 180
-maximum_seconds = 600
 sample_sizes = {'16:9': (864, 486), '9:16': (486, 864), '1:1': (480, 480)}
 presets = (*sample_sizes.values(), (1024, 576), (576, 1024), (700, 700), (1280, 720), (720, 1280))
 guide_slots = ('first_png', 'last_png')

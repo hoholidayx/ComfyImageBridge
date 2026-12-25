@@ -1,12 +1,13 @@
 # ComfyBridge 原生任务接口
 
-原生服务和 `/mcp` 共用 Bridge 监听端口。H3 Omni 的工作流共用原生任务队列与执行守护。调用前核对目标实例的工作流开关和已放行尺寸。Qwen UNI 生图见 [MCP 接入](mcp.md)。
+原生服务和 `/mcp` 共用 Bridge 监听端口。H3 Omni 和 H3 DWD 共用原生任务队列、GPU 派发和结果验证。调用前核对目标实例的工作流开关和已放行尺寸。Qwen UNI 生图见 [MCP 接入](mcp.md)。
 
 | 工作流 | 输入 |
 | --- | --- |
 | `h3-omni-hybrid-v1` | 首帧、尾帧或两帧。提供的帧兼作 `<Picture 1>`，两帧齐全时由首帧承担。 |
 | `h3-omni-multiref-hybrid-v1` | 1–9 张有序参考图，首帧和尾帧可选。启用音视频时，参考图或参考视频至少有一种。 |
 | `h3-omni-retake-v1` | 一张主体或中间参考图、一段完整选区视频、可选 WAV。通过独立的已验收档位启用。 |
+| `h3-dwd-fl2va-v1` | Windows 单首帧 PNG，2 步，124 帧、24 fps，静音 MP4。独立启用。 |
 
 前两个工作流输出 124 帧、24 fps 的 MP4。通过 `input.resolution` 指定正整数宽高，例如 `576x1024`，分隔符可用 `x`、`X` 或 `×`。
 
@@ -24,6 +25,14 @@ Windows 两条普通视频工作流默认交付带 H3 生成音轨的 MP4。只�
 使用同一 Bearer 凭据调用 `GET /api/v1/h3-omni/capabilities`，读取预设、默认尺寸、实测资源档位及时间阈值。超过 180 秒标为慢速，600 秒是实测档位的准入估算上限。已受理任务按原执行流程完成。回执额外返回 `render_resolution`、`image_sizes`、`prepared_pixels`、`conditioning_pixels`、`render_pixel_frames`、`estimated_seconds` 和 `slow`。尺寸或编码调整在 `warnings[].reasons` 标明。完成状态以实际受理到可取片的耗时标记慢速。
 
 超限返回 `400 invalid_request`，`error.details.limits` 列出触发项和相应实测边界。存在保留同画幅与全部素材的可用尺寸时，`error.details.suggested_resolution` 给出该尺寸。更改请求尺寸后用新的幂等键提交。Windows 的安装和实测记录见 [Windows 部署](../windows/README.md)。
+
+### Windows H3 DWD 首帧视频
+
+显式选择 `minimax-h3-dwd` 或原生工作流 `h3-dwd-fl2va-v1`。提交 `prompt` 和一张纯 Base64 PNG `first_frame`，可指定 `resolution` 或 `aspect_ratio`。尾帧及独立图片、音频和视频参考会被拒绝。需要多素材或默认生成音轨时用 `minimax-h3-omni`。
+
+DWD 固定 2 步、124 帧、24 fps，输出 MP4 不含音轨。尺寸仅开放 `GET /api/v1/video/capabilities` 中 DWD 自己的实测档位。省略尺寸时按目标或首帧画幅试跑公布的约 480p 档。只在显式指定更高尺寸时提交升格任务。传入奇数尺寸时，只有相邻偶数尺寸已验收才自动调整。例如 719×1280 可交付 720×1280。超出档位返回 `resolution_unavailable` 并给出可用尺寸。
+
+每档对任务副本的首帧等比缩放。像素预算等于内部渲染宽×高。回执列出请求尺寸、实际尺寸、渲染尺寸、素材调整、处理像素和独立 `estimated_seconds`。内部宽高向下对齐 32px，例如 720×1280 使用 704×1280 渲染，最后交付 720×1280。DWD 的测量档位独立于 Omni 的多参考预算。超过 180 秒标记慢速，600 秒为档位准入估算上限。节点或权重缺失时任务报告 `dwd_unavailable`。[目标机实测](../windows/README.md#h3-dwd-实机验收)
 
 ### Ubuntu 普通视频
 
@@ -89,6 +98,12 @@ H3 派发后由 ComfyUI 管理执行队列，由 Bridge Monitor 提供任务温�
 
 混合参考的首尾帧占引导槽。迁移原工作流时，如需继续用 `<Picture 1>` 引用首帧，将首帧放入 `reference_images` 的第一项。同一 PNG 用在多个槽时只上传一次。
 
+### 模型发现与任务标识
+
+`GET /api/v1/video/capabilities` 使用相同的原生 Bearer 凭据，返回 `default_model`、`models` 和 `disabled_models`。每个启用模型公布输入模式到工作流 ID 的映射、步数、帧率、音轨和可用尺寸。Omni 的兼容路径 `GET /api/v1/h3-omni/capabilities` 继续提供原来的资源信息。
+
+原生请求仍直接指定 `workflow`。MCP 的 `video_submit` 接受 `model`，按输入模式映射到工作流。两种提交入口使用同一个任务库和幂等命名空间。MCP 的 `request_id` 等于原生 HTTP 的 `Idempotency-Key`，受理后使用 Bridge 返回的 `task_id` 查状态、取片。相同身份和幂等键下切换模型或改素材返回 `request_conflict`。任务在受理时记录工作流及版本，续查、取片和派发恢复按该记录执行。[MCP 视频工具](mcp.md#视频工具)
+
 ### 音视频参考
 
 沿用混合参考工作流。在 `input` 中加入 `reference_videos`、`reference_audios` 中的一项或两项。两者均为 Base64 文件字符串数组，空数组等同省略。参考图和参考视频至少提供一种，首尾帧可选，输出使用默认 768×448。
@@ -149,7 +164,7 @@ Bridge 将参考视频末帧复制到下一个 H3 帧格，在交付片尾放置
 
 | 接口 | 响应 |
 | --- | --- |
-| `POST /api/v1/jobs` | 持久接单后返回 HTTP 202 和 `task_id`、`state`。同一调用方和幂等键的规范化输入相同时返回原任务。显式默认尺寸与省略尺寸等价。已占用的键遇到输入变化（如改变参考图顺序）返回 409。等待和运行任务达到配置上限时返回 429。 |
+| `POST /api/v1/jobs` | 持久接单后返回 HTTP 202 和 `task_id`、`state`。同一调用方和幂等键的规范化输入相同时返回原任务。改变工作流、素材顺序或尺寸意图时请使用新幂等键，冲突返回 409。等待和运行任务达到配置上限时返回 429。 |
 | `GET /api/v1/jobs` | 返回 `items` 和 `next_cursor`。支持 `limit`、`cursor`，或按精确的 `request_key` 找回丢失受理响应的任务。 |
 | `GET /api/v1/jobs/{id}` | 返回已持久化状态和 `status_detail`。状态包括 `queued`、`dispatching`、`submitted`、`running`、`collecting`、`completed`、`failed`、`cancelled`、`unknown`。 |
 | `POST /api/v1/jobs/{id}/cancel` | 取消等待派发的任务，保留任务记录。已进入派发返回 409。 |

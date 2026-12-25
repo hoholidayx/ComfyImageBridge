@@ -57,7 +57,8 @@ def create_app(jobs, *, host, port, run_worker=None, shared_worker=None, native_
     # Standalone embedded image runners do not own the detached CPU lane.
     # Never acknowledge a fresh speech task on the strength of an image thread alone.
     mcp_app = create_mcp_app(jobs, name=SERVICE, worker_ready=worker_ready, hosts=hosts, origins=origins,
-                             tts=tts, tts_ready=getattr(shared_worker, 'tts_ready', lambda: False))
+                             tts=tts, tts_ready=getattr(shared_worker, 'tts_ready', lambda: False),
+                             native=native_jobs, clients=clients)
 
     @asynccontextmanager
     async def lifespan(_application):

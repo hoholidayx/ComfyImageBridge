@@ -1,0 +1,43 @@
+"""Expose the enabled ordinary H3 Omni workflows under one model alias."""
+from ...backend import WorkflowRejected
+from ..video import OMNI_MODEL
+from .compiler import default_resolution, frame_count
+
+
+class OmniModel:
+    model = OMNI_MODEL
+
+    def __init__(self, guided, multiref, retake):
+        self.guided = guided
+        self.multiref = multiref if multiref is not None and multiref.enabled else None
+        self.retake = retake if retake is not None and retake.profiles else None
+
+    def select(self, payload):
+        if 'mode' in payload or 'target_frames' in payload:
+            if self.retake is None:
+                raise WorkflowRejected('input_mode_unavailable', 'H3 Omni retake is disabled on this Bridge')
+            return self.retake.workflow
+        reference_fields = ('reference_images', 'reference_videos', 'reference_audios')
+        if any(key in payload for key in reference_fields):
+            if self.multiref is None:
+                raise WorkflowRejected('input_mode_unavailable', 'H3 Omni independent reference inputs are disabled')
+            return self.multiref.workflow
+        return self.guided.workflow
+
+    def capabilities(self):
+        modes = dict.fromkeys(('first_frame', 'last_frame', 'first_and_last'), self.guided.workflow)
+        if self.multiref:
+            modes.update(references=self.multiref.workflow, mixed=self.multiref.workflow)
+        if self.retake:
+            modes['retake'] = self.retake.workflow
+        profile = self.guided.resource_profile
+        audio = 'generated' if self.guided.requires_audio({}) else 'generated_when_available'
+        result = {'modes': modes, 'frames': frame_count, 'fps': 24, 'steps': 8, 'output_audio': audio,
+                  'reference_audio_video': bool(self.multiref and self.multiref.av_references_enabled)}
+        if profile is not None:
+            result.update(profile.capabilities())
+        else:
+            result.update(default_resolution=default_resolution,
+                          presets=sorted('{}x{}'.format(*size) for size in self.guided.image_capacities),
+                          output_dimensions=self.guided.output_dimensions)
+        return result

@@ -47,10 +47,10 @@ E:\ComfyBridge\.venv\Scripts\python.exe -B -m unittest discover -s . -p "test_*.
 | 调用方 | 接口 |
 | --- | --- |
 | 图片工具 | MCP `/mcp`：`image_generate` 或 `image_submit` → `image_status` → `image_result`；通过 `images` 提交参考图。 |
-| H3 Omni 视频 | [原生任务 API](../docs/native-jobs.md)：Bearer + Idempotency-Key 提交 `POST /api/v1/jobs`，在 `GET /api/v1/jobs/<id>` 查状态，完成后从 `.../result` 取 MP4。**不通过图片 MCP 工具**。 |
+| H3 视频 | 原生 HTTP 用 Bearer + Idempotency-Key 提交 `POST /api/v1/jobs`。也可在带同一 Bearer 的 HTTP MCP 连接使用 `video_submit`、`video_status`、`video_result`。完成后走同一受保护路径下载 MP4。[原生 API](../docs/native-jobs.md) · [MCP 视频工具](../docs/mcp.md#视频工具) |
 | Mac / LAN | 直接访问 `http://<Windows-LAN-IP>:8787/mcp`，用启动脚本打印的地址。Bridge 不改 Windows 防火墙；若系统防火墙拦截，检查可信局域网网络配置。 |
 
-原生视频凭据仅放在获准客户端，**不要**抄到文档或聊天。图像/视频 MCP 返回任务应从对应接口取回；`data` 下原始回执不是客户端 API。开启多图或其它模型前另做验证。
+原生视频凭据仅放在获准客户端，**不要**抄到文档或聊天。图像/视频 MCP 返回任务应从对应接口取回；`data` 下原始回执不是客户端 API。按 `GET /api/v1/video/capabilities` 查询目标机当前开放的模型和实测规格。
 
 ## H3 Omni 普通视频
 
@@ -59,6 +59,43 @@ E:\ComfyBridge\.venv\Scripts\python.exe -B -m unittest discover -s . -p "test_*.
 在目标机完成空队列出片测试后，在私有 TOML 的 `[omni]` 中启用 `multiref_enabled`，再添加一组或多组 `[[omni.image_resource_limits]]`。每组填写该次通过的 `resolution`、任务副本总像素 `prepared_pixels`、模型实际编码总像素 `conditioning_pixels`、端到端耗时上界 `seconds`。每组数字来自同一组通过的样例。用 Windows WDDM 每秒采样专用和共享显存，记录出片的峰值、耗时和解码规格。耗时从空队列受理计到可取片，600 秒是实测档位的准入估算上限，超过 180 秒标为慢速。已受理任务按原执行流程完成。使用实测档位的实例由同一 API 给出默认尺寸、预设和放行记录。
 
 测试 Bridge 使用独立数据、回环端口和凭据。正式切换前排空图片、视频和 ComfyUI 队列，只用现有管理脚本停止和启动 Bridge。保留上一版 app 与配置作为回滚入口，并核对 ComfyUI 监听进程和旧结果。调用方约定见 [Windows 普通视频 API](../docs/native-jobs.md#windows-普通视频)。
+
+## H3 DWD 两步首帧视频
+
+原生工作流 `h3-dwd-fl2va-v1` 独立于 Omni。MCP 显式选 `minimax-h3-dwd`。第一期使用一张首帧 PNG，固定两步，交付 124 帧、24 fps 的静音 MP4。首尾帧、独立参考、默认生成音轨继续使用 Omni。
+
+- 在同一个 ComfyUI 的 `custom_nodes` 安装 [ComfyUI-piFlow v1.4.4](https://github.com/Lakonik/ComfyUI-piFlow/tree/d36494a309254a44c175b558abc7cd0719e78082)，固定提交 `d36494a309254a44c175b558abc7cd0719e78082`。停机前排空 Bridge 和 ComfyUI 队列，从原 `Start-ComfyUI.cmd` 入口重启一次加载节点。核对 `DWD Decode`、`Load LakonLab Adapter` 和 `pi-Flow Scheduler` 的节点信息。
+- 在已有模型目录保留 `diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors`、`loras/pi_h3_1_5_2step_dwd_adapter_int8_convrot.safetensors`、`qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors` 和 `minimax_h3_video_vae_int8_convrot.safetensors`。最后一项用于首帧编码。DWD 节点直接还原视频帧，采样仍用实测的 Euler 和固定参数。
+- 用回环候选 Bridge、独立数据和生产 ComfyUI 完成测试。按目标机出片实测登记 `[[h3_dwd.resource_limits]]`，每条填写 `resolution`（偶数宽高、长边最多 1280）和覆盖目标机切换冷跑的整数 `seconds`。只为通过的档位打开正式配置的 `[h3_dwd].enabled`。取片复用已有 ffprobe，可用 `[video].ffprobe_path` 指定，继续兼容 `[omni].ffprobe_path`。
+- 发布按固定 Git 提交构建，沿用正式 Bridge 的独立 Python 环境、锁文件和数据目录。排空后由 `bridge.ps1` 切换并核对两个端口、健康、带 Bearer 的能力接口和既有结果。只需要停止新增 DWD 请求时可禁用 `[h3_dwd].enabled` 后重启 Bridge。回退整个版本时恢复上一版 app 和部署配置，保留数据。
+
+### H3 DWD 实机验收
+
+2026-12-25 在 Windows RX 7900 XTX、ComfyUI 0.50.0 与 paired AIMDO 环境测试。原启动入口加载固定 piFlow 节点后，回环候选 Bridge 依次运行 Omni → DWD → ChatR v0.2 → DWD → Omni，再运行 DWD 冷热对照和两个约 480p 档位。窗口内只使用这一套 ComfyUI。测试通过 MCP 提交和续查，并使用原生 Bearer 下载与校验结果。ChatR 首次通过后用了实际 ComfyUI 执行 ID 重查权重和回执，随后在同一 ComfyUI 进程续跑。
+
+| 任务 | 交付尺寸 | 端到端（秒） | 专用 / 共享显存峰值（GiB） | 交付 |
+| --- | --- | ---: | ---: | --- |
+| Omni 首帧冷跑 | 864×486 | 131.51 | 23.77 / 1.00 | 32 kHz 立体声 AAC |
+| DWD 从 Omni 切入 | 720×1280 | 96.17 | 23.51 / 3.26 | 静音 MP4 |
+| ChatR v0.2 fast | 768×768 | 13.58¹ | 23.58 / 2.83 | PNG |
+| DWD 从 ChatR 切入 | 720×1280 | 97.30 | 23.41 / 3.26 | 静音 MP4 |
+| Omni 从 DWD 切回 | 864×486 | 129.49 | 23.71 / 1.04 | 32 kHz 立体声 AAC |
+| DWD 再从 Omni 切入 | 720×1280 | 95.07 | 23.41 / 3.26 | 静音 MP4 |
+| DWD 同尺寸热跑 | 720×1280 | 79.99 | 23.44 / 3.26 | 静音 MP4 |
+| DWD 竖屏样片 | 486×864 | 37.44 | 23.39 / 2.91 | 静音 MP4 |
+| DWD 横屏样片 | 864×486 | 36.43 | 23.41 / 2.91 | 静音 MP4 |
+
+¹ ChatR 耗时为受理至 Bridge 校验完成。其他行从提交计至下载完成。视频全部通过逐帧解码，为 124 帧、24 fps、表列尺寸。显存为 WDDM 每秒采样。DWD 各任务的高利用率样本板卡功率中位数为 378–401 W，热点峰值最高 91 °C。四次 720p 的共享显存峰值均为 3.26 GiB，切回 Omni 后峰值为 1.04 GiB。早期独立环境的 720p 冷跑为 102.65 秒、热跑为 63.40 秒，本轮交替负载后热跑为 79.99 秒。两组热跑的耗时差异未经同输入对照确认。
+
+| 正式单首帧档位 | 渲染尺寸 | 首帧副本像素预算 | 准入估算（秒） |
+| --- | --- | ---: | ---: |
+| 486×864 | 480×864 | 414,720 | 80 |
+| 864×486 | 864×480 | 414,720 | 80 |
+| 720×1280 | 704×1280 | 901,120 | 105 |
+
+约 480p 的两档估算留出切换模型的加载余量，实测记录为热机换尺寸。720p 的估算覆盖 102.65 秒的已测冷跑。候选实例确认带尾帧、独立参考图或未验证尺寸的 DWD 请求会被拒绝。同一个幂等键更换视频模型返回冲突。DWD 正式开放单首帧，音轨、单尾帧、方形及其他分辨率须另行验收。
+
+另在同一 ComfyUI 用实验执行图直接接入首尾两张合成引导图，486×864 出片用时 42.61 秒，完整解码为 124 帧、24 fps 的静音 MP4。本次只验证该组合可以出片，正式 Bridge 的 DWD 输入仍限单首帧。
 
 ## UNI 模型切换
 

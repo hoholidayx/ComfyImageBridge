@@ -17,7 +17,7 @@ from comfy_workflow_api.storage import read_json, try_file_lock, write_json
 from comfy_workflow_api.workflows.h3_omni import runner as omni
 from comfy_workflow_api.workflows.h3_omni.multiref import OmniMultirefRunner
 from comfy_workflow_api.workflows.h3_omni.retake import RetakeRunner
-from comfy_workflow_api.workflows.h3_omni.video import verify_mp4
+from comfy_workflow_api.workflows.video.mp4 import verify_mp4
 
 
 class WindowsOmniTests(unittest.TestCase):
@@ -30,8 +30,8 @@ class WindowsOmniTests(unittest.TestCase):
                              'wait_timeout': 4}
         self.api.runtime.submitting.side_effect = lambda *args: nullcontext('synthetic-instance')
         from comfy_workflow_api.platforms import windows_host
-        for module in ('runner', 'multiref', 'retake'):
-            self.enterContext(patch('comfy_workflow_api.workflows.h3_omni.' + module + '.host', windows_host))
+        for module in ('video.runner', 'h3_omni.multiref', 'h3_omni.retake'):
+            self.enterContext(patch('comfy_workflow_api.workflows.' + module + '.host', windows_host))
 
     def test_windows_disable_av_references_and_retake_even_if_configured(self):
         mixed = OmniMultirefRunner(self.api)

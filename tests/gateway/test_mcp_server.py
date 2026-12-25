@@ -215,7 +215,7 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.jobs.received), 3)
 
     async def test_image_routes_are_mcp_only_with_native_video_enabled(self):
-        video = Mock()
+        video = Mock(video_models=None)
         video.list.return_value = {"tasks": []}
         app = create_app(self.jobs, host='127.0.0.1', port=8787, native_jobs=video, clients={'local': 'fixture'})
         async with AsyncClient(transport=ASGITransport(app), base_url=self.base) as http:

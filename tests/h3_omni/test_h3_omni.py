@@ -23,7 +23,8 @@ from comfy_workflow_api.gateway.dispatch import dispatch_tick
 from comfy_workflow_api.gateway.native.jobs import JobError, Jobs
 from comfy_workflow_api.settings import load_settings
 from comfy_workflow_api.storage import read_json, write_json
-from comfy_workflow_api.workflows.h3_omni import compiler, reference_media, video
+from comfy_workflow_api.workflows.h3_omni import compiler, reference_media
+from comfy_workflow_api.workflows.video import mp4 as video, runner as video_runner
 
 
 dimensions = {
@@ -274,8 +275,8 @@ class OmniDimensionsTests(unittest.TestCase):
         guide = {'prompt': 'A wooden tap', 'first_frame': self.images[0], 'aspect_ratio': '16:9'}
         pure = {'prompt': 'A wooden tap', 'reference_images': self.images, 'aspect_ratio': '16:9'}
         module = self.runner_module
-        with patch.object(module, 'check_live'), patch.object(module.host, 'video_python', return_value=None), \
-                patch.object(module, 'verify_mp4') as verify:
+        with patch.object(module, 'check_live'), patch.object(video_runner.host, 'video_python', return_value=None), \
+                patch.object(video_runner, 'verify_mp4') as verify:
             for runner, request in ((self.base_runner, guide), (self.mixed_runner, pure)):
                 with self.subTest(workflow=runner.workflow):
                     accepted = self.submit(runner.workflow, runner, request)
@@ -618,7 +619,7 @@ class OmniDimensionsTests(unittest.TestCase):
         self.assertTrue(receipt['require_audio'])
         uploaded = {}
         calls = []
-        folder = f'{module.input_namespace}/{task}'
+        folder = f'{runner.input_namespace}/{task}'
 
         def request(path, method='GET', body=None, content_type=None, **options):
             if path == '/upload/image':
@@ -667,7 +668,7 @@ class OmniDimensionsTests(unittest.TestCase):
         receipt = runner.status(task)
         self.assertEqual(receipt['state'], 'collecting')
         with patch.object(runner.client, 'request', return_value=synthetic_mp4), \
-                patch.object(module, 'verify_mp4') as verify:
+                patch.object(video_runner, 'verify_mp4') as verify:
             self.assertEqual(runner.result(task, receipt)['sha256'], sha256(synthetic_mp4).hexdigest())
         self.assertTrue(verify.call_args.kwargs['require_audio'])
 
@@ -742,7 +743,7 @@ class OmniDimensionsTests(unittest.TestCase):
         executor = self.base_runner
         executor.client.request.return_value = b'\0\0\0\x18ftypfixture'
         with patch('comfy_workflow_api.settings.service_paths', return_value=(self.api.root, None, None)), \
-                patch.object(self.runner_module, 'verify_mp4') as verify:
+                patch.object(video_runner, 'verify_mp4') as verify:
             for width, height in ((768, 448), (800, 448)):
                 task_id = str(uuid4())
                 executor.scope(task_id).mkdir()

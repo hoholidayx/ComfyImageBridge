@@ -19,6 +19,7 @@ from ...workflows.qwen_uni.contract import CHATR, DEFAULT_MODEL, DEFAULT_PRESETS
 from ...media_input import decode_pngs
 from ...workflows.tts.store import TTSError
 from ...version import VERSION
+from ..native.jobs import JobError
 from .mcp_slots import CallSlots
 from .mcp_status import ImageStatus, SpeechStatus
 
@@ -97,7 +98,7 @@ def _error(code, message, *, job=None):
     return _structured(data, error=True)
 
 
-def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None):
+def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None, native=None, clients=None):
     home = getattr(jobs, 'home', None)
     upload_slots = CallSlots(home, 'upload')
     generate_slots = CallSlots(home, 'generate')
@@ -215,6 +216,11 @@ def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None):
         tools.update(tools_for(tts, tts_ready or worker_ready))
         instructions += ' For CPU speech, submit verbatim dialogue and separate acting instructions using tts_submit.'
 
+    if native is not None and native.video_models is not None and clients:
+        from .mcp_video import tools_for as video_tools
+        tools.update(video_tools(native, clients, worker_ready, _structured))
+        instructions += ' For video, use video_submit, video_status and video_result with a native Bearer credential.'
+
     async def list_tools(_, params):
         outputs = {'image_status': ImageStatus, 'tts_status': SpeechStatus}
         return types.ListToolsResult(tools=[
@@ -236,6 +242,11 @@ def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None):
             return await handler(ctx, params.arguments or {})
         except (ImageJobError, TTSError) as exc:
             return _error(exc.code, str(exc))
+        except JobError as exc:
+            data = {'error_code': exc.code, 'message': str(exc)}
+            if exc.details is not None:
+                data['details'] = exc.details
+            return _structured(data, error=True)
         except ValidationError:
             return _error('invalid_request', 'Arguments do not match the tool schema')
 
@@ -243,8 +254,9 @@ def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None):
                   on_list_tools=list_tools, on_call_tool=call_tool, get_tool_input_schema=input_schema)
 
 
-def create_mcp_app(jobs, *, name, worker_ready, hosts, origins, tts=None, tts_ready=None):
-    server = create_mcp_server(jobs, name=name, worker_ready=worker_ready, tts=tts, tts_ready=tts_ready)
+def create_mcp_app(jobs, *, name, worker_ready, hosts, origins, tts=None, tts_ready=None, native=None, clients=None):
+    server = create_mcp_server(jobs, name=name, worker_ready=worker_ready, tts=tts, tts_ready=tts_ready,
+                               native=native, clients=clients)
     return server.streamable_http_app(
         streamable_http_path=MCP_PATH, json_response=True, stateless_http=True, max_request_body_size=MAX_HTTP_BODY,
         transport_security=TransportSecuritySettings(allowed_hosts=hosts, allowed_origins=origins),

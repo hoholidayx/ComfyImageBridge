@@ -15,6 +15,7 @@ from ...backend import BackendContext, BackendUnavailable, ThermalPaused
 from ...client import APIError, Client
 from ...settings import bridge_base_url, environment_gpu_pci
 from ...storage import is_job_id, now, read_json, try_file_lock, write_json
+from ...workflows.video import RUN_DIRECTORY
 from ..bridge.control import NOHUP, reap_on_exit
 from ..hardware.probe import gpu_probe
 from ..hardware.thermal_guard import SAMPLE_SECONDS, ThermalWindow
@@ -24,7 +25,7 @@ from . import admission, readiness
 
 
 LOG = logging.getLogger(__name__)
-_SCOPES = {'image': 'runs', 'omni': 'omni-runs', 'smoke': 'comfyui-service/health'}
+_SCOPES = {'image': 'runs', 'omni': RUN_DIRECTORY, 'smoke': 'comfyui-service/health'}
 _READ_ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError)
 
 

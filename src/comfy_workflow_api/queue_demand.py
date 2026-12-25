@@ -4,6 +4,7 @@ import sqlite3
 
 from .backend import BackendUnavailable
 from .storage import is_job_id, read_json
+from .workflows.video import RUN_DIRECTORY
 
 
 @contextmanager
@@ -74,7 +75,7 @@ def startup_demand(data, *, native=True, reserve=False):
                 if not is_job_id(task):
                     continue
                 try:
-                    receipt = read_json(data / 'omni-runs' / task / 'receipt.json')
+                    receipt = read_json(data / RUN_DIRECTORY / task / 'receipt.json')
                 except FileNotFoundError:
                     receipt = {}  # The worker claimed this row before staging its runner.
                 except (OSError, ValueError):

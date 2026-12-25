@@ -1,5 +1,10 @@
 # 变更记录
 
+## 0.26.0 · H3 DWD 两步首帧视频
+
+- Windows 可启用独立 `h3-dwd-fl2va-v1`，固定 piFlow 两步、124 帧、24 fps，验证静音 MP4。DWD 使用自己的实测尺寸、首帧预算和耗时估算。
+- HTTP MCP 公布 `video_submit`、`video_status`、`video_result`。默认模型 `minimax-h3-omni`，显式选 `minimax-h3-dwd`。两个模型和原生 HTTP 共用 Bearer 客户端身份、任务队列、请求去重与取片。新增已认证的模型能力接口，保留 Omni 旧接口。[视频工具](docs/mcp.md#视频工具)
+
 ## 0.25.1 · 恢复 Windows H3 Omni 生成音轨
 
 - 恢复 Windows H3 Omni 普通视频的默认生成音轨。两条图片工作流均交付 124 帧、24 fps 的有声 MP4，Bridge 取片时校验可解码的 32 kHz 立体声音轨。

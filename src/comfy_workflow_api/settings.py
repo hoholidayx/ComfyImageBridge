@@ -83,6 +83,8 @@ def load_settings(root):
     max_pending = image_jobs.setdefault('max_pending_tasks', 8)
     if type(max_pending) is not int or max_pending < 1:
         raise ValueError('image_jobs.max_pending_tasks must be a positive integer')
+    from .workflows.h3_dwd.config import configure as configure_dwd
+    configure_dwd(settings, supported=host.supports_dwd)
     omni = settings.setdefault('omni', {})
     if not isinstance(omni, dict) or type(omni.setdefault('enabled', False)) is not bool:
         raise ValueError('omni.enabled must be a boolean')

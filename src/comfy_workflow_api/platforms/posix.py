@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 requires_pci = True
+supports_dwd = False
 supports_av = True
 edit_encoder = None
 

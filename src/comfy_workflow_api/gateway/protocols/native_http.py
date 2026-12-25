@@ -1,6 +1,5 @@
 """Authenticated asynchronous task routes. Rendering stays in the shared worker."""
 import asyncio
-from hmac import compare_digest
 import json
 import re
 
@@ -8,27 +7,22 @@ from starlette.responses import FileResponse, JSONResponse
 from starlette.routing import Route
 
 from ...storage import is_job_id
+from ..native.auth import authorize, request_key_pattern
 from ..native.jobs import JobError
 
-request_key_pattern = re.compile(r'[a-zA-Z0-9._-]{1,128}', re.ASCII)
 max_body = 48 * 1024**2
 
 
 def routes(jobs, clients, worker_ready):
     submit_slots = asyncio.Semaphore(2)
 
-    def authorize(request):
-        header = request.headers.get('authorization', '')
-        scheme, _, credential = header.partition(' ')
-        if scheme.lower() == 'bearer' and credential and credential.isascii():
-            for name, secret in clients.items():
-                if compare_digest(credential, secret):
-                    return name
-        raise JobError(401, 'unauthorized', 'A Bridge service credential is required')
-
     async def handle(request):
         try:
-            owner = authorize(request)
+            owner = authorize(request.headers.get('authorization', ''), clients)
+            if request.url.path == '/api/v1/video/capabilities':
+                if jobs.video_models is None:
+                    raise JobError(404, 'unknown_workflow', 'Video model discovery is unavailable')
+                return JSONResponse(jobs.video_models.capabilities(), headers={'Cache-Control': 'no-store'})
             if request.url.path == '/api/v1/h3-omni/capabilities':
                 from ...workflows.h3_omni.compiler import workflow_id
                 runner = jobs.runners.get(workflow_id)
@@ -91,6 +85,7 @@ def routes(jobs, clients, worker_ready):
             return JSONResponse({'error': error}, exc.status, headers=headers)
 
     return [
+        Route('/api/v1/video/capabilities', handle, methods=['GET']),
         Route('/api/v1/h3-omni/capabilities', handle, methods=['GET']),
         Route('/api/v1/jobs', handle, methods=['POST', 'GET']),
         Route('/api/v1/jobs/{task_id}', handle, methods=['GET']),

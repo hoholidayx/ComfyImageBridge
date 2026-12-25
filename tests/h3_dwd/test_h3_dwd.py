@@ -1,0 +1,185 @@
+import asyncio
+from base64 import b64encode
+from contextlib import asynccontextmanager, nullcontext
+from hashlib import sha256
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+from httpx2 import ASGITransport, AsyncClient
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+
+from comfy_workflow_api.gateway.app import create_app
+from comfy_workflow_api.gateway.native.jobs import JobError
+from comfy_workflow_api.shared.queues import native_queue
+from comfy_workflow_api.storage import read_json
+from comfy_workflow_api.workflows.h3_dwd import compiler
+from comfy_workflow_api.workflows.h3_dwd.config import configure
+from comfy_workflow_api.workflows.video import mp4
+from gateway.test_mcp_server import FakeImageJobs
+from support.fixtures import ROBOT
+
+
+class DwdTests(unittest.TestCase):
+    def setUp(self):
+        self.api = Mock()
+        self.api.data = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.api.runtime.accepting.side_effect = lambda *_: nullcontext()
+        self.api.settings = {'omni': {'enabled': False}, 'h3_dwd': {'enabled': True, 'resource_limits': [
+            {'resolution': '486x864', 'seconds': 38}, {'resolution': '720x1280', 'seconds': 103},
+        ]}, 'gateway': {'max_pending_tasks': 8}, 'environment_monitor': {'auto_start': False}, 'wait_timeout': 30}
+        self.enterContext(patch('comfy_workflow_api.workflows.video.runner.host.pci', return_value=None))
+        self.payload = {'first_frame': b64encode(ROBOT).decode(), 'prompt': 'A blue geometric robot waves',
+                        'resolution': '720x1280'}
+
+    def test_snapshot_compiles_only_the_fixed_dwd_sampling_and_silent_output(self):
+        manifest, original = compiler.snapshot()
+        self.assertEqual(manifest['steps'], 2)
+        self.assertEqual(manifest['frames'], 124)
+        graph = compiler.compile_graph(str(uuid4()), 'A blue circle', 8, 'frozen/first.png', '720x1280')
+        self.assertEqual({key for key in graph if graph[key] != original[key]}, {'92', '1000', '129', '136'})
+        inputs = graph['136']['inputs']
+        self.assertEqual((inputs['width'], inputs['height'], inputs['length']), (704, 1280, 124))
+        self.assertNotIn('last_frame', inputs)
+        self.assertEqual(graph['1160']['inputs']['width'], 720)
+        self.assertEqual(graph['122']['class_type'], 'DWD Decode')
+        self.assertEqual(graph['130']['inputs']['fps'], 24)
+        self.assertNotIn('audio', graph['130']['inputs'])
+
+    def test_dwd_only_admission_and_replay_keep_frozen_model_and_size(self):
+        configure(self.api.settings, supported=True)
+        native = native_queue(self.api, None, retake=False)
+        self.assertEqual(set(native.runners), {compiler.workflow_id})
+        self.assertIsNone(native.video_models.default)
+        request = self.payload | {'resolution': '719x1280'}
+        task = native.submit('owner', 'abc', compiler.workflow_id, request)
+        self.assertEqual(task['actual_resolution'], '720x1280')
+        self.assertEqual(task['render_resolution'], '704x1280')
+        self.assertEqual(task['estimated_seconds'], 103)
+        self.assertEqual(task['warnings'][0]['reasons'], ['mp4_even_dimensions'])
+        self.assertEqual(native.submit('owner', 'abc', compiler.workflow_id, request), task)
+        with native.store.transaction() as db:
+            row = native.store.owned(db, 'owner', task['task_id'])
+        frozen = json.loads(row['payload'])
+        self.assertEqual(row['version'], task['version'])
+        self.assertEqual(frozen['resolution'], task['actual_resolution'])
+        runner = native.runners[compiler.workflow_id]
+        scope = runner.scope(task['task_id'])
+        with patch.object(runner, 'check_graph'):
+            runner._stage(scope, row, frozen, {'first_png': ROBOT})
+        receipt = read_json(scope / 'receipt.json')
+        self.assertTrue(receipt['forbid_audio'])
+        self.assertFalse(receipt['require_audio'])
+
+    def test_measured_aspect_default_and_disabled_model_keep_existing_result(self):
+        self.api.settings['omni'].update(enabled=True, multiref_enabled=True)
+        native = native_queue(self.api, None, retake=False)
+        request = {key: value for key, value in self.payload.items() if key != 'resolution'}
+        task = native.submit('owner', 'portrait', compiler.workflow_id, request | {'aspect_ratio': '18:32'})
+        self.assertEqual(task['actual_resolution'], '486x864')
+        task_id = task['task_id']
+        restarted = native_queue(self.api, None, retake=False)
+        self.assertEqual(restarted.submit('owner', 'portrait', compiler.workflow_id, request | {'aspect_ratio': '9:16'}), task)
+        path = restarted.runners[compiler.workflow_id].result_path(task_id)
+        path.parent.mkdir()
+        clip = b'fixture for a previously verified clip'
+        path.write_bytes(clip)
+        metadata = {'bytes': len(clip), 'sha256': sha256(clip).hexdigest()}
+        restarted._update(task_id, 'completed', result=metadata)
+        self.api.settings['h3_dwd']['enabled'] = False
+        disabled = native_queue(self.api, None, retake=False)
+        self.assertNotIn('minimax-h3-dwd', disabled.video_models.adapters)
+        self.assertIn('minimax-h3-dwd', disabled.video_models.capabilities()['disabled_models'])
+        self.assertEqual(disabled.result('owner', task_id), (path, metadata))
+
+    def test_dwd_rejects_sizes_and_material_outside_verified_profiles(self):
+        native = native_queue(self.api, None, retake=False)
+        for fields, expected in [
+            ({'resolution': '864x486'}, 'resolution_unavailable'),
+            ({'last_frame': self.payload['first_frame']}, 'invalid_request'),
+            ({'reference_images': [self.payload['first_frame']]}, 'invalid_request'),
+            ({'reference_audios': []}, 'invalid_request'),
+            ({'steps': 8}, 'invalid_request'),
+        ]:
+            with self.subTest(fields=fields), self.assertRaises(JobError) as error:
+                native.submit('owner', 'trial', compiler.workflow_id, self.payload | fields)
+            self.assertEqual(error.exception.code, expected)
+        self.assertIsNone(native.pending())
+        with self.assertRaisesRegex(ValueError, 'Windows only'):
+            configure(self.api.settings, supported=False)
+
+    def test_native_and_mcp_share_owner_model_idempotency_and_result(self):
+        self.api.settings['omni'].update(enabled=True, multiref_enabled=True)
+        native = native_queue(self.api, None, retake=False)
+        clients = {'first': 'example-owner', 'second': 'example-other'}
+        app = create_app(FakeImageJobs(), host='127.0.0.1', port=8787, native_jobs=native, clients=clients)
+        base = 'http://127.0.0.1:8787'
+        tokens = {name: {'Authorization': f'Bearer {token}'} for name, token in clients.items()}
+
+        async def check():
+            async with app.router.lifespan_context(app):
+                async with AsyncClient(base_url=base, transport=ASGITransport(app), trust_env=False) as http:
+                    @asynccontextmanager
+                    async def mcp(headers=None):
+                        async with AsyncClient(transport=ASGITransport(app), headers=headers, trust_env=False) as transport:
+                            async with Client(streamable_http_client(f'{base}/mcp', http_client=transport)) as client:
+                                yield client
+
+                    capabilities = (await http.get('/api/v1/video/capabilities', headers=tokens['first'])).json()
+                    self.assertEqual(capabilities['default_model'], 'minimax-h3-omni')
+                    self.assertEqual(capabilities['models']['minimax-h3-dwd']['output_audio'], 'silent')
+                    self.assertEqual((await http.get('/api/v1/video/capabilities')).status_code, 401)
+                    async with mcp() as client:
+                        denied = await client.call_tool('video_submit', self.payload | {'request_id': 'example'})
+                        self.assertEqual(denied.structured_content['error_code'], 'unauthorized')
+                    async with mcp(tokens['first']) as client:
+                        tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+                        model = tools['video_submit'].input_schema['properties']['model']
+                        self.assertEqual(model['enum'], ['minimax-h3-omni', 'minimax-h3-dwd'])
+                        default = await client.call_tool('video_submit', {key: value for key, value in self.payload.items() if key != 'resolution'} | {'request_id': 'omni'})
+                        dwd_args = self.payload | {'model': 'minimax-h3-dwd', 'request_id': 'dwd'}
+                        dwd = await client.call_tool('video_submit', dwd_args)
+                        self.assertFalse(dwd.is_error, dwd)
+                        task = dwd.structured_content['task_id']
+                        self.assertEqual(default.structured_content['workflow'], 'h3-omni-hybrid-v1')
+                        conflict = await client.call_tool('video_submit', dwd_args | {'request_id': 'omni'})
+                        self.assertEqual(conflict.structured_content['error_code'], 'request_conflict')
+                        replay = await http.post('/api/v1/jobs', headers=tokens['first'] | {'Idempotency-Key': 'dwd'},
+                                                 json={'workflow': compiler.workflow_id, 'input': self.payload})
+                        self.assertEqual(replay.json()['task_id'], task)
+                        path = native.runners[compiler.workflow_id].result_path(task)
+                        path.parent.mkdir()
+                        clip = b'synthetic already-verified clip'
+                        path.write_bytes(clip)
+                        native._update(task, 'completed', result={'bytes': len(clip), 'sha256': sha256(clip).hexdigest()})
+                        status = await client.call_tool('video_status', {'task_id': task})
+                        self.assertEqual(status.structured_content['workflow'], compiler.workflow_id)
+                        result = await client.call_tool('video_result', {'task_id': task})
+                        download = result.structured_content['download_path']
+                        self.assertEqual((await http.get(download, headers=tokens['first'])).content, clip)
+                        self.assertEqual((await http.get(download)).status_code, 401)
+                        self.assertEqual((await http.get(download, headers=tokens['second'])).status_code, 404)
+                    async with mcp(tokens['second']) as different:
+                        result = await different.call_tool('video_result', {'task_id': task})
+                        self.assertEqual(result.structured_content['error_code'], 'task_not_found')
+
+        asyncio.run(check())
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'requires ffmpeg and ffprobe')
+    def test_silent_mp4_contract_rejects_a_muxed_audio_stream(self):
+        silent = self.api.data / 'silent.mp4'
+        audible = self.api.data / 'audible.mp4'
+        subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=blue:size=64x96:rate=24',
+                        '-frames:v', '124', '-c:v', 'libx264', str(silent)], check=True)
+        subprocess.run(['ffmpeg', '-loglevel', 'error', '-i', str(silent), '-f', 'lavfi',
+                        '-i', 'anullsrc=r=32000:cl=stereo', '-c:v', 'copy', '-c:a', 'aac', '-shortest',
+                        str(audible)], check=True)
+        mp4.verify_mp4(silent, None, 64, 96, forbid_audio=True)
+        with self.assertRaisesRegex(ValueError, 'without any audio'):
+            mp4.verify_mp4(audible, None, 64, 96, forbid_audio=True)

@@ -17,7 +17,7 @@ description: 用 ComfyImageBridge MCP 的 ChatR Omni、原版 Qwen Image 2.1 UNI
 | 明确要用深度图控制姿态 | 部署须使用 ChatR Omni v0.2，恰好两张参考图。由调用方显式传 `model: "chatr-omni"` 和 `pose_control: true`。[姿态深度图用法](references/qwen-uni.md#姿态参考深度图) |
 | 原版 Qwen UNI | `qwen-image-2.1`。见[采样和参考图说明](references/qwen-uni.md)。 |
 | 用 MiniMax H3 生成或编辑静态图片 | 显式传 `minimax-h3-image`。见 [H3 Image 的参考图预算、2K 画布与实测速度](references/h3-image.md)。 |
-| 用 H3 Omni 生成视频 | 通过已配置独立 Bearer 凭据的宿主调用原生 `/api/v1/jobs`。见 [视频接口与素材要求](https://github.com/hoholidayx/ComfyImageBridge/blob/main/docs/native-jobs.md)。 |
+| 生成 H3 视频 | 使用配置了原生 Bearer 凭据的 HTTP MCP，调用 `video_submit`、`video_status` 和 `video_result`。默认 `minimax-h3-omni`。需要两步静音首帧视频时显式传 `minimax-h3-dwd`。见 [视频工具与素材要求](https://github.com/hoholidayx/ComfyImageBridge/blob/main/docs/mcp.md#视频工具)。 |
 
 ## 选择档位
 
@@ -49,3 +49,10 @@ description: 用 ComfyImageBridge MCP 的 ChatR Omni、原版 Qwen Image 2.1 UNI
 - `external_gpu_busy` 表示目标 GPU 有外部活动。已获得任务 ID 时先用原 ID 查询，仍在执行即可继续取图。`thermal_stop` 表示 ComfyUI 已确认温控中断，向用户报告原任务 ID 和错误码。
 
 [MCP 接入与宿主示例](https://github.com/hoholidayx/ComfyImageBridge/blob/main/docs/mcp.md)
+
+
+## H3 视频
+
+- 从 `GET /api/v1/video/capabilities` 确认目标实例启用的模型、尺寸与素材。Windows 的 Omni 普通视频默认有声，支持首尾帧与独立参考。DWD 只接受一张已知首帧 PNG，固定两步，交付静音 MP4。用户的素材要求与所选模型不符时说明模型限制，并保留所有素材交由用户选择。
+- 用户没有指定输出尺寸时，按目标画幅选已公布的约 480p 样片。明确要求升格时才传更高的 `resolution`。依据回执说明实际交付尺寸、调整原因和慢速状态。
+- 宿主为提交生成稳定的 `request_id`，从回执保存 `task_id`。按原样重试提交。改模型时用新请求 ID。任务 `completed` 后调用 `video_result`，用连接中的同一 Bearer 凭据从 `download_path` 下载并校验 MP4。

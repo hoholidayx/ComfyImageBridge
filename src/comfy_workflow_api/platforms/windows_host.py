@@ -1,5 +1,6 @@
 """Native Bridge host hooks. Keep Windows process APIs out of workflow code."""
 requires_pci = False
+supports_dwd = True
 supports_av = False
 edit_encoder = 'ComfyBridgeTextEncodeQwenImage21MIOpen'
 
@@ -44,7 +45,8 @@ def comfy_path(path):
 
 
 def video_python(api, options):
-    options['ffprobe'] = api.settings['omni'].get('ffprobe_path', 'ffprobe.exe')
+    options['ffprobe'] = api.settings.get('video', {}).get('ffprobe_path',
+                                                        api.settings['omni'].get('ffprobe_path', 'ffprobe.exe'))
     return None
 
 

@@ -103,7 +103,7 @@ class OmniWorkerTests(unittest.TestCase):
 
             runner.client.request.side_effect = request
             with patch('comfy_workflow_api.operations.hardware.probe._text', return_value='MemAvailable: 1048576 kB\n'), \
-                 patch('comfy_workflow_api.workflows.h3_omni.runner.Thread') as sampler, \
+                 patch('comfy_workflow_api.workflows.video.runner.Thread') as sampler, \
                  try_file_lock(submission_lock) as slot:
                 sampler.return_value.ident = None
                 runner.worker(task_id, slot)

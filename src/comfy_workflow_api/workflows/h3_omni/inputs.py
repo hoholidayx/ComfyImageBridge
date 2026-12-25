@@ -1,31 +1,19 @@
 """Normalize H3 guides and references before dispatch."""
 import base64
-from io import BytesIO
-from math import gcd, sqrt
+from math import gcd
 import re
 
-from PIL import Image, ImageOps
-
 from ...client import png_size
-from ...media_input import decode_pngs, validate_png
+from ...media_input import validate_png
+from ..video.images import (decode_pictures, decode_video_pngs as decode_omni_pngs, max_image_pixels,
+                            max_image_side, max_input_bytes, max_png_bytes, max_source_bytes,
+                            prepare_video_pngs as prepare_omni_pngs)
 from .compiler import normalize_resolution
 from .reference_media import max_audio_bytes, max_video_bytes, verify_reference_wav
 
 
-max_png_bytes = 16 * 1024**2
-max_input_bytes = 32 * 1024**2
-# Base64 of this many bytes fills the native HTTP body's independent 48 MiB limit.
-max_source_bytes = 36 * 1024**2
-max_image_side = 8192
-max_image_pixels = 32_000_000
-max_working_image_side = 2048
 max_references = 9
 guide_fields = {'first_frame': 'first_png', 'last_frame': 'last_png'}
-
-
-def decode_omni_pngs(images, *, max_total_bytes=max_input_bytes, max_image_bytes=max_png_bytes):
-    return decode_pngs(images, max_image_bytes=max_image_bytes, max_total_bytes=max_total_bytes,
-                       max_side=max_image_side, max_pixels=max_image_pixels, header_only=True)
 
 
 def validate_omni_pngs(inputs, pixel_budget):
@@ -37,71 +25,6 @@ def validate_omni_pngs(inputs, pixel_budget):
         raise ValueError(f'H3 Omni PNG inputs total {pixels} pixels, exceeding the {pixel_budget} pixel limit')
     for data in pictures:
         validate_png(data, max_side=max_image_side, max_pixels=max_image_pixels)
-
-
-def scaled_size(size, scale):
-    return tuple(max(1, int(side * scale)) for side in size)
-
-
-def fit_png(data, original, size, byte_limit):
-    if size == original and len(data) <= byte_limit:
-        return data, size
-    validate_png(data, max_side=max_image_side, max_pixels=max_image_pixels)
-    with Image.open(BytesIO(data), formats=['PNG']) as image:
-        ImageOps.exif_transpose(image, in_place=True)
-        if image.size != original:
-            size = size[::-1]
-        with image.convert('RGBA' if 'A' in image.getbands() or 'transparency' in image.info else 'RGB') as source:
-            while True:
-                with source.resize(size, Image.Resampling.LANCZOS) as scaled, BytesIO() as encoded:
-                    scaled.save(encoded, format='PNG')
-                    if encoded.tell() <= byte_limit:
-                        return encoded.getvalue(), size
-                if size == (1, 1):
-                    raise ValueError('H3 Omni PNG could not be compressed within the byte budget')
-                size = scaled_size(size, 0.75)
-
-
-def prepare_omni_pngs(inputs, pixel_budget, *, explain=False):
-    original = {role: png_size(data) for role, data in inputs.items()}
-    sizes = {}
-    for role, (width, height) in original.items():
-        long_side = max(width, height)
-        capped_side = min(long_side, max_working_image_side)
-        sizes[role] = (max(1, width * capped_side // long_side), max(1, height * capped_side // long_side))
-    if pixel_budget < len(sizes):
-        raise ValueError('H3 Omni image pixel budget is smaller than the number of input slots')
-    pixels = sum(width * height for width, height in sizes.values())
-    if pixels > pixel_budget:
-        scale = sqrt(pixel_budget / pixels)
-        targets = {role: scaled_size(size, scale) for role, size in sizes.items()}
-        while sum(width * height for width, height in targets.values()) > pixel_budget:
-            scale *= 0.9
-            targets = {role: scaled_size(size, scale) for role, size in sizes.items()}
-        sizes = targets
-    prepared = {role: fit_png(data, original[role], sizes[role], max_png_bytes) for role, data in inputs.items()}
-    byte_limited = {role for role, (_, size) in prepared.items()
-                    if len(inputs[role]) > max_png_bytes or size not in (sizes[role], sizes[role][::-1])}
-    if sum(len(data) for data, _ in prepared.values()) > max_input_bytes:
-        share = max_input_bytes // len(prepared)
-        byte_limited.update(role for role, (data, _) in prepared.items() if len(data) > share)
-        prepared = {role: fit_png(data, size, size, share) for role, (data, size) in prepared.items()}
-    warnings = [
-        {'code': 'image_resized', 'slot': role, 'from': '{}x{}'.format(*original[role]), 'to': '{}x{}'.format(*size)}
-        for role, (data, size) in prepared.items() if data != inputs[role]
-    ]
-    if explain:
-        for warning in warnings:
-            role = warning['slot']
-            reason = []
-            if max(original[role]) > max_working_image_side:
-                reason.append('image_long_edge')
-            if pixels > pixel_budget:
-                reason.append('prepared_pixels')
-            if role in byte_limited:
-                reason.append('encoded_bytes')
-            warning['reasons'] = reason or ['image_orientation_or_encoding']
-    return {role: data for role, (data, _) in prepared.items()}, warnings
 
 
 def validate_references(prompt, count, *, has_video=False, has_audio=False):
@@ -160,13 +83,6 @@ def normalize_guides(payload, *, measured=False):
 
 def guide_images(payload):
     return {role: payload[key] for key, role in guide_fields.items() if key in payload}
-
-
-def decode_pictures(pictures, total_bytes, image_bytes):
-    if not all(isinstance(image, str) for image in pictures.values()):
-        raise ValueError('Expected base64 PNG guides and references')
-    decoded = decode_omni_pngs(pictures.values(), max_total_bytes=total_bytes, max_image_bytes=image_bytes)
-    return dict(zip(pictures, decoded, strict=True))
 
 
 def normalize_multiref(payload, *, measured=False):

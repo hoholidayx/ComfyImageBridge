@@ -84,3 +84,10 @@ chatr_backend = "90k"
 当前仅在 `v0.2` 的 `chatr-omni` 恰好收到两张参考图时启用，`fast` 和 `quality` 均可。在 `images` 中提供深度图和人物参考图的 PNG 路径，深度图可放第 1 或第 2 张。换序时更新提示词的图片编号。使用自动画布时，首图宽高比可能影响输出尺寸。普通 UNI 编辑可传 1–10 张参考图，省略开关或传 `false`。其他工作流或参考图数量会忽略 `true`，参考图仍按原顺序参与普通编辑。
 
 启用时，`LoraLoaderModelOnly` 用强度 `1.0` 加载 `VNCCS_QI2_PoseStudioV3.safetensors`，接在 fast 的 Turbo LoRA 或 quality 的主模型之后，再进入 `QwenImage21Cache`。Bridge 在提交前核对 ComfyUI 的 LoRA 选项，缺少文件或加载节点时抛出带 `pose_control_unavailable` 错误码的 SDK 异常。临时连接故障在直连 SDK 和 CLI 中按后端不可用报告。MCP 的队列任务会按原 ID 在派发等待时限内重试。[MCP 参数示例](mcp.md#用姿态参考深度图编辑)
+
+
+## H3 DWD 部署配置
+
+Windows 使用 `[h3_dwd].enabled` 单独启用 H3 FL2VA 1.5 两步首帧视频。每条 `[[h3_dwd.resource_limits]]` 填目标机已验证的偶数 `resolution` 和预计出片上界 `seconds`。资源档位只应用于 `minimax-h3-dwd`，首帧像素预算由该档位的 32 像素渲染网格面积确定。通过已认证的 `GET /api/v1/video/capabilities` 查看正式配置。模型和采样参数固定在版本化工作流中。
+
+Windows 视频验证可共用 `[video].ffprobe_path`，省略时沿用已有 `[omni].ffprobe_path`。Ubuntu 的正式配置保持 DWD 禁用。[节点安装与 Windows 验收](../windows/README.md#h3-dwd-两步首帧视频)

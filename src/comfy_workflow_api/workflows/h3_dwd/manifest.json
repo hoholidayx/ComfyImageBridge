@@ -1,0 +1,8 @@
+{
+  "workflow": "h3-dwd-fl2va-v1",
+  "snapshot_sha256": "bb8726099f244cdd2ad589521983a1cf7ddd1ce9332d42ba26eafeeb1b999add",
+  "piflow_revision": "d36494a309254a44c175b558abc7cd0719e78082",
+  "frames": 124,
+  "fps": 24,
+  "steps": 2
+}

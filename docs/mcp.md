@@ -2,7 +2,7 @@
 
 Streamable HTTP 的 `/mcp` 与 Ubuntu 原生 stdio 提供同一组生图工具，可选择 Qwen UNI 和实例启用的 MiniMax H3 Image，支持单次调用等待出图、后台提交和有序参考图编辑。两个 MCP 传输共用图片队列。模型和档位从 `tools/list` 中的提交工具获取。
 
-H3 Omni 视频使用同一 Bridge 的 `/api/v1/jobs`。调用方需要独立的 Bearer 凭据，提交时保存 `Idempotency-Key`，断线后按原任务 ID 或 `request_key` 续查。图片、音频、视频参考的可用范围取决于该实例的版本与配置。[H3 原生任务接口](native-jobs.md)
+H3 视频使用启用模型后的 HTTP MCP 视频工具或同一 Bridge 的原生 `/api/v1/jobs`。两个入口共用 Bearer 凭据和任务归属。[视频工具](#视频工具) · [H3 原生任务接口](native-jobs.md)
 
 同一 MCP 入口可按实例启用 [Breeze CPU 语音工具](tts.md)。它们使用独立 CPU 队列，不要求 GPU 或 ComfyUI 就绪。
 
@@ -81,7 +81,7 @@ stdio 输入每行是一条 UTF-8 JSON-RPC 消息，最大 48 MiB。超限会关
 
 ## 工具契约
 
-下面是四个生图工具。启用 TTS 后，`tools/list` 另含 `tts_submit`、`tts_status`、`tts_result`，两种 MCP 传输共用同一份 [TTS 契约](tts.md#agent-怎么调)。视频任务继续用[原生 HTTP](native-jobs.md)。
+下面是四个生图工具。启用 TTS 后，`tools/list` 另含 `tts_submit`、`tts_status`、`tts_result`，两种 MCP 传输共用同一份 [TTS 契约](tts.md#agent-怎么调)。启用视频模型的 HTTP 实例同时提供[视频工具](#视频工具)。
 
 | 工具 | 输入 | 输出 |
 | --- | --- | --- |
@@ -208,3 +208,19 @@ uv run --project . --locked --extra mcp python examples/verify_image_mcp.py \
 `verify_image_mcp.py` 只报告图片工具，不能用它判断配音功能是否启用。检查 TTS 时在目标 agent 宿主重连同一 MCP，调用 `tools/list`（宿主可能为工具名加前缀），用新的小写 UUID 调一次 `tts_status`。正常返回 `task_not_found` 即证明查询线路通了，不提交合成；工具已列出也不等同于完成真实合成或附件播放。[验证边界](tts.md#验收边界)
 
 历次结果见[实机验收记录](mcp-rollout.md)。
+
+
+## 视频工具
+
+在 HTTP MCP 连接上由宿主设置原生视频的 `Authorization: Bearer …` 请求头。相同凭据用于下面三个工具、能力接口及 MP4 下载。凭据放在宿主连接配置中。Ubuntu stdio 的图片和配音用法沿用现有契约，视频可走已认证的原生 HTTP。
+
+| 工具 | 调用方法 |
+| --- | --- |
+| `video_submit` | 传 `request_id`、`prompt` 和所选模型支持的素材字段。工具返回 `task_id`、`workflow`、`version` 与初始状态。 |
+| `video_status` | 带原 `task_id` 续查，按 `status_detail` 显示阶段、耗时和预计剩余时间。 |
+| `video_result` | 任务 `completed` 后传 `task_id`。工具返回已校验的字节数、SHA-256 和 `download_path`。拼接 Bridge 地址，用同一 Bearer 下载 MP4 并核对摘要。 |
+
+- `model` 缺省走 `minimax-h3-omni`。Windows 的普通 8 步路线支持单首帧、单尾帧、双帧、纯参考图及部署已启用的混合参考，默认生成 32 kHz 立体声。参考图放在有序 `reference_images` 数组。支持的音视频参考见部署能力。
+- 明确要求两步静音首帧视频时，显式传 `model: "minimax-h3-dwd"` 和 `first_frame`。DWD 只接收单首帧。带尾帧或独立参考素材会报错。PNG 素材由宿主转为纯 Base64。
+- 先查 `GET /api/v1/video/capabilities` 或工具的 `model` 枚举。省略 `resolution` 时可传目标 `aspect_ratio`，按已验收的约 480p 档试跑。高分辨率由调用方显式指定，格式为 `720x1280`。显式尺寸优先。
+- `request_id` 用作原生幂等键，和返回的 `task_id` 分别保存。丢失受理回执时用原模型、原素材顺序和原参数重试，也可用 `GET /api/v1/jobs?request_key=...` 找回任务。切换模型须使用新键，否则返回 `request_conflict`。

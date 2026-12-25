@@ -21,7 +21,8 @@ _NODE_PHASE = {
     'TextEncodeQwenImage21': 'encoding_inputs', 'MiniMaxH3ImageConditioning': 'encoding_inputs',
     'MiniMaxH3ReferenceToVideo': 'encoding_inputs', 'LoadImage': 'preparing', 'LoadVideo': 'preparing',
     'LoadAudio': 'preparing', 'KSampler': 'sampling', 'SamplerCustomAdvanced': 'sampling',
-    'VAEDecode': 'decoding', 'VAEDecodeAudio': 'decoding', 'CreateVideo': 'encoding_video',
+    'VAEDecode': 'decoding', 'VAEDecodeAudio': 'decoding', 'DWD Decode': 'decoding',
+    'CreateVideo': 'encoding_video',
     'SaveVideo': 'saving', 'SaveImage': 'saving', 'SaveImageAdvanced': 'saving',
 }
 
