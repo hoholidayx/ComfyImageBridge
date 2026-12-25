@@ -34,7 +34,7 @@ DWD 固定 2 步、124 帧、24 fps。原生 `input.generate_audio` 和 MCP `gen
 
 尺寸沿用 `GET /api/v1/video/capabilities` 公布的 DWD 实测档位。省略 `resolution` 时按 `aspect_ratio` 或第一张可用帧的画幅试跑约 480p。指定高分辨率时处理同一套档位。若请求尺寸含奇数边，只有相邻偶数尺寸已经验收才自动调整。例如 719×1280 可交付 720×1280。超出档位返回 `resolution_unavailable` 并给出可用尺寸。
 
-每档对任务副本做等比缩放。单帧预算等于内部渲染宽×高，双帧使用两倍总像素预算。回执列出请求尺寸、实际尺寸、渲染尺寸、素材调整、处理像素和独立 `estimated_seconds`。内部宽高向下对齐 32px，720×1280 使用 704×1280 渲染。超过 180 秒标记慢速，600 秒是档位准入估算上限。节点或权重缺失时任务报告 `dwd_unavailable`。[Windows 实机记录](../windows/README.md#0270-h3-dwd-首尾帧与音轨验收)
+每档对任务副本做等比缩放。单帧预算等于内部渲染宽×高，双帧使用两倍总像素预算。回执列出请求尺寸、实际尺寸、渲染尺寸、素材调整、处理像素和独立 `estimated_seconds`。内部宽高向下对齐 32px，720×1280 使用 704×1280 渲染，回执以 `render_adjustment: "h3_render_grid"` 标明原因。畸形 PNG 返回 `400 invalid_request`。超过 180 秒标记慢速，600 秒是档位准入估算上限。节点或权重缺失时任务报告 `dwd_unavailable`。[Windows 实机记录](../windows/README.md#0270-h3-dwd-首尾帧与音轨验收)
 
 ### Ubuntu 普通视频
 
@@ -105,6 +105,8 @@ H3 派发后由 ComfyUI 管理执行队列，由 Bridge Monitor 提供任务温�
 `GET /api/v1/video/capabilities` 使用相同的原生 Bearer 凭据，返回 `default_model`、`models` 和 `disabled_models`。每个启用模型公布输入模式到工作流 ID 的映射、步数、帧率、音轨和可用尺寸。Omni 的兼容路径 `GET /api/v1/h3-omni/capabilities` 继续提供原来的资源信息。
 
 原生请求仍直接指定 `workflow`。MCP 的 `video_submit` 接受 `model`，按输入模式映射到工作流。两种提交入口使用同一个任务库和幂等命名空间。MCP 的 `request_id` 等于原生 HTTP 的 `Idempotency-Key`，受理后使用 Bridge 返回的 `task_id` 查状态、取片。相同身份和幂等键下切换模型或改素材返回 `request_conflict`。任务在受理时记录工作流及版本，续查、取片和派发恢复按该记录执行。[MCP 视频工具](mcp.md#视频工具)
+
+MCP 的 Omni 请求可将参考数组留空。空数组等同于省略该字段，只有首尾引导图时走 `h3-omni-hybrid-v1`。能力接口的 `default_resolutions` 只列出实测档位覆盖的约 480p 尺寸。
 
 ### 音视频参考
 

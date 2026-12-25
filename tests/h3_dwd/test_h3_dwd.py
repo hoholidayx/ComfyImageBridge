@@ -21,6 +21,7 @@ from comfy_workflow_api.shared.queues import native_queue
 from comfy_workflow_api.storage import read_json
 from comfy_workflow_api.workflows.h3_dwd import compiler
 from comfy_workflow_api.workflows.h3_dwd.config import configure
+from comfy_workflow_api.workflows.image_jobs.service import ImageJobs
 from comfy_workflow_api.workflows.video import mp4
 from gateway.test_mcp_server import FakeImageJobs
 from support.fixtures import ROBOT
@@ -73,6 +74,7 @@ class DwdTests(unittest.TestCase):
         task = native.submit('owner', 'abc', compiler.workflow_id, request)
         self.assertEqual(task['actual_resolution'], '720x1280')
         self.assertEqual(task['render_resolution'], '704x1280')
+        self.assertEqual(task['render_adjustment'], 'h3_render_grid')
         self.assertEqual(task['estimated_seconds'], 103)
         self.assertEqual(task['warnings'][0]['reasons'], ['mp4_even_dimensions'])
         self.assertEqual(native.submit('owner', 'abc', compiler.workflow_id, request), task)
@@ -162,6 +164,17 @@ class DwdTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Windows only'):
             configure(self.api.settings, supported=False)
 
+    def test_dwd_only_work_is_visible_ahead_of_an_image_task(self):
+        self.api.settings.update(image_jobs={'max_pending_tasks': 8}, retention={'max_tasks': 8}, poll_interval=1)
+        native = native_queue(self.api, None, retake=False)
+        images = ImageJobs(self.api)
+        with patch('time.time', return_value=100):
+            native.submit('owner', 'video', compiler.workflow_id, self.payload)
+        task_id = str(uuid4())
+        with patch('time.time', return_value=101):
+            images.store.accept(task_id, 'digest', '{}', [], 8, context={'kind': 'image'})
+        self.assertEqual(images.status(task_id)['status_detail']['queue'], {'scope': 'bridge_gpu', 'ahead': 1})
+
     def test_native_and_mcp_share_owner_model_idempotency_and_result(self):
         self.api.settings['omni'].update(enabled=True, multiref_enabled=True)
         native = native_queue(self.api, None, retake=False)
@@ -186,14 +199,29 @@ class DwdTests(unittest.TestCase):
                     self.assertTrue(dwd_caps['generate_audio']['default'])
                     self.assertEqual(set(dwd_caps['modes']), {'first_frame', 'last_frame', 'first_and_last'})
                     self.assertEqual((await http.get('/api/v1/video/capabilities')).status_code, 401)
+                    invalid = {'prompt': 'A blue circle', 'first_frame': b64encode(ROBOT[:24]).decode()}
+                    invalid_http = await http.post('/api/v1/jobs', headers=tokens['first'] | {'Idempotency-Key': 'bad'},
+                                                   json={'workflow': compiler.workflow_id, 'input': invalid})
+                    self.assertEqual(invalid_http.status_code, 400)
+                    self.assertEqual(invalid_http.json()['error']['code'], 'invalid_request')
                     async with mcp() as client:
                         denied = await client.call_tool('video_submit', self.payload | {'request_id': 'example'})
                         self.assertEqual(denied.structured_content['error_code'], 'unauthorized')
                     async with mcp(tokens['first']) as client:
+                        self.assertIn('video_submit, video_status and video_result', client.instructions or '')
                         tools = {tool.name: tool for tool in (await client.list_tools()).tools}
                         model = tools['video_submit'].input_schema['properties']['model']
                         self.assertEqual(model['enum'], ['minimax-h3-omni', 'minimax-h3-dwd'])
                         default = await client.call_tool('video_submit', {key: value for key, value in self.payload.items() if key != 'resolution'} | {'request_id': 'omni'})
+                        replay_omni = await client.call_tool('video_submit', {
+                            'first_frame': self.payload['first_frame'], 'prompt': self.payload['prompt'], 'request_id': 'omni',
+                            'reference_images': [], 'reference_videos': [], 'reference_audios': [],
+                        })
+                        self.assertEqual(replay_omni.structured_content, default.structured_content)
+                        invalid_mcp = await client.call_tool('video_submit', invalid | {
+                            'model': 'minimax-h3-dwd', 'request_id': 'bad',
+                        })
+                        self.assertEqual(invalid_mcp.structured_content['error_code'], 'invalid_request')
                         dwd_args = self.payload | {'model': 'minimax-h3-dwd', 'request_id': 'dwd'}
                         dwd = await client.call_tool('video_submit', dwd_args)
                         self.assertFalse(dwd.is_error, dwd)

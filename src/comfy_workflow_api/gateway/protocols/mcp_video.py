@@ -5,6 +5,7 @@ from typing import Literal
 import anyio
 from pydantic import BaseModel, ConfigDict, Field
 
+from ...workflows.video import OMNI_MODEL
 from ..native.auth import authorize, request_key_pattern
 from ..native.jobs import JobError
 from .mcp_slots import CallSlots
@@ -61,6 +62,10 @@ def tools_for(jobs, clients, worker_ready, structured):
         client = owner(ctx)
         request = SubmitArguments.model_validate(args)
         payload = request.model_dump(exclude={'request_id', 'model'}, exclude_none=True, exclude_unset=True)
+        if (request.model or models.default) == OMNI_MODEL:
+            for field in ('reference_images', 'reference_videos', 'reference_audios'):
+                if payload.get(field) == []:
+                    del payload[field]
         workflow = models.workflow(request.model, payload)
         while worker_ready():
             with slots.claim() as acquired:

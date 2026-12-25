@@ -257,6 +257,7 @@ class OmniDimensionsTests(unittest.TestCase):
             {'resolution': '864x486', 'prepared_pixels': 1_000_000, 'conditioning_pixels': 1_000_000, 'seconds': 172},
         ]
         self.open(mixed=True)
+        self.assertEqual(self.base_runner.resource_profile.capabilities()['default_resolutions'], {'16:9': '864x486'})
         explicit = self.request | {'resolution': '768x448'}
         implicit = self.request | {'aspect_ratio': '16:9'}
         self.assertEqual(self.submit('old', self.base_runner, explicit), original)

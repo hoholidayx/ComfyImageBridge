@@ -171,7 +171,8 @@ class ImageJobs:
                         result['environment_error'] = error
             result['status_detail'] = status_detail(db, row, 'image', self.api.data, environment=snapshot,
                                                     environment_error=result.get('environment_error'),
-                                                    include_peer=self.api.settings.get('omni', {}).get('enabled', False))
+                                                    include_peer=any(self.api.settings.get(adapter, {}).get('enabled')
+                                                                     for adapter in ('omni', 'h3_dwd')))
         return result
 
     def result(self, task_id):

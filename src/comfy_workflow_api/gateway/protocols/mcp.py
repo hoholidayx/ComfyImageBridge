@@ -39,9 +39,7 @@ SERVER_INSTRUCTIONS = (
     f'{POSE_CONTROL_INSTRUCTION} '
     'Keep the host-generated request_id for submission retries. It is also the task_id. '
     'Status tools include status_detail with measured phase progress, separate phase and result-ready ETA ranges, '
-    'observation freshness and a recommended next action. Use relevant facts when a user asks for progress. '
-    'On deployments with H3 Omni enabled, submit video tasks '
-    'through the Bearer-authenticated native HTTP endpoint /api/v1/jobs.'
+    'observation freshness and a recommended next action. Use relevant facts when a user asks for progress.'
 )
 
 

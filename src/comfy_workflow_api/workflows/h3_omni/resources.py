@@ -1,11 +1,9 @@
 """Measured Windows capacity for ordinary PNG-guided H3 clips."""
-from io import BytesIO
 from math import sqrt
-
-from PIL import Image
 
 from ...backend import WorkflowRejected
 from ...client import png_size
+from ...media_input import oriented_png_size
 from . import max_total_image_pixels
 from ..video import maximum_seconds, slow_seconds
 from ..video.graph import parse_resolution, render_grid, render_size
@@ -50,10 +48,7 @@ def dimensions(intent, images):
         width, height = map(int, ratio.split(':'))
     else:
         # Honor PNG orientation when selecting the first available guide or reference.
-        with Image.open(BytesIO(next(iter(images.values()))), formats=['PNG']) as source:
-            width, height = source.size
-            if source.getexif().get(274) in (5, 6, 7, 8):
-                width, height = height, width
+        width, height = oriented_png_size(next(iter(images.values())))
     for standard, size in sample_sizes.items():
         w, h = map(int, standard.split(':'))
         if width * h == height * w:
@@ -187,10 +182,11 @@ class ResourceProfile:
         raise WorkflowRejected('invalid_request', message, details=details)
 
     def capabilities(self):
+        available = {size for size in presets
+                     if self.estimate(size, footprints({'reference_png_0': (1, 1)}, size)) is not None}
         return {
-            'default_resolutions': {ratio: size_text(size) for ratio, size in sample_sizes.items()},
-            'presets': [size_text(size) for size in presets
-                        if self.estimate(size, footprints({'reference_png_0': (1, 1)}, size)) is not None],
+            'default_resolutions': {ratio: size_text(size) for ratio, size in sample_sizes.items() if size in available},
+            'presets': [size_text(size) for size in presets if size in available],
             'max_output_side': max_output_side, 'min_output_side': render_grid, 'frames': frame_count, 'fps': 24,
             'max_reference_images': max_references, 'max_total_images': max_references + len(guide_slots), 'slow_seconds': slow_seconds,
             'maximum_seconds': maximum_seconds, 'limits': self.limits,

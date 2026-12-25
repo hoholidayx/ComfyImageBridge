@@ -40,6 +40,15 @@ def validate_png(data, *, max_side, max_pixels, header_only=False):
         raise ValueError('Reference image must be a valid, bounded PNG') from exc
 
 
+def oriented_png_size(data):
+    try:
+        with Image.open(BytesIO(data), formats=['PNG']) as image:
+            size = image.size
+            return size[::-1] if image.getexif().get(274) in (5, 6, 7, 8) else size
+    except _INVALID_IMAGE as exc:
+        raise ValueError('Reference image must be a valid, bounded PNG') from exc
+
+
 def decode_pngs(images, *, max_image_bytes, max_total_bytes, max_side, max_pixels, header_only=False):
     decoded = []
     remaining = max_total_bytes

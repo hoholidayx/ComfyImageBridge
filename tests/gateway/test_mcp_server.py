@@ -113,7 +113,7 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
         async with self.client() as client:
             self.assertIn('Qwen UNI', client.instructions or '')
             self.assertIn('image_generate', client.instructions or '')
-            self.assertIn('/api/v1/jobs', client.instructions or '')
+            self.assertNotIn('video_submit', client.instructions or '')
             pose_instruction = 'Set pose_control to true to explicitly request PoseStudio.'
             depth_instruction = 'Bridge does not detect depth maps or infer pose intent from the number of references.'
             self.assertIn(pose_instruction, client.instructions or '')

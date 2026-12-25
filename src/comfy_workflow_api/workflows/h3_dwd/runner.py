@@ -26,6 +26,7 @@ class DwdRunner(VideoRunner):
         self.profile = ResourceProfile(config['resource_limits'])
         snapshot_hash = snapshot()[0]['snapshot_sha256']
         limits = json.dumps(self.profile.limits, sort_keys=True, separators=(',', ':'))
+        # Keep the version identity used by queued jobs from 0.27.0.
         self.version = sha256(f'{self.workflow}:2:{snapshot_hash}:{limits}'.encode()).hexdigest()
 
     def status_context(self, payload):

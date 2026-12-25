@@ -1,4 +1,6 @@
 """Compile the pinned FL2VA graph."""
+from copy import deepcopy
+from functools import cache
 from hashlib import sha256
 from importlib.resources import files
 import json
@@ -16,13 +18,18 @@ guide_fields = {'first_frame': 'first_png', 'last_frame': 'last_png'}
 max_output_side = 1280
 
 
-def snapshot():
+@cache
+def _snapshot():
     root = files(__package__)
     manifest = json.loads(root.joinpath('manifest.json').read_bytes())
     graph = root.joinpath('fl2va.json').read_bytes()
     if manifest['workflow'] != workflow_id or manifest['snapshot_sha256'] != sha256(graph).hexdigest():
         raise ValueError('H3 DWD snapshot integrity check failed')
     return manifest, json.loads(graph)
+
+
+def snapshot():
+    return deepcopy(_snapshot())
 
 
 def dimensions_allowed(width, height):

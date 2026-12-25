@@ -1,9 +1,6 @@
 """Independent Windows admission profiles for DWD frame guides."""
-from io import BytesIO
-
-from PIL import Image
-
 from ...client import png_size
+from ...media_input import oriented_png_size
 from ..video import maximum_seconds, slow_seconds
 from ..video.graph import parse_resolution, render_size
 from ..video.images import prepare_video_pngs
@@ -35,11 +32,7 @@ class ResourceProfile:
             raise unsupported_resolution(requested, self.limits)
         ratio = payload.get('aspect_ratio')
         if ratio is None:
-            with Image.open(BytesIO(image), formats=['PNG']) as source:
-                width, height = source.size
-                if source.getexif().get(274) in (5, 6, 7, 8):
-                    width, height = height, width
-            ratio = orientation(width, height)
+            ratio = orientation(*oriented_png_size(image))
         size = sample_sizes.get(ratio)
         if size not in self.limits:
             raise unsupported_resolution(ratio, self.limits)
@@ -56,13 +49,17 @@ class ResourceProfile:
                                 'reasons': ['mp4_even_dimensions']})
         seconds = self.limits[actual]
         prepared_pixels = sum(w * h for w, h in map(png_size, prepared.values()))
-        return {**payload, 'resolution': actual, 'preparation': {
+        render = f'{width}x{height}'
+        receipt = {
             'requested_resolution': requested, 'actual_resolution': actual, 'warnings': warnings,
-            'resource_policy': True, 'image_count': guide_count, 'render_resolution': f'{width}x{height}',
+            'resource_policy': True, 'image_count': guide_count, 'render_resolution': render,
             'prepared_pixels': prepared_pixels, 'conditioning_pixels': budget,
             'generate_audio': payload['generate_audio'],
             'estimated_seconds': seconds, 'slow': seconds > slow_seconds,
-        }}, prepared
+        }
+        if render != actual:
+            receipt['render_adjustment'] = 'h3_render_grid'
+        return {**payload, 'resolution': actual, 'preparation': receipt}, prepared
 
     def capabilities(self):
         return {'presets': list(self.limits), 'default_resolutions': {
