@@ -38,11 +38,6 @@ def render_size(width, height):
     return tuple(side // render_grid * render_grid for side in (width, height))
 
 
-def video_only(graph):
-    del graph['130']['inputs']['audio'], graph['121']
-    return graph
-
-
 def dimensions_allowed(dimensions, limits):
     if limits is None:
         return dimensions == default_dimensions

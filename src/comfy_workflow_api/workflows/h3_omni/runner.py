@@ -23,7 +23,7 @@ from ...task_status.comfy import register
 from . import max_av_image_pixels, max_total_image_pixels
 from .compiler import (
     check_live, compile_graph, default_dimensions, default_resolution, dimensions_allowed,
-    frame_count, max_output_side, output_namespace, parse_resolution, snapshot, video_only, workflow_id,
+    frame_count, max_output_side, output_namespace, parse_resolution, snapshot, workflow_id,
 )
 from .inputs import normalize_guides, prepare_omni_pngs, validate_omni_pngs
 from .resources import ResourceProfile, metrics
@@ -74,7 +74,7 @@ class OmniRunner:
         self.resource_profile = ResourceProfile(config['image_resource_limits']) if 'image_resource_limits' in config else None
         if self.resource_profile is not None:
             limits = json.dumps(self.resource_profile.limits, sort_keys=True, separators=(',', ':'))
-            self.version = sha256(f'{self.version}:windows-image-v1:{limits}'.encode()).hexdigest()
+            self.version = sha256(f'{self.version}:windows-image-v2:{limits}'.encode()).hexdigest()
         self.output_dimensions = config.get('output_dimensions')
         self.image_profiles = {parse_resolution(item['resolution']): item['max_images']
                                for item in config.get('image_profiles', [])}
@@ -183,9 +183,8 @@ class OmniRunner:
             raise WorkflowRejected('invalid_request', f'H3 Omni resolution {resolution} is not enabled on this Bridge')
 
     def compile_task(self, job, payload, paths):
-        graph = compile_graph(job['task_id'], payload['prompt'], job['seed'], paths.get('first_png'), paths.get('last_png'),
-                              resolution=payload.get('resolution', default_resolution))
-        return video_only(graph) if self.resource_profile is not None else graph
+        return compile_graph(job['task_id'], payload['prompt'], job['seed'], paths.get('first_png'), paths.get('last_png'),
+                             resolution=payload.get('resolution', default_resolution))
 
     def _require_dispatch(self):
         if self.environment is not None:
@@ -243,7 +242,8 @@ class OmniRunner:
             'inputs': list(filenames.values()),
             'width': width,
             'height': height,
-            'require_audio': bool(reference_extensions.keys() & inputs.keys()),
+            'require_audio': (self.resource_profile is not None or os.name == 'nt'
+                              or bool(reference_extensions.keys() & inputs.keys())),
             **({'frames': payload['target_frames']} if 'target_frames' in payload else {}),
         })
 

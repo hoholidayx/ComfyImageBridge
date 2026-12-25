@@ -19,7 +19,9 @@
 | 省略 `resolution` | 约 480p。可选 `input.aspect_ratio`（如 `9:16`）。省略画幅时依次按首帧、尾帧、第一张参考图的画幅取值。常用尺寸为横屏 864×486、竖屏 486×864、方形 480×480。 |
 | 明确传 `resolution` | 预设和自定义尺寸共用资源校验。通过校验时按请求尺寸交付，例如 576×1024 或 700×700。MP4 奇数边自动调为最近偶数，等距时尽量保留画幅。成片边长范围为 32–1280 px，实际可用组合由目标机档位决定。 |
 
-使用同一 Bearer 凭据调用 `GET /api/v1/h3-omni/capabilities`，读取预设、默认尺寸、实测资源档位及 180 秒慢速阈值和 600 秒出片上限。成片为静音视频。回执额外返回 `render_resolution`、`image_sizes`、`prepared_pixels`、`conditioning_pixels`、`render_pixel_frames`、`estimated_seconds` 和 `slow`。尺寸或编码调整在 `warnings[].reasons` 标明。完成状态以实际受理到可取片的耗时标记慢速。
+Windows 两条普通视频工作流默认交付带 H3 生成音轨的 MP4。只提交图片即可收到可解码的 32 kHz 立体声。音视频参考输入的支持范围由部署单独决定。
+
+使用同一 Bearer 凭据调用 `GET /api/v1/h3-omni/capabilities`，读取预设、默认尺寸、实测资源档位及时间阈值。超过 180 秒标为慢速，600 秒是实测档位的准入估算上限。已受理任务按原执行流程完成。回执额外返回 `render_resolution`、`image_sizes`、`prepared_pixels`、`conditioning_pixels`、`render_pixel_frames`、`estimated_seconds` 和 `slow`。尺寸或编码调整在 `warnings[].reasons` 标明。完成状态以实际受理到可取片的耗时标记慢速。
 
 超限返回 `400 invalid_request`，`error.details.limits` 列出触发项和相应实测边界。存在保留同画幅与全部素材的可用尺寸时，`error.details.suggested_resolution` 给出该尺寸。更改请求尺寸后用新的幂等键提交。Windows 的安装和实测记录见 [Windows 部署](../windows/README.md)。
 

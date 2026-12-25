@@ -6,6 +6,7 @@ from email.parser import BytesParser
 from hashlib import sha256
 from importlib.util import find_spec
 from io import BytesIO
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -264,6 +265,32 @@ class OmniDimensionsTests(unittest.TestCase):
         self.assertEqual(self.submit('current', self.base_runner, implicit | {'aspect_ratio': '32:18'}), current)
         self.assert_job_error(409, 'request_conflict', 'current', self.base_runner, explicit)
         self.assertEqual(self.submit('explicit', self.base_runner, explicit)['actual_resolution'], '768x448')
+
+    def test_measured_image_workflows_mux_and_verify_generated_audio(self):
+        self.api.settings['omni']['image_resource_limits'] = [
+            {'resolution': '864x486', 'prepared_pixels': 1_000_000, 'conditioning_pixels': 1_000_000, 'seconds': 172},
+        ]
+        self.open(mixed=True)
+        guide = {'prompt': 'A wooden tap', 'first_frame': self.images[0], 'aspect_ratio': '16:9'}
+        pure = {'prompt': 'A wooden tap', 'reference_images': self.images, 'aspect_ratio': '16:9'}
+        module = self.runner_module
+        with patch.object(module, 'check_live'), patch.object(module.host, 'video_python', return_value=None), \
+                patch.object(module, 'verify_mp4') as verify:
+            for runner, request in ((self.base_runner, guide), (self.mixed_runner, pure)):
+                with self.subTest(workflow=runner.workflow):
+                    accepted = self.submit(runner.workflow, runner, request)
+                    task = accepted['task_id']
+                    row, prepared = self.jobs.store.claim(task)
+                    runner._stage(runner.scope(task), row, json.loads(row['payload']), prepared)
+                    graph = read_json(runner.scope(task) / 'graph.json')
+                    self.assertEqual(graph['121']['class_type'], 'VAEDecodeAudio')
+                    self.assertEqual(graph['130']['inputs']['audio'], ['121', 0])
+                    self.assertNotIn('1130', graph)
+                    receipt = read_json(runner.scope(task) / 'receipt.json')
+                    runner.client.request.return_value = b'\0\0\0\x18ftypfixture'
+                    runner.result(task, receipt | {'filename': 'clip_001.mp4'})
+                    self.assertEqual(verify.call_args.args[2:], (864, 486))
+                    self.assertTrue(verify.call_args.kwargs['require_audio'])
 
     def test_measured_budget_accepts_ordered_small_slots_and_suggests_same_aspect(self):
         self.api.settings['omni']['image_resource_limits'] = [
