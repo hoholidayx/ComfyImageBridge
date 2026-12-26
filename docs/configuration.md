@@ -26,7 +26,7 @@ Linux 部署保留完整仓库目录结构，包括配置、脚本、工作流�
 | `environment_monitor.gpu_pci` | 目标 AMD GPU 的完整 PCI 地址。H3 Omni 启用时沿用 `omni.gpu_pci`。独立生图部署可指定此项，缺省时使用配置中的 `omni.gpu_pci` 或唯一识别到的 AMD GPU。 |
 | `mcp.host` / `mcp.port` | 随包配置为 `lan:8787`，启动时选择已连接物理网卡上唯一的 RFC 1918 地址。也可显式指定私网或回环 IPv4。[MCP 部署](mcp.md) |
 | `image_jobs.max_pending_tasks` | 8，MCP 图片队列允许的最大活跃任务数，取正整数。 |
-| `tts.enabled` | `false`。开启后同一 MCP 提供 Breeze 2 Q8 CPU 语音工具，不新增监听，不让语音触发 GPU 后端启动。[CPU TTS 配置与验收](tts.md) |
+| `tts.enabled` | 默认 `false`。仅 Ubuntu 可开启同一 MCP 下的 Breeze 2 Q8 CPU 语音工具。Windows 设为 `true` 会导致 Bridge 启动失败。此项不控制 Mac Studio。[CPU TTS 配置与验收](tts.md) |
 | `h3_image.enabled` | `false`。启用后，HTTP MCP 与 stdio 公开 `minimax-h3-image`。 |
 | `h3_image.max_images` | 2，允许配置 1–16。按目标机的节点能力和实测显存设置。 |
 | `h3_image.max_reference_pixels` | 4194304，每张参考图的视觉、VAE 两条编码路径各自允许的最大像素数。 |

@@ -1,5 +1,7 @@
 # Breeze 配音：同一 MCP，独立 CPU 队列
 
+> **适用范围**　本文描述 Ubuntu 的 `audio.cpp` 实现。Windows Bridge 0.30.0 不提供该服务，设置 `tts.enabled=true` 会阻止启动。Mac Studio 的 Breeze MLX 使用另一套协议，见 [代码审查与 Pi 插件迁移设计](pi-tts-migration.md)。下方历史验收记录不能证明当前实例可用。
+
 Breeze 2 Q8 在 Ubuntu 的 CPU 上合成对白，不必等 GPU 空闲。宿主仍用原有 HTTP `/mcp` 或 SSH stdio，保存任务 ID，断线后可换一个传输取回 WAV。**随包配置默认关闭 TTS**；2026-12-03 的个人内网发行 `0.15.0 / 60df748` 已显式启用，以目标实例的配置和工具发现为准。[上线记录](mcp-rollout.md)包含中文实测；英文指导和英文标签来自模型卡，不是该次实机验收结论。不要为试用 TTS 切换无头模式、启动 GPU 或改 ComfyUI 的环境。
 
 ## Agent 怎么调

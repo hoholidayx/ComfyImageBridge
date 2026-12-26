@@ -20,7 +20,7 @@ Streamable HTTP 的 `/mcp` 与 Ubuntu 原生 stdio 提供同一组生图工具�
 
 H3 视频使用启用模型后的 HTTP MCP 视频工具或同一 Bridge 的原生 `/api/v1/jobs`。两个入口共用任务和幂等键。[视频工具](#视频工具) · [H3 原生任务接口](native-jobs.md)
 
-同一 MCP 入口可按实例启用 [Breeze CPU 语音工具](tts.md)。它们使用独立 CPU 队列，不要求 GPU 或 ComfyUI 就绪。
+Ubuntu 的同一 MCP 入口可按实例启用 [Breeze CPU 语音工具](tts.md)。它们使用独立 CPU 队列，不要求 GPU 或 ComfyUI 就绪。Windows Bridge 不注册这三个工具。[Mac Studio 与 Pi 的接入设计](pi-tts-migration.md)使用独立的语音 HTTP 接口。
 
 ## Windows 部署
 
