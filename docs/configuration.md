@@ -86,8 +86,12 @@ chatr_backend = "90k"
 启用时，`LoraLoaderModelOnly` 用强度 `1.0` 加载 `VNCCS_QI2_PoseStudioV3.safetensors`，接在 fast 的 Turbo LoRA 或 quality 的主模型之后，再进入 `QwenImage21Cache`。Bridge 在提交前核对 ComfyUI 的 LoRA 选项，缺少文件或加载节点时抛出带 `pose_control_unavailable` 错误码的 SDK 异常。临时连接故障在直连 SDK 和 CLI 中按后端不可用报告。MCP 的队列任务会按原 ID 在派发等待时限内重试。[MCP 参数示例](mcp.md#用姿态参考深度图编辑)
 
 
+## H3 普通视频帧数
+
+可传 `duration`（秒，大于 0 且最多 10）或 `frames`（整数 1–240），二选一。两项都省略时默认 124 帧。按 24 fps 向上对齐到 5 + 17k 帧，原长交付，不裁剪。5 秒交付 124 帧，10 秒交付 243 帧（10.125 秒）。Omni 的 `[[omni.image_resource_limits]]` 可按标定样片填写实际 `frames`，省略为 124。各档的渲染、素材、编码像素和时间来自同一组合。
+
 ## H3 DWD 部署配置
 
-Windows 使用 `[h3_dwd].enabled` 单独启用 H3 FL2VA 1.5 两步帧引导视频。每条 `[[h3_dwd.resource_limits]]` 填目标机已验证的偶数 `resolution` 和出片耗时上界 `seconds`。从 0.28.0 起，现有记录直接作为预设和自定义尺寸的资源上界，按 32 像素对齐后的渲染面积和固定 124 帧计算，横、竖、方共用。单张引导图的工作副本像素预算取请求的内部渲染面积，双帧加总。通过已认证的 `GET /api/v1/video/capabilities` 查看 `profiles` 实测记录、`default_resolutions` 约 480p 试跑尺寸和 `presets` 常用尺寸。每个请求通过 `generate_audio` 选择是否交付音轨，默认开启。
+Windows 使用 `[h3_dwd].enabled` 单独启用 H3 FL2VA 1.5 两步帧引导视频。每条 `[[h3_dwd.resource_limits]]` 填目标机已验证的偶数 `resolution` 和出片耗时上界 `seconds`。从 0.28.0 起，现有记录直接作为预设和自定义尺寸的资源上界，以对齐后的渲染面积 × 124 帧作为各档预算，按本次实际渲染帧数计算请求开销，横、竖、方共用。单张引导图的工作副本像素预算取请求的内部渲染面积，双帧加总。通过 `GET /api/v1/video/capabilities` 查看 `profiles` 实测记录、`default_resolutions` 约 480p 试跑尺寸和 `presets` 常用尺寸。每个请求通过 `generate_audio` 选择是否交付音轨，默认开启。
 
 Windows 视频验证可共用 `[video].ffprobe_path`，省略时沿用已有 `[omni].ffprobe_path`。Ubuntu 的正式配置保持 DWD 禁用。[节点安装与 Windows 验收](../windows/README.md#h3-dwd-两步帧引导视频)

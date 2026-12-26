@@ -1,6 +1,8 @@
 # Toonflow H3 Omni 与 DWD 适配
 
-在目标 Bridge 配置并验收图片引导工作流的档位。从 Toonflow 的「设置 → 媒体模型 → 自定义供应商」导入 `adapters/h3Omni.ts` 1.11.0，只填写 Bridge 地址。先升级到 Bridge 0.30.0 或更新版本，再导入新适配器。通过 Toonflow 的官方插件工具安装「首尾帧＋参考图」节点 `frameReferenceVideoNode` 1.7.0。DWD 自定义尺寸需要 Bridge 0.28.0。调用指南见 Toonflow 的 `toonflow-h3-video` Skill 1.7.0。
+在目标 Bridge 配置并验收图片引导工作流的档位。从 Toonflow 的「设置 → 媒体模型 → 自定义供应商」导入 `adapters/h3Omni.ts` 1.12.0，只填写 Bridge 地址。先升级到 Bridge 0.31.0 或更新版本，再导入新适配器。通过 Toonflow 的官方插件工具安装「首尾帧＋参考图」节点 `frameReferenceVideoNode` 1.8.0。DWD 自定义尺寸需要 Bridge 0.28.0。调用指南见 Toonflow 的 `toonflow-h3-video` Skill 1.8.0。
+
+节点 `node:setConfig` 可传 `duration`（秒，大于 0 且最多 10）或 `frames`（整数 1–240），二选一。两项都省略时默认 124 帧。按 24 fps 向上对齐到 5 + 17k 帧，原长交付，不裁剪。5 秒交付 124 帧，10 秒交付 243 帧（10.125 秒）。传 `duration: null` 清除旧值。通过 `node:getConfig` 的 `preparation.requestedFrames`、`frames`、`duration` 核对。供应商不再发布重拍模型，关闭本地片段重拍节点，保留历史数据。
 
 节点支持单首帧、单尾帧、双帧、纯参考图和混合参考。首尾帧各一张，独立参考图最多 9 张，合计最多 11 张。提示词中可用 `@` 选择参考图，重排后引用仍指向原图。
 
@@ -18,6 +20,7 @@ Toonflow 的默认模型沿用 Omni，独立参考图使用 Omni 工作流。选
 
 | 字段 | 用途 |
 | --- | --- |
+| `duration` 或 `other.frames` | 媒体 API 分别传请求秒数或请求帧数。节点工具直接用 `frames`。 |
 | `firstFrame` | 首帧 |
 | `generateAudio` | DWD 可选布尔值，默认开启。传 `false` 交付无音轨 MP4。 |
 | `lastFrame` | 尾帧 |

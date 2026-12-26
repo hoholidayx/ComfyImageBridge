@@ -23,7 +23,7 @@ Windows 原生最小部署放在 E 盘，复用同一套工作流并连接现有
 
 - `pose_control: true` 由调用方显式请求 PoseStudio。Bridge 不识别深度图。恰好两张图是 ChatR Omni v0.2 的 PoseStudio 启用条件之一，普通 UNI 编辑仍可传 1–10 张参考图。[MCP 工具与客户端示例](docs/mcp.md) · [客户端 Skill](skills/comfy-image-mcp/SKILL.md)
 - Ubuntu 可选配 [Breeze 2 Q8 CPU 配音](docs/tts.md)，默认关闭，调用方式见 [Ubuntu 配音 Skill](skills/comfy-tts-mcp/SKILL.md)。Windows Bridge 不提供 TTS。Mac Studio 直连方案见 [TTS 审查与 Pi 插件迁移设计](docs/pi-tts-migration.md)。
-- 可信局域网内，图片和视频无需 API Key 或令牌。H3 视频的 HTTP MCP 与原生 HTTP 共用队列和幂等键。调用 `video_capabilities` 查询可用模型和素材，再用 `video_submit`、`video_status`、`video_result`。默认 Omni，DWD 显式选 `minimax-h3-dwd`。[视频 Skill](skills/comfy-video-mcp/SKILL.md) · [H3 原生任务 API](docs/native-jobs.md) · [Toonflow 适配](docs/toonflow.md)
+- 可信局域网内，图片和视频无需 API Key 或令牌。H3 视频的 HTTP MCP 与原生 HTTP 共用队列和幂等键。调用 `video_capabilities` 查询可用模型和素材，再用 `video_submit`、`video_status`、`video_result`。默认 Omni，DWD 显式选 `minimax-h3-dwd`。Windows 普通片默认 124 帧，支持按秒数或帧数请求，最长请求 10 秒，向上对齐后交付最多 243 帧。[视频 Skill](skills/comfy-video-mcp/SKILL.md) · [H3 原生任务 API](docs/native-jobs.md) · [Toonflow 适配](docs/toonflow.md)
 
 图片、视频与配音的单任务查询均可返回阶段、队列位置、耗时、可用的剩余时间区间及下一步操作。[任务状态与示例](docs/task-status.md)
 

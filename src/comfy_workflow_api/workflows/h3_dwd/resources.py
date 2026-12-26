@@ -4,6 +4,7 @@ from math import prod
 from ...backend import WorkflowRejected
 from ...client import png_size
 from ..video import maximum_seconds, slow_seconds
+from ..video.timing import timing_receipt
 from ..video.graph import max_output_side, measured_size_allowed, parse_resolution, render_grid, render_size
 from ..video.images import prepare_video_pngs
 from ..video.sizing import dimensions, even_size, output_limits, presets, sample_sizes, size_text, suggest_resolution
@@ -18,16 +19,16 @@ class ResourceProfile:
             area = prod(render_size(*parse_resolution(resolution)))
             self.seconds_by_area[area] = max(self.seconds_by_area.get(area, 0), seconds)
 
-    def estimate(self, size):
+    def estimate(self, size, count=frames):
         if measured_size_allowed(size):
-            # DWD encodes each guide at the render size and uses a fixed frame count.
             area = prod(render_size(*size))
-            return min((seconds for measured, seconds in self.seconds_by_area.items() if area <= measured), default=None)
+            return min((seconds for measured, seconds in self.seconds_by_area.items()
+                        if area * count <= measured * frames), default=None)
         return None
 
-    def reject(self, size):
+    def reject(self, size, count=frames):
         exceeded = output_limits(size) or {'render_pixel_frames': {
-            'actual': self.pixel_budget(size, 1) * frames,
+            'actual': self.pixel_budget(size, 1) * count,
             'limit': max(self.seconds_by_area) * frames,
         }}
         key, value = next(iter(exceeded.items()))
@@ -35,7 +36,7 @@ class ResourceProfile:
                  'render_pixel_frames': '渲染像素 × 帧数'}[key]
         bound = value.get('limit', value.get('minimum'))
         message = f"H3 DWD 超出实测范围（{label} {value['actual']:,} / {bound:,}）。"
-        alternative = suggest_resolution(size, lambda candidate: self.estimate(candidate) is not None)
+        alternative = suggest_resolution(size, lambda candidate: self.estimate(candidate, count) is not None)
         if alternative:
             message += f'保留画幅和全部素材可试 {alternative}。'
         raise WorkflowRejected('resolution_unavailable', message,
@@ -44,9 +45,10 @@ class ResourceProfile:
     def prepare(self, payload, inputs):
         requested = dimensions(payload, inputs)
         actual = even_size(requested)
-        seconds = self.estimate(actual)
+        timing = timing_receipt(payload)
+        seconds = self.estimate(actual, timing['frames'])
         if seconds is None:
-            self.reject(actual)
+            self.reject(actual, timing['frames'])
         render = render_size(*actual)
         guide_count = len(inputs)
         budget = prod(render) * guide_count
@@ -59,7 +61,7 @@ class ResourceProfile:
             'requested_resolution': size_text(requested), 'actual_resolution': size_text(actual), 'warnings': warnings,
             'resource_policy': True, 'image_count': guide_count, 'render_resolution': size_text(render),
             'prepared_pixels': sum(map(prod, image_sizes.values())), 'conditioning_pixels': budget,
-            'render_pixel_frames': prod(render) * frames, 'generate_audio': payload['generate_audio'],
+            **timing, 'render_pixel_frames': prod(render) * timing['frames'], 'generate_audio': payload['generate_audio'],
             'image_sizes': {slot: size_text(size) for slot, size in image_sizes.items()},
             'estimated_seconds': seconds, 'slow': seconds > slow_seconds,
         }

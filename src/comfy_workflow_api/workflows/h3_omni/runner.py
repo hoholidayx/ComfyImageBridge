@@ -5,12 +5,13 @@ from math import log
 import os
 
 from ...backend import WorkflowRejected
+from ..video.timing import delivery_frames, fps
 from ..video.graph import max_output_side
 from ..video.runner import VideoRunner, main as run_worker
 from . import max_av_image_pixels, max_total_image_pixels
 from .compiler import (
     check_live, compile_graph, default_dimensions, default_resolution, dimensions_allowed,
-    frame_count, output_namespace, parse_resolution, snapshot, workflow_id,
+    output_namespace, parse_resolution, snapshot, workflow_id,
 )
 from .inputs import normalize_guides, prepare_omni_pngs, validate_omni_pngs
 from .resources import ResourceProfile, metrics
@@ -50,7 +51,8 @@ class OmniRunner(VideoRunner):
     @staticmethod
     def status_context(payload):
         width, height = parse_resolution(payload.get('resolution', default_resolution))
-        return {'width': width, 'height': height, 'frames': payload.get('target_frames', frame_count), 'fps': 24}
+        return {'width': width, 'height': height, 'fps': fps,
+                'frames': payload.get('target_frames', delivery_frames(payload))}
 
     def requires_audio(self, inputs):
         return self.resource_profile is not None or os.name == 'nt' or bool(reference_extensions.keys() & inputs.keys())
@@ -145,7 +147,7 @@ class OmniRunner(VideoRunner):
 
     def compile_task(self, job, payload, paths):
         return compile_graph(job['task_id'], payload['prompt'], job['seed'], paths.get('first_png'), paths.get('last_png'),
-                             resolution=payload.get('resolution', default_resolution))
+                             resolution=payload.get('resolution', default_resolution), length=delivery_frames(payload))
 
 def main(runner_type=OmniRunner):
     run_worker(runner_type)

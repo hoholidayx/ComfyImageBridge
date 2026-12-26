@@ -5,6 +5,7 @@ from typing import Literal
 import anyio
 from pydantic import Field
 
+from ...workflows.video.timing import max_duration, max_frames
 from ...workflows.h3_omni.inputs import max_references
 from ...workflows.h3_omni.model import REFERENCE_FIELDS
 from ...workflows.video import DWD_MODEL, OMNI_MODEL
@@ -18,6 +19,10 @@ class SubmitArguments(_Arguments):
                             description='Unique key per clip across this Bridge. Prefer a UUID. Reuse only with identical inputs. Save the returned task_id separately.')
     model: str | None = None
     prompt: str = Field(min_length=1, max_length=8000)
+    duration: float | None = Field(default=None, strict=True, gt=0, le=max_duration,
+                                   description='Seconds at 24 fps, rounded up to 5 + 17k frames (10 s delivers 243 frames). Omit both timing fields for 124 frames.')
+    frames: int | None = Field(default=None, strict=True, ge=1, le=max_frames,
+                               description='Requested frames instead of duration. Rounded up to 5 + 17k, without trimming. Subject to render budget.')
     first_frame: str | None = Field(default=None, description='First-frame guide, raw base64 PNG. Can be used alone.')
     last_frame: str | None = Field(default=None, description='Last-frame guide, raw base64 PNG. Can be used alone or with first_frame.')
     generate_audio: bool = Field(default=True, examples=[True], description=(
@@ -65,6 +70,8 @@ def submission_schema(capabilities):
     else:
         fields['model']['default'] = capabilities['default_model']
 
+    if not any('max_frames' in model for model in models.values()):
+        del fields['duration'], fields['frames']
     if not retake:
         del fields['mode'], fields['target_frames']
     if 'references' not in modes:
@@ -159,7 +166,7 @@ def tools_for(jobs, worker_ready, structured):
     task_schema = TaskArguments.model_json_schema()
     ordinary = next(iter(capabilities['models'].values()))
     description = ('Submit one video. '
-                   f'Ordinary clips are {ordinary["frames"]} frames at {ordinary["fps"]} fps. '
+                   f'Ordinary clips default to {ordinary["frames"]} frames at {ordinary["fps"]} fps. '
                    'Save the returned task_id for video_status and video_result. See video_capabilities for supported inputs.')
     if 'aspect_ratio' in schema['properties']:
         description += ' On measured routes, omit resolution for a ~480p trial in the requested or source aspect ratio.'

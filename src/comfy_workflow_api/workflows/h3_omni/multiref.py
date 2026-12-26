@@ -2,6 +2,7 @@
 
 from ...backend import BackendUnavailable, WorkflowRejected
 from ...platforms import host
+from ..video.timing import default_frames, delivery_frames
 from .compiler import compile_guided_graph, default_dimensions, default_resolution, parse_resolution, validate_input_path
 from .inputs import normalize_multiref, validate_references
 from .reference_media import ReferenceInspectorUnavailable, verify_reference_mp4
@@ -12,11 +13,11 @@ workflow_id = 'h3-omni-multiref-hybrid-v1'
 
 
 def compile_graph(task_id, prompt, seed, first, last, references, resolution=default_resolution, *,
-                  reference_video=None, reference_audio=None):
+                  reference_video=None, reference_audio=None, length=default_frames):
     has_video, has_audio = reference_video is not None, reference_audio is not None
     if (has_video or has_audio) and parse_resolution(resolution) != default_dimensions:
         raise ValueError(f'H3 Omni audio and video references require {default_resolution}')
-    graph = compile_guided_graph(task_id, prompt, seed, first, last, references, resolution=resolution)
+    graph = compile_guided_graph(task_id, prompt, seed, first, last, references, resolution=resolution, length=length)
     validate_references(prompt, len(references), has_video=has_video, has_audio=has_audio)
     inputs = graph['136']['inputs']
     if not references:
@@ -83,7 +84,8 @@ class OmniMultirefRunner(OmniRunner):
         references = [paths[f'reference_png_{index}'] for index in range(payload['reference_count'])]
         return compile_graph(job['task_id'], payload['prompt'], job['seed'], paths.get('first_png'), paths.get('last_png'),
                              references, payload.get('resolution', default_resolution),
-                             reference_video=paths.get('reference_mp4'), reference_audio=paths.get('reference_wav'))
+                             length=delivery_frames(payload), reference_video=paths.get('reference_mp4'),
+                             reference_audio=paths.get('reference_wav'))
 
 
 if __name__ == '__main__':

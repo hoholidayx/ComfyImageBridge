@@ -130,7 +130,7 @@ class VideoRunner:
             'width': context['width'],
             'height': context['height'],
             **self.audio_policy(payload, inputs),
-            **({'frames': payload['target_frames']} if 'target_frames' in payload else {}),
+            'frames': context['frames'],
         })
 
     def _set_state(self, scope, state, error=None, **fields):

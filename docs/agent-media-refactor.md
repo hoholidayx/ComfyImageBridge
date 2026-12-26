@@ -41,7 +41,7 @@ pi/pi_extensions/
 | --- | --- | --- |
 | 客户端将 Schema 默认值填回请求 | 默认 Omni 加 `generate_audio: true` 被拒，错误提示缺帧 | 从通用 Schema 移除该字段的全局默认值。DWD 仍默认有声。已保证有声的 Omni 普通路线兼容显式 `true`，规范化成省略。对不支持的静音或无法保证的音轨要求，点明字段和能力。 |
 | DWD 首帧加 `reference_images: []` | 提示需要首帧或尾帧 | MCP 路由前统一移除三个空参考数组。DWD 收到非空独立参考素材时指明冲突字段，保留用户选择。 |
-| Windows 普通视频填 `target_frames: 124` | 误入未启用的重拍路线 | 当前部署未启用重拍时隐藏 `mode`、`target_frames`。普通视频说明直接写明固定 124 帧、24 fps。 |
+| Windows 普通视频填 `target_frames: 124` | 误入未启用的重拍路线 | 当前部署未启用重拍时隐藏 `mode`、`target_frames`。普通片默认 124 帧、24 fps，0.31.0 起用 `duration` 或 `frames`。 |
 | 按全局指令用视频 `request_id` 查进度 | 返回 `task_not_found` | 分媒体说明两种 ID 语义。视频提交工具明确指示保存返回的 `task_id`。 |
 | 将 Toonflow 的 `generateAudio` 用于 MCP，或图片 `seed` 传数字 | 只返回通用 Schema 错误 | 保留 `invalid_request`，指出字段、期望类型和修正示例。图片种子是十进制字符串。 |
 | 图片和视频都传 `700x700` | 图片报对齐错误，视频可通过预算校验 | 图片 `size` 写明每边 64–2048 且为 32 的倍数，给出有效示例。视频 `resolution` 独立解释成片尺寸与内部网格。 |

@@ -5,6 +5,7 @@ from ...backend import WorkflowRejected
 from ...client import png_size
 from . import max_total_image_pixels
 from ..video import maximum_seconds, slow_seconds
+from ..video.timing import max_frames, render_frames, timing_capabilities, timing_receipt
 from ..video.graph import max_output_side, measured_size_allowed, parse_resolution, render_grid, render_size
 from ..video.sizing import dimensions, even_size, orientation, output_limits, presets, sample_sizes, size_text, suggest_resolution
 from .compiler import frame_count
@@ -41,16 +42,18 @@ class ResourceProfile:
             raise ValueError('omni.image_resource_limits requires at least one measured limit')
         self.limits = []
         for row in rows:
-            if not isinstance(row, dict) or row.keys() != {'resolution', 'prepared_pixels', 'conditioning_pixels', 'seconds'}:
+            if not isinstance(row, dict) or row.keys() - {'frames'} != {'resolution', 'prepared_pixels', 'conditioning_pixels', 'seconds'}:
                 raise ValueError('Each H3 limit requires resolution, prepared_pixels, conditioning_pixels and seconds')
             size = parse_resolution(row['resolution'])
+            count = row.get('frames', frame_count)
             if (not measured_size_allowed(size)
+                    or type(count) is not int or not 5 <= count <= render_frames(max_frames) or render_frames(count) != count
                     or type(row['prepared_pixels']) is not int or not 1 <= row['prepared_pixels'] <= max_total_image_pixels
                     or type(row['conditioning_pixels']) is not int or row['conditioning_pixels'] < 1
                     or type(row['seconds']) is not int or not 1 <= row['seconds'] <= maximum_seconds):
                 raise ValueError('Invalid measured H3 resource limit')
             width, height = render_size(*size)
-            self.limits.append({**row, 'resolution': size_text(size), 'render_pixel_frames': width * height * frame_count})
+            self.limits.append({**row, 'resolution': size_text(size), 'render_pixel_frames': width * height * count})
         self.prepared_pixels = max(row['prepared_pixels'] for row in self.limits)
 
     def matching(self, size):
@@ -67,19 +70,21 @@ class ResourceProfile:
             requested = dimensions(intent, images)
             actual = even_size(requested)
             w, h = render_size(*actual)
+            timing = timing_receipt(intent)
+            count = timing['frames']
             budgets = {min(pixel_budget, limit['prepared_pixels']) for limit in self.matching(actual)
-                       if w * h * frame_count <= limit['render_pixel_frames']}
+                       if w * h * count <= limit['render_pixel_frames']}
             if not budgets:
                 budgets.add(min(pixel_budget, self.prepared_pixels))
             for budget in sorted(budgets, reverse=True):
                 copies, warnings = prepare_omni_pngs(images, budget, explain=True)
                 sizes = {slot: png_size(data) for slot, data in copies.items()}
-                used = footprints(sizes, actual)
+                used = footprints(sizes, actual, count)
                 seconds = self.estimate(actual, used)
                 if seconds is not None:
                     break
             else:
-                self.reject(actual, sizes, used)
+                self.reject(actual, sizes, used, count)
         except OSError as exc:
             raise ValueError('Expected valid PNG frame guides and references') from exc
         if actual != requested:
@@ -89,14 +94,14 @@ class ResourceProfile:
         receipt = {
             'resource_policy': 1, 'requested_resolution': size_text(requested), 'actual_resolution': size_text(actual),
             'render_resolution': size_text(render), 'warnings': warnings, 'estimated_seconds': seconds,
-            'slow': seconds > slow_seconds, **used,
+            'slow': seconds > slow_seconds, **used, **timing,
             'image_sizes': {slot: size_text(size) for slot, size in sizes.items()},
         }
         if render != actual:
             receipt['render_adjustment'] = 'h3_render_grid'
         return {**intent, 'resolution': size_text(actual), 'preparation': receipt}, copies
 
-    def reject(self, size, images, used):
+    def reject(self, size, images, used, count):
         limits = self.matching(size)
         exceeded = output_limits(size)
         if not exceeded:
@@ -107,7 +112,7 @@ class ResourceProfile:
                             for metric in metrics if used[metric] > nearest[metric]}
             else:
                 exceeded = {'orientation': {'actual': ('square', 'landscape', 'portrait')[orientation(size)]}}
-        alternative = suggest_resolution(size, lambda candidate: self.estimate(candidate, footprints(images, candidate)) is not None)
+        alternative = suggest_resolution(size, lambda candidate: self.estimate(candidate, footprints(images, candidate, count)) is not None)
         details = {'limits': exceeded, 'suggested_resolution': alternative}
         labels = {
             'output_long_edge': '成片长边', 'output_short_edge': '成片短边', 'orientation': '成片画幅',
@@ -127,7 +132,7 @@ class ResourceProfile:
         return {
             'default_resolutions': {ratio: size_text(size) for ratio, size in sample_sizes.items() if size in available},
             'presets': [size_text(size) for size in presets if size in available],
-            'max_output_side': max_output_side, 'min_output_side': render_grid, 'frames': frame_count, 'fps': 24,
+            'max_output_side': max_output_side, 'min_output_side': render_grid, **timing_capabilities(),
             'max_reference_images': max_references, 'max_total_images': max_references + len(guide_slots), 'slow_seconds': slow_seconds,
             'maximum_seconds': maximum_seconds, 'limits': self.limits,
         }

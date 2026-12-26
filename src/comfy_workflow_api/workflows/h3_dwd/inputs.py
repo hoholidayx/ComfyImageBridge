@@ -2,6 +2,7 @@
 from math import gcd
 import re
 
+from ..video.timing import normalize_timing
 from ..video.graph import parse_resolution
 from ..video.images import decode_pictures, max_source_bytes
 from .compiler import guide_fields
@@ -10,7 +11,7 @@ from .compiler import guide_fields
 def normalize(payload):
     if not isinstance(payload, dict):
         raise ValueError('Expected an H3 DWD request object')
-    accepted = {'prompt', 'resolution', 'aspect_ratio', 'generate_audio', *guide_fields}
+    accepted = {'prompt', 'resolution', 'aspect_ratio', 'generate_audio', 'duration', 'frames', *guide_fields}
     if payload.keys() - accepted or not payload.keys() & guide_fields.keys():
         raise ValueError('H3 DWD accepts one or both PNG frame guides, first_frame and last_frame')
     generate_audio = payload.get('generate_audio', True)
@@ -19,7 +20,7 @@ def normalize(payload):
     prompt = payload.get('prompt')
     if not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= 8000:
         raise ValueError('H3 DWD requires a text prompt up to 8000 characters')
-    output = {'prompt': prompt.strip(), 'generate_audio': generate_audio}
+    output = {'prompt': prompt.strip(), 'generate_audio': generate_audio, **normalize_timing(payload)}
     if 'resolution' in payload:
         output['resolution'] = '{}x{}'.format(*parse_resolution(payload['resolution']))
     elif 'aspect_ratio' in payload:

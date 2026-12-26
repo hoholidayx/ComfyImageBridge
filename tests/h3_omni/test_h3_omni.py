@@ -273,8 +273,8 @@ class OmniDimensionsTests(unittest.TestCase):
             {'resolution': '864x486', 'prepared_pixels': 1_000_000, 'conditioning_pixels': 1_000_000, 'seconds': 172},
         ]
         self.open(mixed=True)
-        guide = {'prompt': 'A wooden tap', 'first_frame': self.images[0], 'aspect_ratio': '16:9'}
-        pure = {'prompt': 'A wooden tap', 'reference_images': self.images, 'aspect_ratio': '16:9'}
+        guide = {'prompt': 'A wooden tap', 'first_frame': self.images[0], 'aspect_ratio': '16:9', 'duration': 2}
+        pure = {'prompt': 'A wooden tap', 'reference_images': self.images, 'aspect_ratio': '16:9', 'frames': 48}
         module = self.runner_module
         with patch.object(module, 'check_live'), patch.object(video_runner.host, 'video_python', return_value=None), \
                 patch.object(video_runner, 'verify_mp4') as verify:
@@ -285,6 +285,7 @@ class OmniDimensionsTests(unittest.TestCase):
                     row, prepared = self.jobs.store.claim(task)
                     runner._stage(runner.scope(task), row, json.loads(row['payload']), prepared)
                     graph = read_json(runner.scope(task) / 'graph.json')
+                    self.assertEqual(graph['136']['inputs']['length'], 56)
                     self.assertEqual(graph['121']['class_type'], 'VAEDecodeAudio')
                     self.assertEqual(graph['130']['inputs']['audio'], ['121', 0])
                     self.assertNotIn('1130', graph)
@@ -293,6 +294,7 @@ class OmniDimensionsTests(unittest.TestCase):
                     runner.result(task, receipt | {'filename': 'clip_001.mp4'})
                     self.assertEqual(verify.call_args.args[2:], (864, 486))
                     self.assertTrue(verify.call_args.kwargs['require_audio'])
+                    self.assertEqual(verify.call_args.kwargs['frames'], 56)
 
     def test_measured_budget_accepts_ordered_small_slots_and_suggests_same_aspect(self):
         self.api.settings['omni']['image_resource_limits'] = [

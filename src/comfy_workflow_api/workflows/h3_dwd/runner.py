@@ -5,10 +5,11 @@ import json
 from ...backend import WorkflowRejected
 from ...media_input import validate_png
 from ..video import DWD_MODEL
+from ..video.timing import delivery_frames, timing_capabilities
 from ..video.graph import check_live, parse_resolution
 from ..video.images import max_image_pixels, max_image_side
 from ..video.runner import VideoRunner, main
-from .compiler import compile_graph, fps, frames, output_namespace, snapshot, steps, workflow_id
+from .compiler import compile_graph, fps, output_namespace, snapshot, steps, workflow_id
 from .inputs import normalize
 from .resources import ResourceProfile
 
@@ -31,14 +32,13 @@ class DwdRunner(VideoRunner):
 
     def status_context(self, payload):
         width, height = parse_resolution(payload['resolution'])
-        return {'width': width, 'height': height, 'frames': frames, 'fps': fps, 'model': self.model,
+        return {'width': width, 'height': height, 'frames': delivery_frames(payload), 'fps': fps, 'model': self.model,
                 'generate_audio': payload['generate_audio']}
 
     def capabilities(self):
         return {'modes': dict.fromkeys(('first_frame', 'last_frame', 'first_and_last'), self.workflow),
                 'output_audio': 'generated', 'generate_audio': {'default': True, 'sample_rate': 32000, 'channels': 2},
-                'frames': frames,
-                'fps': fps, 'steps': steps, **self.profile.capabilities()}
+                **timing_capabilities(), 'steps': steps, **self.profile.capabilities()}
 
     def select(self, payload):
         return self.workflow
@@ -48,8 +48,9 @@ class DwdRunner(VideoRunner):
 
     def check_admission(self, payload):
         size = parse_resolution(payload['resolution'])
-        if self.profile.estimate(size) is None:
-            self.profile.reject(size)
+        count = delivery_frames(payload)
+        if self.profile.estimate(size, count) is None:
+            self.profile.reject(size, count)
         preparation = payload['preparation']
         if preparation['prepared_pixels'] > self.profile.pixel_budget(size, preparation['image_count']):
             raise WorkflowRejected('invalid_request', 'H3 DWD frame guides exceed the profile pixel budget')
@@ -60,7 +61,8 @@ class DwdRunner(VideoRunner):
 
     def compile_task(self, job, payload, paths):
         return compile_graph(job['task_id'], payload['prompt'], job['seed'], paths.get('first_png'), payload['resolution'],
-                             last=paths.get('last_png'), generate_audio=payload['generate_audio'])
+                             last=paths.get('last_png'), generate_audio=payload['generate_audio'],
+                             length=delivery_frames(payload))
 
     @staticmethod
     def audio_policy(payload, inputs):

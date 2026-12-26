@@ -54,15 +54,28 @@ E:\ComfyBridge\.venv\Scripts\python.exe -B -m unittest discover -s . -p "test_*.
 
 ## H3 Omni 普通视频
 
-在候选 Bridge 上验证 124 帧、24 fps 的 MP4，成片带可解码的 32 kHz 立体声 H3 生成音轨。单首帧、单尾帧和双帧用 `h3-omni-hybrid-v1`，纯参考图与混合参考用 `h3-omni-multiref-hybrid-v1`。原图、槽位与顺序直接通过原生 API 提交。
+### 0.31.0 普通视频时长验收
 
-在目标机完成空队列出片测试后，在私有 TOML 的 `[omni]` 中启用 `multiref_enabled`，再添加一组或多组 `[[omni.image_resource_limits]]`。每组填写该次通过的 `resolution`、任务副本总像素 `prepared_pixels`、模型实际编码总像素 `conditioning_pixels`、端到端耗时上界 `seconds`。每组数字来自同一组通过的样例。用 Windows WDDM 每秒采样专用和共享显存，记录出片的峰值、耗时和解码规格。耗时从空队列受理计到可取片，600 秒是实测档位的准入估算上限，超过 180 秒标为慢速。已受理任务按原执行流程完成。使用实测档位的实例由同一 API 给出默认尺寸、预设和放行记录。
+2026-12-26，Windows RX 7900 XTX，隔离数据目录与回环 Bridge，共用原 ComfyUI。用合成几何机器人图片逐条提交，下表为 Bridge 受理至可取片的秒数，包含排队。四条 MP4 均经 FFmpeg 全流解码，视频为 H.264、24 fps。有声片为 AAC、32 kHz 立体声，音画时长一致。结果不代表所有画幅和时长的组合均已实测。
+
+| 模型和素材 | 成片 | 请求 | 实际帧 / 秒 | 声音 | 总耗时 |
+| --- | --- | --- | --- | --- | ---: |
+| DWD 首尾帧 | 486×864 | 10 秒 | 243 / 10.125 | 有 | 100.80 |
+| DWD 单尾帧 | 480×480 | 48 帧 | 56 / 2.333 | 无 | 19.58 |
+| Omni 单参考图 | 486×864 | 10 秒 | 243 / 10.125 | 有 | 228.85 |
+| Omni 首尾帧和一张参考图 | 864×486 | 10 秒 | 243 / 10.125 | 有 | 269.54 |
+
+最后一条横屏记录的内部尺寸为 864×480。新增一条同画幅实测档，`resolution = "864x486"`，`frames = 243`，`prepared_pixels = 1259712`，`conditioning_pixels = 1244160`，`seconds = 270`。回退到 0.30.0 时须同时恢复旧配置。其他档位沿用原值。10 秒的 DWD 720×1280 因渲染像素乘帧数超限，提交前返回建议尺寸 504×896。
+
+在候选 Bridge 上验证默认 124 帧与自定义时长的 24 fps MP4，成片带可解码的 32 kHz 立体声 H3 生成音轨。单首帧、单尾帧和双帧用 `h3-omni-hybrid-v1`，纯参考图与混合参考用 `h3-omni-multiref-hybrid-v1`。原图、槽位与顺序直接通过原生 API 提交。
+
+在目标机完成空队列出片测试后，在私有 TOML 的 `[omni]` 中启用 `multiref_enabled`，再添加一组或多组 `[[omni.image_resource_limits]]`。每组填写实际交付帧数 `frames`（省略为 124）、该次通过的 `resolution`、任务副本总像素 `prepared_pixels`、模型实际编码总像素 `conditioning_pixels`、端到端耗时上界 `seconds`。每组数字来自同一组通过的样例。用 Windows WDDM 每秒采样专用和共享显存，记录出片的峰值、耗时和解码规格。耗时从空队列受理计到可取片，600 秒是实测档位的准入估算上限，超过 180 秒标为慢速。已受理任务按原执行流程完成。使用实测档位的实例由同一 API 给出默认尺寸、预设和放行记录。
 
 测试 Bridge 使用独立数据和回环端口。正式切换前排空图片、视频和 ComfyUI 队列，只用现有管理脚本停止和启动 Bridge。保留上一版 app 与配置作为回滚入口，并核对 ComfyUI 监听进程和旧结果。调用方约定见 [Windows 普通视频 API](../docs/native-jobs.md#windows-普通视频)。
 
 ## H3 DWD 两步帧引导视频
 
-原生工作流 `h3-dwd-fl2va-v1` 独立于 Omni。MCP 显式选 `minimax-h3-dwd`。传首帧 PNG、尾帧 PNG 或两帧，固定两步，交付 124 帧、24 fps，默认包含 32 kHz 立体声。需要静音时传 `generate_audio: false`。独立参考素材使用具备对应能力的 Omni。
+原生工作流 `h3-dwd-fl2va-v1` 独立于 Omni。MCP 显式选 `minimax-h3-dwd`。传首帧 PNG、尾帧 PNG 或两帧，固定两步，默认交付 124 帧、24 fps，默认包含 32 kHz 立体声。需要静音时传 `generate_audio: false`。独立参考素材使用具备对应能力的 Omni。
 
 - 在同一个 ComfyUI 的 `custom_nodes` 安装 [ComfyUI-piFlow v1.4.4](https://github.com/Lakonik/ComfyUI-piFlow/tree/d36494a309254a44c175b558abc7cd0719e78082)，固定提交 `d36494a309254a44c175b558abc7cd0719e78082`。停机前排空 Bridge 和 ComfyUI 队列，从原 `Start-ComfyUI.cmd` 入口重启一次加载节点。核对 `DWD Decode`、`Load LakonLab Adapter` 和 `pi-Flow Scheduler` 的节点信息。
 - 在已有模型目录保留 `diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors`、`loras/pi_h3_1_5_2step_dwd_adapter_int8_convrot.safetensors`、`qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors` 和 `minimax_h3_video_vae_int8_convrot.safetensors`。视频 VAE 用于帧引导编码。DWD 节点直接还原视频帧，默认音轨由同一采样结果经 `minimax_h3_audio_vae_fp32.safetensors` 解码。采样仍用实测的 Euler 和固定参数。

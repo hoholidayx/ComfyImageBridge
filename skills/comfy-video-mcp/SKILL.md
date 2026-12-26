@@ -1,6 +1,6 @@
 ---
 name: comfy-video-mcp
-description: 直接调用 ComfyBridge HTTP MCP，用 H3 Omni 或 DWD 将首帧、尾帧或参考图生成视频，选择画幅、尺寸或静音，查询任务、恢复断线并下载 MP4。
+description: 直接调用 ComfyBridge HTTP MCP，用 H3 Omni 或 DWD 将首帧、尾帧或参考图生成视频，选择时长、帧数、画幅、尺寸或静音，查询任务、恢复断线并下载 MP4。
 ---
 
 # 直接生成 H3 视频
@@ -16,7 +16,9 @@ description: 直接调用 ComfyBridge HTTP MCP，用 H3 Omni 或 DWD 将首帧�
 | 指定两步快速 DWD | 显式传 `model: "minimax-h3-dwd"`，至少一张引导帧。独立参考素材与 DWD 冲突时说明限制，保留全部素材等待用户选择。 |
 | 要求静音 | DWD 传 `generate_audio: false`。Windows 普通 Omni 只交付有声视频。 |
 
-普通片固定 124 帧、24 fps，Windows 默认生成 32 kHz 立体声。只需图片即可生成声音。普通片省略 `mode` 和 `target_frames`。实例没有默认模型时需明确传 `model`。
+Windows 普通片可传 `duration`（秒，大于 0 且最多 10）或 `frames`（整数 1–240），二选一。两项都省略时默认 124 帧。按 24 fps 向上对齐到 5 + 17k 帧，原长交付，不裁剪。5 秒交付 124 帧，10 秒交付 243 帧（10.125 秒）。以回执 `frames`、`duration` 报告实际长度，别把请求秒数当成成片长度。超预算时说明原因和同画幅尺寸建议，保留请求时长和全部素材。暂不提供局部重拍。
+
+Windows 默认生成 32 kHz 立体声。只需图片即可生成声音。普通片省略 `mode` 和 `target_frames`。实例没有默认模型时需明确传 `model`。
 
 Windows 未指定尺寸时先跑约 480p。只指定画幅就传 `aspect_ratio`，例如 `9:16`，否则依次按首帧、尾帧、第一张独立参考图推断。用户明确指定尺寸或要求升格时才填 `resolution`，例如 `700x700`。宽高优先，预设和自定义尺寸都按模型预算校验。
 

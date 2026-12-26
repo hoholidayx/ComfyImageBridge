@@ -6,13 +6,12 @@ from importlib.resources import files
 import json
 
 from ...storage import is_job_id
+from ..video.timing import default_frames as frames, fps
 from ..video.graph import measured_size_allowed, parse_resolution, render_size, validate_input_path
 
 
 workflow_id = 'h3-dwd-fl2va-v1'
 output_namespace = 'video/comfy-bridge-dwd'
-frames = 124
-fps = 24
 steps = 2
 guide_fields = {'first_frame': 'first_png', 'last_frame': 'last_png'}
 
@@ -31,7 +30,7 @@ def snapshot():
     return deepcopy(_snapshot())
 
 
-def compile_graph(task_id, prompt, seed, first, resolution, *, last=None, generate_audio=True):
+def compile_graph(task_id, prompt, seed, first, resolution, *, last=None, generate_audio=True, length=frames):
     if not is_job_id(task_id) or not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= 8000:
         raise ValueError('Invalid H3 DWD task ID or prompt')
     if type(seed) is not int or not 0 <= seed < 2**53:
@@ -58,6 +57,6 @@ def compile_graph(task_id, prompt, seed, first, resolution, *, last=None, genera
         graph['1090']['inputs'].update(width=render_width, height=render_height)
     if not generate_audio:
         del graph['120'], graph['121'], graph['130']['inputs']['audio']
-    graph['136']['inputs'].update(prompt=prompt.strip(), width=render_width, height=render_height)
+    conditioning.update(length=length, prompt=prompt.strip(), width=render_width, height=render_height)
     graph['1160']['inputs'].update(width=width, height=height)
     return graph

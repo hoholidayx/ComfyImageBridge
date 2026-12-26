@@ -191,6 +191,39 @@ class DwdTests(unittest.TestCase):
                     inputs = graph[node]['inputs']
                     self.assertEqual((inputs['width'], inputs['height']), tuple(map(int, size.split('x'))))
 
+    def test_time_grid_replay_and_aligned_budget(self):
+        native = native_queue(self.api, None, retake=False)
+        def submit(key, **fields):
+            return native.submit(key, compiler.workflow_id, self.payload | fields)
+
+        self.assertEqual(submit('old'), submit('old', frames=124))
+        for bad in ({'duration': 0}, {'duration': 10.01}, {'frames': True}, {'frames': 3.5},
+                    {'frames': 241}, {'frames': 1, 'duration': 1}):
+            with self.subTest(bad=bad), self.assertRaises(JobError) as error:
+                submit('bad', **bad)
+            self.assertEqual(error.exception.code, 'invalid_request')
+        for n, (seconds, requested, actual) in enumerate(((0.01, 1, 5), (2, 48, 56), (5, 120, 124),
+                                                           (5.25, 126, 141), (10, 240, 243))):
+            key = f'clip{n}'
+            task = submit(key, duration=seconds, resolution='486x864')
+            self.assertEqual(submit(key, frames=requested, resolution='486x864'), task)
+            self.assertEqual((task['requested_frames'], task['frames'], task['duration']),
+                             (requested, actual, actual / 24))
+            self.assertEqual(task['render_pixel_frames'], actual * 480 * 864)
+            with native.store.transaction() as db:
+                row = native.store.find(db, task['task_id'])
+            runner = native.runners[compiler.workflow_id]
+            graph = runner.compile_task(row, json.loads(row['payload']), {'first_png': 'first.png'})
+            self.assertEqual(graph['136']['inputs']['length'], actual)
+            self.assertEqual(graph['130']['inputs']['audio'], ['121', 0])
+        with self.assertRaises(JobError) as error:
+            submit('old', duration=10)
+        self.assertEqual(error.exception.status, 409)
+        with self.assertRaises(JobError) as error:
+            submit('long', duration=10)
+        self.assertEqual(error.exception.details['limits']['render_pixel_frames']['actual'], 704 * 1280 * 243)
+        submit('smaller', duration=10, resolution=error.exception.details['suggested_resolution'])
+
     def test_over_budget_reports_the_limit_and_a_submittable_same_shape_size(self):
         native = native_queue(self.api, None, retake=False)
         request = self.payload | {'last_frame': self.payload['first_frame']}
@@ -225,7 +258,7 @@ class DwdTests(unittest.TestCase):
         dwd = schema()
         self.assertIn('model', dwd['required'])
         common = {'request_id', 'prompt', 'model', 'first_frame', 'last_frame', 'resolution'}
-        self.assertEqual(set(dwd['properties']), common | {'aspect_ratio', 'generate_audio'})
+        self.assertEqual(set(dwd['properties']), common | {'aspect_ratio', 'generate_audio', 'duration', 'frames'})
         self.api.settings['h3_dwd']['enabled'] = False
         omni = self.api.settings['omni']
         omni.update(enabled=True, multiref_enabled=False)

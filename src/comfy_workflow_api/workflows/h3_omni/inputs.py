@@ -8,6 +8,7 @@ from ...media_input import validate_png
 from ..video.images import (decode_pictures, decode_video_pngs as decode_omni_pngs, max_image_pixels,
                             max_image_side, max_input_bytes, max_png_bytes, max_source_bytes,
                             prepare_video_pngs as prepare_omni_pngs)
+from ..video.timing import normalize_timing
 from .compiler import normalize_resolution
 from .reference_media import max_audio_bytes, max_video_bytes, verify_reference_wav
 
@@ -64,7 +65,7 @@ def decode_media_reference(items, format_name, max_bytes):
 def normalize_guides(payload, *, measured=False):
     fields = {'prompt', 'resolution', *guide_fields}
     if measured:
-        fields.add('aspect_ratio')
+        fields.update(('aspect_ratio', 'duration', 'frames'))
     if not isinstance(payload, dict) or 'prompt' not in payload or payload.keys() - fields:
         raise ValueError('Expected prompt and one or both frame guides')
     if not isinstance(payload['prompt'], str):
@@ -88,7 +89,7 @@ def guide_images(payload):
 def normalize_multiref(payload, *, measured=False):
     fields = {'prompt', 'resolution', 'reference_images', 'reference_videos', 'reference_audios', *guide_fields}
     if measured:
-        fields.add('aspect_ratio')
+        fields.update(('aspect_ratio', 'duration', 'frames'))
     if not isinstance(payload, dict) or 'prompt' not in payload or payload.keys() - fields:
         raise ValueError('Expected prompt and H3 Omni reference inputs')
     prompt = payload['prompt']
@@ -121,12 +122,15 @@ def normalize_multiref(payload, *, measured=False):
 
 
 def output_intent(payload, measured):
+    if not measured and ('duration' in payload or 'frames' in payload):
+        raise ValueError('Custom duration requires an image-guided resource profile')
     size = normalize_resolution(payload, preserve_default=measured)
-    if 'aspect_ratio' not in payload or (measured and size):
+    size.update(normalize_timing(payload))
+    if 'aspect_ratio' not in payload or (measured and 'resolution' in size):
         return size
     ratio = payload['aspect_ratio']
     if not measured or not isinstance(ratio, str) or not re.fullmatch(r'[1-9][0-9]{0,3}:[1-9][0-9]{0,3}', ratio):
         raise ValueError('H3 Omni aspect_ratio must be two positive integers, such as 16:9')
     width, height = map(int, ratio.split(':'))
     divisor = gcd(width, height)
-    return {'aspect_ratio': f'{width // divisor}:{height // divisor}'}
+    return {**size, 'aspect_ratio': f'{width // divisor}:{height // divisor}'}

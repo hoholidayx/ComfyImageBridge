@@ -84,6 +84,10 @@ class VideoStatus(JobStatus):
     image_sizes: dict[str, str] | None = None
     prepared_pixels: int | None = None
     conditioning_pixels: int | None = None
+    frames: int | None = None
+    requested_frames: int | None = None
+    fps: int | None = None
+    duration: float | None = None
     render_pixel_frames: int | None = None
     warnings: list[dict] | None = None
     estimated_seconds: float | None = None
