@@ -1,4 +1,4 @@
-"""Shared MCP image and speech tools, plus authenticated HTTP video tools."""
+"""Shared MCP image and speech tools, plus HTTP video tools."""
 import asyncio
 import base64
 import json
@@ -126,7 +126,7 @@ def _validation_error(exc, schema):
     return _error('invalid_request', message, details=details)
 
 
-def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None, native=None, clients=None):
+def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None, native=None):
     home = getattr(jobs, 'home', None)
     upload_slots = CallSlots(home, 'upload')
     generate_slots = CallSlots(home, 'generate')
@@ -250,10 +250,10 @@ def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None, nat
         tools.update(tools_for(tts, tts_ready or worker_ready))
         instructions += ' For CPU speech, submit verbatim dialogue and separate acting instructions using tts_submit.'
 
-    if native is not None and native.video_models is not None and clients:
+    if native is not None and native.video_models is not None:
         from .mcp_video import tools_for as video_tools
-        tools.update(video_tools(native, clients, worker_ready, _structured))
-        instructions += (' For video, use video_submit, video_status and video_result with the same native Bearer credential. '
+        tools.update(video_tools(native, worker_ready, _structured))
+        instructions += (' For video, use video_submit, video_status and video_result. '
                          'Check video_capabilities for enabled modes. Reuse request_id only for identical retries. '
                          'Save the separate task_id returned by video_submit for status and download.')
 
@@ -289,9 +289,9 @@ def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None, nat
                   on_list_tools=list_tools, on_call_tool=call_tool, get_tool_input_schema=input_schema)
 
 
-def create_mcp_app(jobs, *, name, worker_ready, hosts, origins, tts=None, tts_ready=None, native=None, clients=None):
+def create_mcp_app(jobs, *, name, worker_ready, hosts, origins, tts=None, tts_ready=None, native=None):
     server = create_mcp_server(jobs, name=name, worker_ready=worker_ready, tts=tts, tts_ready=tts_ready,
-                               native=native, clients=clients)
+                               native=native)
     return server.streamable_http_app(
         streamable_http_path=MCP_PATH, json_response=True, stateless_http=True, max_request_body_size=MAX_HTTP_BODY,
         transport_security=TransportSecuritySettings(allowed_hosts=hosts, allowed_origins=origins),

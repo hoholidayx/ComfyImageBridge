@@ -2,13 +2,13 @@
 
 ## Agent 直接调用
 
-先从 `tools/list` 读取当前部署的工具、模型和参数。宿主保存请求 ID，把原始 PNG 转成纯 Base64，按素材角色和顺序填入工具参数。下表使用 Bridge 原始工具名。
+可信局域网内只需 Bridge 地址，图片、视频和配音工具均无需 API Key 或令牌。先从 `tools/list` 读取当前部署的工具、模型和参数。宿主保存请求 ID，把原始 PNG 转成纯 Base64，按素材角色和顺序填入工具参数。下表使用 Bridge 原始工具名。
 
 | 目标 | 最短路径 | 任务号和交付 |
 | --- | --- | --- |
 | 当场取一张图 | `image_generate` 传 `request_id`、`prompt`，编辑时加 `images` | 图片的 `request_id` 同时是 `task_id`。成功时从 `content` 取 PNG，超时后用原 ID 续查。 |
 | 后台生图或编辑 | `image_submit` → `image_status` → `image_result` | 任务完成后保存 PNG，核对 `structuredContent.sha256`。 |
-| 生成一条视频 | `video_capabilities` → `video_submit` → `video_status` → `video_result` | 视频的 `request_id` 用于幂等重试。保存受理回执另发的 `task_id` 查进度和取片，用同一 Bearer 下载 MP4。 |
+| 生成一条视频 | `video_capabilities` → `video_submit` → `video_status` → `video_result` | 视频的 `request_id` 用于幂等重试。保存受理回执另发的 `task_id` 查进度和取片，按 `download_path` 直接下载 MP4。 |
 
 按 `status_detail.next_action` 决定下一步。参数错误先读 `error_code` 和 `message`，按 `details.field` 定位参数。例如图片 `seed` 传数字时，`details.example` 给出字符串 `"42"`。在支持声音开关的实例误传 `generateAudio` 时，`details.suggested_field` 给出 `generate_audio`。超出视频预算时读 `details.limits` 和 `details.suggested_resolution`。修改参数后作为新请求提交，重试同一请求则复用原 ID 和原素材。
 
@@ -18,7 +18,7 @@
 
 Streamable HTTP 的 `/mcp` 与 Ubuntu 原生 stdio 提供同一组生图工具，可选择 Qwen UNI 和实例启用的 MiniMax H3 Image，支持单次调用等待出图、后台提交和有序参考图编辑。两个 MCP 传输共用图片队列。模型和档位从 `tools/list` 中的提交工具获取。
 
-H3 视频使用启用模型后的 HTTP MCP 视频工具或同一 Bridge 的原生 `/api/v1/jobs`。两个入口共用 Bearer 凭据和任务归属。[视频工具](#视频工具) · [H3 原生任务接口](native-jobs.md)
+H3 视频使用启用模型后的 HTTP MCP 视频工具或同一 Bridge 的原生 `/api/v1/jobs`。两个入口共用任务和幂等键。[视频工具](#视频工具) · [H3 原生任务接口](native-jobs.md)
 
 同一 MCP 入口可按实例启用 [Breeze CPU 语音工具](tts.md)。它们使用独立 CPU 队列，不要求 GPU 或 ComfyUI 就绪。
 
@@ -67,7 +67,7 @@ max_pending_tasks = 8
 
 `lan` 在启动时选择已连接的物理网卡上唯一的 RFC 1918 IPv4。多地址、桥接网卡或 VLAN 环境可直接填写指定的私网 IP，可用 `ip -br -4 addr` 查看。已运行的 MCP 用 `ubuntu/scripts/mcp-service.sh restart` 应用设置。`status` 中的 `host` 是实际绑定的地址，`owned_listener` 和 `healthy` 均应为 `true`。ComfyUI 仍使用本机回环端口 8188。
 
-客户端使用 `http://<Ubuntu 内网地址>:8787/mcp` 通过局域网直连。可先用 `curl --noproxy '*' http://<Ubuntu 内网地址>:8787/healthz` 检查 Bridge 的 HTTP 与共享 worker。TTS 和 ComfyUI 就绪情况需单独核对。入口使用明文 HTTP，校验 Host 与浏览器 Origin。图片和配音工具免凭据，持有任务 ID 即可查询或取件，限可信局域网使用。视频能力发现、提交、查询、取片和下载均要求原生 Bearer 凭据。
+客户端使用 `http://<Ubuntu 内网地址>:8787/mcp` 通过局域网直连。可先用 `curl --noproxy '*' http://<Ubuntu 内网地址>:8787/healthz` 检查 Bridge 的 HTTP 与共享 worker。TTS 和 ComfyUI 就绪情况需单独核对。入口使用明文 HTTP，校验 Host 与浏览器 Origin。图片和配音凭任务 ID 取件。能访问服务的客户端可以列出视频任务、下载结果和取消等待派发的任务。
 
 ## Ubuntu 原生 stdio
 
@@ -230,19 +230,19 @@ uv run --project . --locked --extra mcp python examples/verify_image_mcp.py \
 
 ## 视频工具
 
-在 HTTP MCP 连接上由宿主设置原生视频的 `Authorization: Bearer …` 请求头。相同凭据用于下面四个工具、能力接口及 MP4 下载。凭据放在宿主连接配置中。Ubuntu stdio 的图片和配音用法沿用现有契约，视频可走已认证的原生 HTTP。
+视频工具使用 HTTP MCP。下载时将 `download_path` 拼到服务根地址，例如 `http://<Bridge-IP>:8787/api/v1/jobs/<task_id>/result`。Ubuntu stdio 继续提供图片和配音，视频可走原生 HTTP。
 
 | 工具 | 调用方法 |
 | --- | --- |
 | `video_capabilities` | 传 `{}`。返回 `default_model`、`models`、`disabled_models`。按模型查看 `modes`、音轨、帧率、试跑尺寸与预算。 |
 | `video_submit` | 传 `request_id`、`prompt` 和所选模型支持的素材字段。工具返回 `task_id`、`workflow`、`version` 与初始状态。 |
 | `video_status` | 带原 `task_id` 续查，按 `status_detail` 显示阶段、耗时和预计剩余时间。 |
-| `video_result` | 任务 `completed` 后传 `task_id`。工具返回已校验的字节数、SHA-256 和 `download_path`。拼接 Bridge 地址，用同一 Bearer 下载 MP4 并核对摘要。 |
+| `video_result` | 任务 `completed` 后传 `task_id`。工具返回生成回执的字节数、SHA-256 和 `download_path`。直接 GET 下载 MP4，Bridge 在下载时复核摘要。 |
 
 - 启用 `minimax-h3-omni` 时，省略 `model` 走 Omni。仅启用 DWD 的实例须显式传 `model`。Windows 的 Omni 普通 8 步路线支持单首帧、单尾帧、双帧、纯参考图及部署已启用的混合参考，默认生成 32 kHz 立体声。参考图放在有序 `reference_images` 数组。Omni 请求的 `reference_images`、`reference_videos` 和 `reference_audios` 可省略或传空数组。支持的音视频参考见部署能力。
 - 两步视频显式传 `model: "minimax-h3-dwd"`。传 `first_frame`、`last_frame` 或同时传两者，PNG 由宿主转为纯 Base64。独立参考素材使用部署已启用的 Omni 路线。
 - DWD 的 `generate_audio` 默认 `true`，仅提供图片即可收到模型生成的 32 kHz 立体声。只有需要静音 MP4 时才传 `false`。从受理或状态回执核对实际值。改开关用新请求 ID，重复提交 0.26.0 已受理的静音请求时在原 ID 上明确传 `false`。
-- 提交 Schema 展示启用模式的参数并集。仅重拍使用 `mode` 和 `target_frames`。普通片固定 124 帧、24 fps。检测到 `video_capabilities` 时优先用它，旧实例缺少该工具时使用同一身份访问 `GET /api/v1/video/capabilities`。两者共用模型注册表。
+- 提交 Schema 展示启用模式的参数并集。仅重拍使用 `mode` 和 `target_frames`。普通片固定 124 帧、24 fps。检测到 `video_capabilities` 时优先用它，旧实例缺少该工具时直接访问 `GET /api/v1/video/capabilities`。两者共用模型注册表。
 - 新版 MCP 对两个模型都将空参考数组视为省略。为兼容旧版，未使用的字段直接省略。保证生成声音的 Omni 普通路线兼容显式 `generate_audio: true`，请求静音会指出该字段与模型冲突。DWD 保留独立的声音开关和默认值。
 - 省略 `resolution` 时可传 `aspect_ratio` 选择约 480p 的试跑画幅。启用实测预算的 Omni 与 0.28.0 起的 DWD 可直接传自定义宽高，例如 `576x1024`，显式尺寸优先，由各模型的实测预算校验。用受理或状态回执的 `actual_resolution` 查成片尺寸，`render_resolution` 和 `render_adjustment` 说明内部渲染调整。
-- `request_id` 用作原生幂等键，和返回的 `task_id` 分别保存。丢失受理回执时用原模型、原素材顺序和原参数重试，也可用 `GET /api/v1/jobs?request_key=...` 找回任务。切换模型须使用新键，否则返回 `request_conflict`。
+- `request_id` 在当前实例的所有视频调用方之间共享，建议每条新片使用新 UUID。它用作原生幂等键，和返回的 `task_id` 分别保存。丢失受理回执时用原模型、原素材顺序和原参数重试，也可用 `GET /api/v1/jobs?request_key=...` 找回任务。历史同键有多条时，按原 `task_id` 选取。切换模型须使用新键，否则返回 `request_conflict`。

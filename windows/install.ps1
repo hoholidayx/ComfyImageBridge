@@ -21,7 +21,7 @@ if ($LASTEXITCODE -ne 0 -or $ver -ne '3.12') {throw 'Supply an existing CPython 
 $account=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 & icacls.exe $HomeDir /inheritance:r /grant:r ("*${account}:(OI)(CI)F") '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
 if ($LASTEXITCODE) {throw 'Unable to restrict access to Bridge root'}
-foreach ($name in @('config','data','logs','secrets','tools')) { New-Item -Force -ItemType Directory (Join-Path $HomeDir $name)|Out-Null }
+foreach ($name in @('config','data','logs','tools')) { New-Item -Force -ItemType Directory (Join-Path $HomeDir $name)|Out-Null }
 $env:UV_PROJECT_ENVIRONMENT=Join-Path $HomeDir '.venv'; $env:UV_CACHE_DIR=Join-Path $HomeDir 'tools\uv-cache'
 $options=@('sync','--project',$App,'--python',$Python,'--locked','--extra','mcp','--no-install-project','--no-python-downloads')
 if($Offline){$options+='--offline'}
@@ -29,12 +29,4 @@ if($Offline){$options+='--offline'}
 if($LASTEXITCODE){throw 'Failed to provision locked environment'}
 $cfg=Join-Path $HomeDir 'config\windows.toml'
 & (Join-Path $PSScriptRoot 'configure.ps1') -HomeDir $HomeDir -ListenHost $ListenHost
-$token=Join-Path $HomeDir 'secrets\local.token'
-if (!(Test-Path -LiteralPath $token)) {
-    $data=New-Object byte[] 32
-    $rng=[Security.Cryptography.RandomNumberGenerator]::Create();try{$rng.GetBytes($data)}finally{$rng.Dispose()}
-    $encoded=[BitConverter]::ToString($data).Replace('-','').ToLowerInvariant()
-    $stream=[IO.File]::Open($token,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
-    try {$bytes=[Text.Encoding]::ASCII.GetBytes($encoded);$stream.Write($bytes,0,$bytes.Length)} finally {$stream.Dispose()}
-}
 Write-Output "Ready to configure: $cfg. The backend and gateway were NOT started."

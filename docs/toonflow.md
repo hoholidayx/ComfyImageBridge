@@ -1,6 +1,6 @@
 # Toonflow H3 Omni 与 DWD 适配
 
-在目标 Bridge 配置并验收图片引导工作流的档位。从 Toonflow 的「设置 → 媒体模型 → 自定义供应商」导入 `adapters/h3Omni.ts` 1.10.0，填写 Bridge 地址和调用方密钥。通过 Toonflow 的官方插件工具安装「首尾帧＋参考图」节点 `frameReferenceVideoNode` 1.7.0。DWD 自定义尺寸需要 Bridge 0.28.0。调用指南见 Toonflow 的 `toonflow-h3-video` Skill 1.7.0。
+在目标 Bridge 配置并验收图片引导工作流的档位。从 Toonflow 的「设置 → 媒体模型 → 自定义供应商」导入 `adapters/h3Omni.ts` 1.11.0，只填写 Bridge 地址。先升级到 Bridge 0.30.0 或更新版本，再导入新适配器。通过 Toonflow 的官方插件工具安装「首尾帧＋参考图」节点 `frameReferenceVideoNode` 1.7.0。DWD 自定义尺寸需要 Bridge 0.28.0。调用指南见 Toonflow 的 `toonflow-h3-video` Skill 1.7.0。
 
 节点支持单首帧、单尾帧、双帧、纯参考图和混合参考。首尾帧各一张，独立参考图最多 9 张，合计最多 11 张。提示词中可用 `@` 选择参考图，重排后引用仍指向原图。
 
@@ -33,4 +33,4 @@ Omni 省略 `images` 或传空数组时走首尾帧工作流。提供参考图�
 
 - 将稳定的 Toonflow 媒体任务 ID 传给供应商。目前适配器的请求键在执行时生成，适配器的恢复入口通过已保存的 Bridge ID 或请求键续查。
 - 检查 NAS 进程重启时的宿主任务加载顺序。已有 checkpoint 的任务应优先走 `resumeTask`。宿主先进入 `generateVideo` 时会生成新的请求键。
-- NAS 调试使用独立的 Toonflow 数据和 Bridge 凭据，记录实际源码版本与验收结果。
+- NAS 调试使用独立的 Toonflow 数据和测试 Bridge 地址，记录实际源码版本与验收结果。

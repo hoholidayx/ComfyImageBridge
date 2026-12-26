@@ -73,16 +73,16 @@ class DwdTests(unittest.TestCase):
         self.assertEqual(set(native.runners), {compiler.workflow_id})
         self.assertIsNone(native.video_models.default)
         request = self.payload | {'resolution': '719x1280'}
-        task = native.submit('owner', 'abc', compiler.workflow_id, request)
+        task = native.submit('abc', compiler.workflow_id, request)
         self.assertEqual(task['actual_resolution'], '720x1280')
         self.assertEqual(task['render_resolution'], '704x1280')
         self.assertEqual(task['render_adjustment'], 'h3_render_grid')
         self.assertEqual(task['estimated_seconds'], 103)
         self.assertEqual(task['warnings'][0]['reasons'], ['mp4_even_dimensions'])
-        self.assertEqual(native.submit('owner', 'abc', compiler.workflow_id, request), task)
-        self.assertEqual(native.submit('owner', 'abc', compiler.workflow_id, request | {'generate_audio': True}), task)
+        self.assertEqual(native.submit('abc', compiler.workflow_id, request), task)
+        self.assertEqual(native.submit('abc', compiler.workflow_id, request | {'generate_audio': True}), task)
         with native.store.transaction() as db:
-            row = native.store.owned(db, 'owner', task['task_id'])
+            row = native.store.find(db, task['task_id'])
         frozen = json.loads(row['payload'])
         self.assertEqual(row['version'], task['version'])
         self.assertEqual(frozen['resolution'], task['actual_resolution'])
@@ -95,15 +95,15 @@ class DwdTests(unittest.TestCase):
         self.assertTrue(receipt['require_audio'])
         self.assertNotIn('forbid_audio', receipt)
         with self.assertRaises(JobError) as error:
-            native.submit('owner', 'abc', compiler.workflow_id, request | {'generate_audio': False})
+            native.submit('abc', compiler.workflow_id, request | {'generate_audio': False})
         self.assertEqual(error.exception.code, 'request_conflict')
-        silent = native.submit('owner', 'silent', compiler.workflow_id,
+        silent = native.submit('silent', compiler.workflow_id,
                                request | {'generate_audio': False, 'last_frame': request['first_frame']})
         self.assertFalse(silent['generate_audio'])
         self.assertEqual(silent['image_count'], 2)
         self.assertEqual(silent['conditioning_pixels'], 2 * task['conditioning_pixels'])
         with native.store.transaction() as db:
-            silent_row = native.store.owned(db, 'owner', silent['task_id'])
+            silent_row = native.store.find(db, silent['task_id'])
         silent_scope = runner.scope(silent['task_id'])
         with patch.object(runner, 'check_graph'):
             runner._stage(silent_scope, silent_row, json.loads(silent_row['payload']), {'first_png': ROBOT, 'last_png': ROBOT})
@@ -119,25 +119,25 @@ class DwdTests(unittest.TestCase):
         task = str(uuid4())
         fingerprint = request_fingerprint(compiler.workflow_id, payload, {'first_png': sha256(ROBOT).hexdigest()})
         with native.store.transaction(immediate=True) as db:
-            native.store.insert(db, task, 'owner', 'old', fingerprint, compiler.workflow_id, 'old-version',
+            native.store.insert(db, task, 'old', fingerprint, compiler.workflow_id, 'old-version',
                                 payload | {'preparation': {'requested_resolution': '720x1280',
                                                            'actual_resolution': '720x1280', 'warnings': [],
                                                            'resource_policy': True}}, 8, sources)
-        replay = native.submit('owner', 'old', compiler.workflow_id, self.payload | {'generate_audio': False})
+        replay = native.submit('old', compiler.workflow_id, self.payload | {'generate_audio': False})
         self.assertEqual(replay['task_id'], task)
         with self.assertRaises(JobError) as error:
-            native.submit('owner', 'old', compiler.workflow_id, self.payload)
+            native.submit('old', compiler.workflow_id, self.payload)
         self.assertEqual(error.exception.code, 'request_conflict')
 
     def test_measured_aspect_default_and_disabled_model_keep_existing_result(self):
         self.api.settings['omni'].update(enabled=True, multiref_enabled=True)
         native = native_queue(self.api, None, retake=False)
         request = {key: value for key, value in self.payload.items() if key != 'resolution'}
-        task = native.submit('owner', 'portrait', compiler.workflow_id, request | {'aspect_ratio': '18:32'})
+        task = native.submit('portrait', compiler.workflow_id, request | {'aspect_ratio': '18:32'})
         self.assertEqual(task['actual_resolution'], '486x864')
         task_id = task['task_id']
         restarted = native_queue(self.api, None, retake=False)
-        self.assertEqual(restarted.submit('owner', 'portrait', compiler.workflow_id, request | {'aspect_ratio': '9:16'}), task)
+        self.assertEqual(restarted.submit('portrait', compiler.workflow_id, request | {'aspect_ratio': '9:16'}), task)
         path = restarted.runners[compiler.workflow_id].result_path(task_id)
         path.parent.mkdir()
         clip = b'fixture for a previously verified clip'
@@ -148,7 +148,7 @@ class DwdTests(unittest.TestCase):
         disabled = native_queue(self.api, None, retake=False)
         self.assertNotIn('minimax-h3-dwd', disabled.video_models.adapters)
         self.assertIn('minimax-h3-dwd', disabled.video_models.capabilities()['disabled_models'])
-        self.assertEqual(disabled.result('owner', task_id), (path, metadata))
+        self.assertEqual(disabled.result(task_id), (path, metadata))
 
     def test_dwd_rejects_sizes_and_material_outside_verified_profiles(self):
         native = native_queue(self.api, None, retake=False)
@@ -160,7 +160,7 @@ class DwdTests(unittest.TestCase):
             ({'steps': 8}, 'invalid_request'),
         ]:
             with self.subTest(fields=fields), self.assertRaises(JobError) as error:
-                native.submit('owner', 'trial', compiler.workflow_id, self.payload | fields)
+                native.submit('trial', compiler.workflow_id, self.payload | fields)
             self.assertEqual(error.exception.code, expected)
         self.assertIsNone(native.pending())
         with self.assertRaisesRegex(ValueError, 'Windows only'):
@@ -182,7 +182,7 @@ class DwdTests(unittest.TestCase):
             ({'aspect_ratio': '1:1'}, '480x480', '480x480', 41),
         ]:
             with self.subTest(fields=fields):
-                task = native.submit('owner', actual, compiler.workflow_id, request | fields)
+                task = native.submit(actual, compiler.workflow_id, request | fields)
                 self.assertEqual((task['actual_resolution'], task['render_resolution'], task['estimated_seconds']),
                                  (actual, render, seconds))
                 self.assertEqual(task['render_pixel_frames'], task['conditioning_pixels'] * compiler.frames)
@@ -197,11 +197,11 @@ class DwdTests(unittest.TestCase):
         for resolution, metric in (('1024x1024', 'render_pixel_frames'), ('1300x730', 'output_long_edge')):
             with self.subTest(resolution=resolution):
                 with self.assertRaises(JobError) as error:
-                    native.submit('owner', resolution, compiler.workflow_id, request | {'resolution': resolution})
+                    native.submit(resolution, compiler.workflow_id, request | {'resolution': resolution})
                 self.assertEqual(error.exception.code, 'resolution_unavailable')
                 self.assertIn(metric, error.exception.details['limits'])
                 suggestion = error.exception.details['suggested_resolution']
-                task = native.submit('owner', 'smaller-' + resolution, compiler.workflow_id, request | {'resolution': suggestion})
+                task = native.submit('smaller-' + resolution, compiler.workflow_id, request | {'resolution': suggestion})
                 self.assertEqual(task['actual_resolution'], suggestion)
                 width, height = map(int, suggestion.split('x'))
                 self.assertEqual(width == height, resolution == '1024x1024')
@@ -212,7 +212,7 @@ class DwdTests(unittest.TestCase):
         native = native_queue(self.api, None, retake=False)
         images = ImageJobs(self.api)
         with patch('time.time', return_value=100):
-            native.submit('owner', 'video', compiler.workflow_id, self.payload)
+            native.submit('video', compiler.workflow_id, self.payload)
         task_id = str(uuid4())
         with patch('time.time', return_value=101):
             images.store.accept(task_id, 'digest', '{}', [], 8, context={'kind': 'image'})
@@ -241,15 +241,13 @@ class DwdTests(unittest.TestCase):
             self.assertEqual(set(retake), common | media | {'mode', 'target_frames'})
             self.assertEqual(retake['reference_images']['anyOf'][0]['maxItems'], 1)
 
-    def test_native_and_mcp_share_owner_model_idempotency_and_result(self):
+    def test_native_and_mcp_share_model_idempotency_and_result(self):
         self.api.settings['omni'].update(enabled=True, multiref_enabled=True, image_resource_limits=[
             {'resolution': '864x486', 'prepared_pixels': 1_000_000, 'conditioning_pixels': 1_000_000, 'seconds': 172},
         ])
         native = native_queue(self.api, None, retake=False)
-        clients = {'first': 'example-owner', 'second': 'example-other'}
-        app = create_app(FakeImageJobs(), host='127.0.0.1', port=8787, native_jobs=native, clients=clients)
+        app = create_app(FakeImageJobs(), host='127.0.0.1', port=8787, native_jobs=native)
         base = 'http://127.0.0.1:8787'
-        tokens = {name: {'Authorization': f'Bearer {token}'} for name, token in clients.items()}
 
         async def check():
             async with app.router.lifespan_context(app):
@@ -260,24 +258,18 @@ class DwdTests(unittest.TestCase):
                             async with Client(streamable_http_client(f'{base}/mcp', http_client=transport)) as client:
                                 yield client
 
-                    capabilities = (await http.get('/api/v1/video/capabilities', headers=tokens['first'])).json()
+                    capabilities = (await http.get('/api/v1/video/capabilities')).json()
                     self.assertEqual(capabilities['default_model'], 'minimax-h3-omni')
                     dwd_caps = capabilities['models']['minimax-h3-dwd']
                     self.assertEqual(dwd_caps['output_audio'], 'generated')
                     self.assertTrue(dwd_caps['generate_audio']['default'])
                     self.assertEqual(set(dwd_caps['modes']), {'first_frame', 'last_frame', 'first_and_last'})
-                    self.assertEqual((await http.get('/api/v1/video/capabilities')).status_code, 401)
                     invalid = {'prompt': 'A blue circle', 'first_frame': b64encode(ROBOT[:24]).decode()}
-                    invalid_http = await http.post('/api/v1/jobs', headers=tokens['first'] | {'Idempotency-Key': 'bad'},
+                    invalid_http = await http.post('/api/v1/jobs', headers={'Idempotency-Key': 'bad'},
                                                    json={'workflow': compiler.workflow_id, 'input': invalid})
                     self.assertEqual(invalid_http.status_code, 400)
                     self.assertEqual(invalid_http.json()['error']['code'], 'invalid_request')
                     async with mcp() as client:
-                        denied = await client.call_tool('video_submit', self.payload | {'request_id': 'example'})
-                        self.assertEqual(denied.structured_content['error_code'], 'unauthorized')
-                        denied = await client.call_tool('video_capabilities', {})
-                        self.assertEqual(denied.structured_content['error_code'], 'unauthorized')
-                    async with mcp(tokens['first']) as client:
                         self.assertIn('video_submit, video_status and video_result', client.instructions or '')
                         discovery = await client.call_tool('video_capabilities', {})
                         self.assertEqual(discovery.structured_content, capabilities)
@@ -325,7 +317,14 @@ class DwdTests(unittest.TestCase):
                         self.assertEqual(default.structured_content['workflow'], 'h3-omni-hybrid-v1')
                         conflict = await client.call_tool('video_submit', dwd_args | {'request_id': 'omni'})
                         self.assertEqual(conflict.structured_content['error_code'], 'request_conflict')
-                        replay = await http.post('/api/v1/jobs', headers=tokens['first'] | {'Idempotency-Key': 'dwd'},
+                        omni_id = default.structured_content['task_id']
+                        listing = await http.get('/api/v1/jobs?request_key=omni')
+                        self.assertEqual([item['task_id'] for item in listing.json()['items']], [omni_id])
+                        cancelled = await http.post(f'/api/v1/jobs/{omni_id}/cancel')
+                        self.assertEqual(cancelled.json()['state'], 'cancelled')
+                        resumed = await client.call_tool('video_status', {'task_id': omni_id})
+                        self.assertEqual(resumed.structured_content['state'], 'cancelled')
+                        replay = await http.post('/api/v1/jobs', headers={'Idempotency-Key': 'dwd'},
                                                  json={'workflow': compiler.workflow_id, 'input': custom})
                         self.assertEqual(replay.json()['task_id'], task)
                         path = native.runners[compiler.workflow_id].result_path(task)
@@ -336,14 +335,22 @@ class DwdTests(unittest.TestCase):
                         status = await client.call_tool('video_status', {'task_id': task})
                         VideoStatus.model_validate(status.structured_content, strict=True)
                         self.assertEqual(status.structured_content['workflow'], compiler.workflow_id)
-                        result = await client.call_tool('video_result', {'task_id': task})
+                        with patch('comfy_workflow_api.gateway.native.jobs.file_digest') as digest:
+                            result = await client.call_tool('video_result', {'task_id': task})
+                            digest.assert_not_called()
                         download = result.structured_content['download_path']
-                        self.assertEqual((await http.get(download, headers=tokens['first'])).content, clip)
-                        self.assertEqual((await http.get(download)).status_code, 401)
-                        self.assertEqual((await http.get(download, headers=tokens['second'])).status_code, 404)
-                    async with mcp(tokens['second']) as different:
-                        result = await different.call_tool('video_result', {'task_id': task})
-                        self.assertEqual(result.structured_content['error_code'], 'task_not_found')
+                        self.assertEqual((await http.get(download)).content, clip)
+                        legacy = {'Authorization': 'Bearer obsolete'}
+                        self.assertEqual((await http.get(download, headers=legacy)).content, clip)
+                    async with mcp(legacy) as different:
+                        again = await different.call_tool('video_result', {'task_id': task})
+                        self.assertEqual(again.structured_content, result.structured_content)
+                    path.write_bytes(b'x' * len(clip))
+                    self.assertEqual((await http.get(download)).json()['error']['code'], 'result_unavailable')
+                    path.unlink()
+                    async with mcp() as client:
+                        missing = await client.call_tool('video_result', {'task_id': task})
+                        self.assertEqual(missing.structured_content['error_code'], 'result_unavailable')
 
         asyncio.run(check())
 

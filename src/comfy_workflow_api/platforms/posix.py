@@ -21,11 +21,6 @@ def gateway_main(argv):
     return main(argv)
 
 
-def private_token(stream):
-    info = os.fstat(stream.fileno())
-    return not (info.st_mode & 0o077) and info.st_uid == os.geteuid()
-
-
 def service_paths(root, settings, resolve_path):
     service = settings.get('service', {})
     comfy = resolve_path(service.get('comfy_dir', '~/workspace/ComfyUI'), root)

@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from comfy_workflow_api.backend import WorkflowRejected
-from comfy_workflow_api.gateway.native.jobs import JobError, Jobs
+from comfy_workflow_api.gateway.native.jobs import Jobs
 from comfy_workflow_api.storage import read_json, try_file_lock, write_json
 from comfy_workflow_api.workflows.h3_omni import runner as omni
 from comfy_workflow_api.workflows.h3_omni.multiref import OmniMultirefRunner
@@ -55,7 +55,7 @@ class WindowsOmniTests(unittest.TestCase):
         scope = runner.scope(task)
         payload = {'prompt': 'Blue cube <Picture 1>'}
         with jobs.store.transaction(immediate=True) as db:
-            jobs.store.insert(db, task, 'owner', 'replay', 'synthetic-fingerprint', runner.workflow, runner.version,
+            jobs.store.insert(db, task, 'replay', 'synthetic-fingerprint', runner.workflow, runner.version,
                               payload, 5, {'first_png': source, 'last_png': source}, runner.status_context(payload))
         history_entered, allow_history = Event(), Event()
         self.addCleanup(allow_history.set)
@@ -109,8 +109,7 @@ class WindowsOmniTests(unittest.TestCase):
         fresh_runner = omni.OmniRunner(self.api)
         fresh_jobs = Jobs(self.api.data, [fresh_runner], 3)
         self.assertEqual(fresh_runner.status(task)['state'], 'collecting')
-        with self.assertRaisesRegex(JobError, 'not found'):
-            fresh_jobs.status('another-owner', task)
+        self.assertEqual(fresh_jobs.status(task)['task_id'], task)
         self.assertEqual(len(posts), 1)
         self.assertFalse((scope / 'resources.json').exists())
 

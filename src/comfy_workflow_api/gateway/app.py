@@ -15,7 +15,7 @@ SERVICE = 'comfy-image-mcp'
 
 
 class _CheckHTTPHeaders:
-    """Apply exact Host and Origin validation to all service routes."""
+    """The MCP transport already checks its own Host and Origin."""
 
     def __init__(self, app, *, hosts, origins):
         self.app = app
@@ -23,7 +23,7 @@ class _CheckHTTPHeaders:
         self.origins = frozenset(value.encode('ascii') for value in origins)
 
     async def __call__(self, scope, receive, send):
-        if scope['type'] == 'http':
+        if scope['type'] == 'http' and scope['path'] != MCP_PATH:
             headers = scope['headers']
             hosts = [value for name, value in headers if name == b'host']
             origins = [value for name, value in headers if name == b'origin']
@@ -34,8 +34,7 @@ class _CheckHTTPHeaders:
         await self.app(scope, receive, send)
 
 
-def create_app(jobs, *, host, port, run_worker=None, shared_worker=None, native_jobs=None, clients=None,
-               tts=None):
+def create_app(jobs, *, host, port, run_worker=None, shared_worker=None, native_jobs=None, tts=None):
     """Managed deployments attach to the same worker as the stdio frontends."""
     hosts = [f'{host}:{port}']
     if port == 80:
@@ -58,7 +57,7 @@ def create_app(jobs, *, host, port, run_worker=None, shared_worker=None, native_
     # Never acknowledge a fresh speech task on the strength of an image thread alone.
     mcp_app = create_mcp_app(jobs, name=SERVICE, worker_ready=worker_ready, hosts=hosts, origins=origins,
                              tts=tts, tts_ready=getattr(shared_worker, 'tts_ready', lambda: False),
-                             native=native_jobs, clients=clients)
+                             native=native_jobs)
 
     @asynccontextmanager
     async def lifespan(_application):
@@ -83,7 +82,7 @@ def create_app(jobs, *, host, port, run_worker=None, shared_worker=None, native_
     ]
     if native_jobs is not None:
         from .protocols.native_http import routes as native_routes
-        routes.extend(native_routes(native_jobs, clients, worker_ready))
+        routes.extend(native_routes(native_jobs, worker_ready))
     app = Starlette(routes=routes, lifespan=lifespan)
     app.add_middleware(_CheckHTTPHeaders, hosts=hosts, origins=origins)
     return app

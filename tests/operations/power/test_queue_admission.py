@@ -38,7 +38,7 @@ class QueueAdmissionTest(unittest.TestCase):
     def submit(self, kind, key):
         if kind == 'image':
             return self.images.submit(key, 'Draw a red square')
-        return self.native.submit('owner', key, 'example', {'prompt': 'Square', 'frame': 'png'})
+        return self.native.submit(key, 'example', {'prompt': 'Square', 'frame': 'png'})
 
     def test_receiving_and_persisted_requests_each_prevent_sleep(self):
         for kind in ('image', 'native'):
@@ -85,7 +85,7 @@ class QueueAdmissionTest(unittest.TestCase):
         self.submit('image', old_image)
         video = self.submit('native', old_video)
         self.images.store.finish(old_image, 'failed', 'backend_unavailable', None, None, 4)
-        self.native.cancel('owner', video['task_id'])
+        self.native.cancel(video['task_id'])
         entered, release = Event(), Event()
 
         def pause(api):
@@ -116,7 +116,7 @@ class QueueAdmissionTest(unittest.TestCase):
 
         def after_sample(_):
             self.assertTrue(read_json(state)['bridge_queue_active'])
-            self.native.cancel('owner', job['task_id'])
+            self.native.cancel(job['task_id'])
 
         with patch.object(guard, 'matches', return_value=True), patch.object(guard, 'identity', return_value={'pid': 8}), \
              patch.object(guard, 'Client', return_value=client), \
@@ -138,7 +138,7 @@ class QueueAdmissionTest(unittest.TestCase):
                     db.execute('PRAGMA busy_timeout=0')
                     with self.assertRaisesRegex(sqlite3.OperationalError, 'locked'):
                         db.execute('BEGIN IMMEDIATE')
-        self.native.cancel('owner', video['task_id'])
+        self.native.cancel(video['task_id'])
         self.images.store.finish(image['task_id'], 'failed', 'backend_unavailable', None, None, 4)
         with startup_demand(self.api.data, reserve=True) as created:
             self.assertIsNone(created)
@@ -153,6 +153,6 @@ class QueueAdmissionTest(unittest.TestCase):
             write_json(guard.home(self.api) / 'state.json', {'phase': 'watching', 'supervisor': {}, 'worker': {}})
             with patch.object(guard, 'matches', return_value=True):
                 guard.maintain_queue(self.api, epoch)
-            self.native.cancel('owner', job['task_id'])
+            self.native.cancel(job['task_id'])
             guard.maintain_queue(self.api, epoch)
             self.assertEqual(start.call_count, 1)

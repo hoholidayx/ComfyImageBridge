@@ -223,14 +223,13 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
     async def test_image_routes_are_mcp_only_with_native_video_enabled(self):
         video = Mock(video_models=None)
         video.list.return_value = {"tasks": []}
-        app = create_app(self.jobs, host='127.0.0.1', port=8787, native_jobs=video, clients={'local': 'fixture'})
+        app = create_app(self.jobs, host='127.0.0.1', port=8787, native_jobs=video)
         async with AsyncClient(transport=ASGITransport(app), base_url=self.base) as http:
             self.assertEqual((await http.get('/v1/models')).status_code, 404)
             for path in ('/v1/images/generations', '/v1/images/edits'):
                 self.assertEqual((await http.post(path)).status_code, 404)
             self.assertEqual(self.jobs.received, [])
-            self.assertEqual((await http.get('/api/v1/jobs')).status_code, 401)
-            response = await http.get('/api/v1/jobs', headers={'Authorization': 'Bearer fixture'})
+            response = await http.get('/api/v1/jobs')
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json(), video.list.return_value)
 
@@ -240,7 +239,7 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(healthy.json()['service'], 'comfy-image-mcp')
         self.assertEqual((await self.http.get('/healthz', headers={'Host': 'untrusted.test'})).status_code, 421)
         self.assertEqual((await self.http.get('/healthz', headers={'Origin': 'null'})).status_code, 403)
-        self.assertEqual((await self.http.post('/mcp', headers={'Origin': 'http://untrusted.test'})).status_code, 403)
+        self.assertEqual((await self.http.post('/mcp', json={}, headers={'Origin': 'http://untrusted.test'})).status_code, 403)
         self.assertEqual((await self.http.post('/mcp', headers={'Content-Length': str(MAX_HTTP_BODY + 1)})).status_code,
                          413)
 

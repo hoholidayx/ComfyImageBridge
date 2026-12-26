@@ -33,9 +33,8 @@ CONVERSATION = "synthetic-acceptance"
 
 
 @asynccontextmanager
-async def connect(url, token):
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
-    async with AsyncClient(headers=headers, trust_env=False) as http:
+async def connect(url):
+    async with AsyncClient(trust_env=False) as http:
         transport = streamable_http_client(url, http_client=http)
         async with Client(transport, read_timeout_seconds=15) as client:
             yield client
@@ -177,7 +176,6 @@ def main():
     transport = parser.add_mutually_exclusive_group(required=True)
     transport.add_argument("--url", help="Full Streamable HTTP MCP endpoint URL")
     transport.add_argument("--stdio-root", type=Path, help="Launch native stdio from this Ubuntu deployment")
-    parser.add_argument("--token-env", help="Read the MCP bearer token from this environment variable")
     parser.add_argument("--model", help="Select an image model advertised by the Bridge")
     parser.add_argument("--generate", action="store_true", help="Submit a real synthetic generation request")
     parser.add_argument("--edit", action="store_true", help="Additionally submit a real two-reference edit")
@@ -192,8 +190,6 @@ def main():
     if args.wait_seconds < 1:
         parser.error("--wait-seconds must be positive")
     if args.stdio_root is not None:
-        if args.token_env:
-            parser.error("--token-env applies only to --url")
         root = args.stdio_root.expanduser().resolve()
         command = root/".venv/bin/comfy-image-mcp"
         if not command.is_file() or not os.access(command, os.X_OK):
@@ -221,13 +217,7 @@ def http_connection(args, parser):
     if (url.scheme not in {"http", "https"} or not url.hostname or url.username is not None
             or url.query or url.fragment):
         parser.error("--url must be an HTTP(S) endpoint without inline credentials, query or fragment")
-    token = os.environ.get(args.token_env) if args.token_env else None
-    if args.token_env and not token:
-        parser.error("The MCP bearer token environment variable is unset or empty")
-    if token and url.scheme == "http" and url.hostname not in {"127.0.0.1", "::1", "localhost"}:
-        parser.error("A bearer token requires HTTPS or a loopback HTTP endpoint")
-
-    return partial(connect, args.url, token)
+    return partial(connect, args.url)
 
 
 if __name__ == "__main__":

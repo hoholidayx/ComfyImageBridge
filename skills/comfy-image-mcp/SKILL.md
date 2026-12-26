@@ -5,6 +5,8 @@ description: 用 ComfyImageBridge MCP 的 ChatR Omni、原版 Qwen Image 2.1 UNI
 
 # ComfyImageBridge 生图
 
+局域网直连只需 Bridge 地址。取图时用任务 ID 调 `image_result`，从 MCP 内容块读取 PNG，无需 API Key、令牌或额外下载链接。
+
 ## 发现工具并选择工作流
 
 在宿主已配置的 MCP 连接上调用 `tools/list`，查找 `image_generate`、`image_submit`、`image_status` 和 `image_result`。宿主可能为工具名添加服务前缀。HTTP 与 Ubuntu stdio 连接到同一部署时共用任务 ID。

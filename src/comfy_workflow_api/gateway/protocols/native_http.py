@@ -1,4 +1,4 @@
-"""Authenticated asynchronous task routes. Rendering stays in the shared worker."""
+"""Asynchronous task routes. Rendering stays in the shared worker."""
 import asyncio
 import json
 import re
@@ -7,18 +7,16 @@ from starlette.responses import FileResponse, JSONResponse
 from starlette.routing import Route
 
 from ...storage import is_job_id
-from ..native.auth import authorize, request_key_pattern
-from ..native.jobs import JobError
+from ..native.jobs import JobError, request_key_pattern
 
 max_body = 48 * 1024**2
 
 
-def routes(jobs, clients, worker_ready):
+def routes(jobs, worker_ready):
     submit_slots = asyncio.Semaphore(2)
 
     async def handle(request):
         try:
-            owner = authorize(request.headers.get('authorization', ''), clients)
             if request.url.path == '/api/v1/video/capabilities':
                 if jobs.video_models is None:
                     raise JobError(404, 'unknown_workflow', 'Video model discovery is unavailable')
@@ -54,7 +52,7 @@ def routes(jobs, clients, worker_ready):
                     if (not isinstance(payload, dict) or set(payload) != {'workflow', 'input'}
                             or not isinstance(payload['workflow'], str)):
                         raise JobError(400, 'invalid_request', 'Expected workflow and input')
-                    data = await asyncio.to_thread(jobs.submit, owner, key, payload['workflow'], payload['input'])
+                    data = await asyncio.to_thread(jobs.submit, key, payload['workflow'], payload['input'])
                 return JSONResponse(data, status_code=202, headers={'Cache-Control': 'no-store'})
             if task_id is None:
                 limit = request.query_params.get('limit', '20')
@@ -64,21 +62,19 @@ def routes(jobs, clients, worker_ready):
                         and re.fullmatch(r'[0-9]{1,19}', cursor) and 1 <= int(cursor) <= 2**63-1
                         and (key is None or request_key_pattern.fullmatch(key))):
                     raise JobError(400, 'invalid_request', 'Invalid task list filter')
-                data = await asyncio.to_thread(jobs.list, owner, int(limit), int(cursor), key)
+                data = await asyncio.to_thread(jobs.list, int(limit), int(cursor), key)
             elif request.url.path.endswith('/result'):
-                path, result = await asyncio.to_thread(jobs.result, owner, task_id)
+                path, result = await asyncio.to_thread(jobs.result, task_id)
                 return FileResponse(path, media_type='video/mp4', headers={
                     'Cache-Control': 'no-store', 'X-Content-SHA256': result['sha256'],
                 })
             elif request.method == 'POST':
-                data = await asyncio.to_thread(jobs.cancel, owner, task_id)
+                data = await asyncio.to_thread(jobs.cancel, task_id)
             else:
-                data = await asyncio.to_thread(jobs.status, owner, task_id)
+                data = await asyncio.to_thread(jobs.status, task_id)
             return JSONResponse(data, headers={'Cache-Control': 'no-store'})
         except JobError as exc:
             headers = {'Cache-Control': 'no-store'}
-            if exc.status == 401:
-                headers['WWW-Authenticate'] = 'Bearer'
             error = {'code': exc.code, 'message': str(exc)}
             if exc.details is not None:
                 error['details'] = exc.details

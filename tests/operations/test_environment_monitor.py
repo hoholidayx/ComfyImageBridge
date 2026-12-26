@@ -163,9 +163,9 @@ class EnvironmentMonitorTest(unittest.TestCase):
         manager = ComfyUIManager(self.root, settings=self.api.settings)
         jobs = Jobs(self.api.data, [], 4)
         with jobs.store.transaction(immediate=True) as db:
-            jobs.store.insert(db, 'video', 'owner', 'key', 'fp', 'video', 'v1', {}, 1, {})
+            jobs.store.insert(db, 'video', 'key', 'fp', 'video', 'v1', {}, 1, {})
         def probe(*args, **kwargs):
-            jobs.cancel('owner', 'video')
+            jobs.cancel('video')
             if expire_image:
                 self.store.finish('image', 'failed', 'backend_unavailable', None, None, 4)
             return {'status': 'idle'}

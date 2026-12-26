@@ -2,6 +2,16 @@
 
 原生服务和 `/mcp` 共用 Bridge 监听端口。H3 Omni 和 H3 DWD 共用原生任务队列、GPU 派发和结果验证。调用前核对目标实例的工作流开关和已放行尺寸。Qwen UNI 生图见 [MCP 接入](mcp.md)。
 
+## 可信局域网接入
+
+能访问 Bridge 的客户端都可直接查询能力、提交任务、列出视频历史、下载已完成的 MP4，也可以取消等待派发的任务。旧 `Authorization` 头会被忽略。图片用 `image_result` 取 PNG，视频用 `GET /api/v1/jobs/{task_id}/result` 取 MP4。
+
+升级到 0.30.0 时先切换 Bridge，再更新调用方。新服务不读取 `[gateway.client_tokens]` 指向的文件，保留旧配置和文件可供回滚。无密钥的新版调用方不能直接连接要求认证的旧视频接口。
+
+每个新视频使用独立请求键，建议生成 UUID。所有客户端共享同一组键。旧库中若有多个客户端曾使用同一键，按键查询会列出全部匹配任务，重放返回 `409 request_conflict`。用原任务 ID 查状态或取片，避免选错结果。
+
+## 工作流
+
 | 工作流 | 输入 |
 | --- | --- |
 | `h3-omni-hybrid-v1` | 首帧、尾帧或两帧。提供的帧兼作 `<Picture 1>`，两帧齐全时由首帧承担。 |
@@ -22,7 +32,7 @@
 
 Windows 两条普通视频工作流默认交付带 H3 生成音轨的 MP4。只提交图片即可收到可解码的 32 kHz 立体声。音视频参考输入的支持范围由部署单独决定。
 
-使用同一 Bearer 凭据调用 `GET /api/v1/h3-omni/capabilities`，读取预设、默认尺寸、实测资源档位及时间阈值。超过 180 秒标为慢速，600 秒是实测档位的准入估算上限。已受理任务按原执行流程完成。回执额外返回 `render_resolution`、`image_sizes`、`prepared_pixels`、`conditioning_pixels`、`render_pixel_frames`、`estimated_seconds` 和 `slow`。尺寸或编码调整在 `warnings[].reasons` 标明。完成状态以实际受理到可取片的耗时标记慢速。
+调用 `GET /api/v1/h3-omni/capabilities`，读取预设、默认尺寸、实测资源档位及时间阈值。超过 180 秒标为慢速，600 秒是实测档位的准入估算上限。已受理任务按原执行流程完成。回执额外返回 `render_resolution`、`image_sizes`、`prepared_pixels`、`conditioning_pixels`、`render_pixel_frames`、`estimated_seconds` 和 `slow`。尺寸或编码调整在 `warnings[].reasons` 标明。完成状态以实际受理到可取片的耗时标记慢速。
 
 超限返回 `400 invalid_request`，`error.details.limits` 列出触发项和相应实测边界。存在保留同画幅与全部素材的可用尺寸时，`error.details.suggested_resolution` 给出该尺寸。更改请求尺寸后用新的幂等键提交。Windows 的安装和实测记录见 [Windows 部署](../windows/README.md)。
 
@@ -54,14 +64,11 @@ HTTP 请求体最大 48 MiB。PNG 原素材每边最多 8192 px，面积最多 3
 
 1. 在目标主机检出固定的 ComfyBridge 提交，执行 `uv sync --project . --locked --extra mcp --no-editable`。完整检出提供 Qwen 的 SDK 配置和快照，以及全部 Python 模块。Omni 的 API 执行图作为包数据安装。
 2. 在主机维护独立私有配置。可把 `COMFY_BRIDGE_CONFIG` 指向绝对路径，并在 `ubuntu/scripts/mcp-service.sh` 的所有调用沿用它。配置 `data_dir` 为固定的部署数据路径。命令和日志由现有管理脚本记录。
-3. 按目标卡填写 `omni.gpu_pci`，并将 `omni.enabled` 设为 `true`。给每个调用方设置一个不同的 Bearer 密钥文件。密钥文件须由 Bridge 运行用户拥有，权限为 `0600`，至少 32 个 ASCII 字符。只让可信内网客户端访问监听端口。
+3. 按目标卡填写 `omni.gpu_pci`，并将 `omni.enabled` 设为 `true`。监听地址选择可信局域网的 IP。
 
 ```toml
 [gateway]
 max_pending_tasks = 8
-
-[gateway.client_tokens]
-toonflow = "/path/to/private/toonflow.token"
 
 [omni]
 enabled = true
@@ -87,7 +94,7 @@ H3 派发后由 ComfyUI 管理执行队列，由 Bridge Monitor 提供任务温�
 
 ## 请求与恢复
 
-所有原生请求使用 `Authorization: Bearer …`。提交还需 `Idempotency-Key`，为不超过 128 字符的字母、数字、点、下划线或短横线。以下 JSON 使用一张参考图生成视频。仅使用帧引导时，工作流填 `h3-omni-hybrid-v1`，输入包含 `prompt` 和至少一个帧字段 `first_frame` 或 `last_frame`，也可指定 `resolution`。
+提交使用 `Idempotency-Key`，为不超过 128 字符的字母、数字、点、下划线或短横线。以下 JSON 使用一张参考图生成视频。仅使用帧引导时，工作流填 `h3-omni-hybrid-v1`，输入包含 `prompt` 和至少一个帧字段 `first_frame` 或 `last_frame`，也可指定 `resolution`。
 
 ```json
 {
@@ -104,9 +111,9 @@ H3 派发后由 ComfyUI 管理执行队列，由 Bridge Monitor 提供任务温�
 
 ### 模型发现与任务标识
 
-`GET /api/v1/video/capabilities` 使用相同的原生 Bearer 凭据，返回 `default_model`、`models` 和 `disabled_models`。每个启用模型公布输入模式到工作流 ID 的映射、步数、帧率、音轨和可用尺寸。仅启用 DWD 时 `default_model` 为 `null`，MCP 请求须显式指定模型。Omni 的兼容路径 `GET /api/v1/h3-omni/capabilities` 提供已配置的实测资源信息，无实测档位时返回 404。
+`GET /api/v1/video/capabilities` 返回 `default_model`、`models` 和 `disabled_models`。每个启用模型公布输入模式到工作流 ID 的映射、步数、帧率、音轨和可用尺寸。仅启用 DWD 时 `default_model` 为 `null`，MCP 请求须显式指定模型。Omni 的兼容路径 `GET /api/v1/h3-omni/capabilities` 提供已配置的实测资源信息，无实测档位时返回 404。
 
-原生请求仍直接指定 `workflow`。MCP 的 `video_submit` 接受 `model`，按输入模式映射到工作流。两种提交入口使用同一个任务库和幂等命名空间。MCP 的 `request_id` 等于原生 HTTP 的 `Idempotency-Key`，受理后使用 Bridge 返回的 `task_id` 查状态、取片。相同身份和幂等键下切换模型或改素材返回 `request_conflict`。任务在受理时记录工作流及版本，续查、取片和派发恢复按该记录执行。[MCP 视频工具](mcp.md#视频工具)
+原生请求仍直接指定 `workflow`。MCP 的 `video_submit` 接受 `model`，按输入模式映射到工作流。两种提交入口使用同一个任务库和幂等命名空间。MCP 的 `request_id` 等于原生 HTTP 的 `Idempotency-Key`，受理后使用 Bridge 返回的 `task_id` 查状态、取片。复用同一幂等键时切换模型或改素材返回 `request_conflict`。任务在受理时记录工作流及版本，续查、取片和派发恢复按该记录执行。[MCP 视频工具](mcp.md#视频工具)
 
 MCP 的 `video_capabilities` 与上述通用 HTTP 能力接口返回相同数据。`default_resolutions` 只列出实测档位覆盖的约 480p 尺寸。启用重拍时可从 `retake_profiles` 读取各尺寸的帧数范围。
 
@@ -172,11 +179,11 @@ Bridge 将参考视频末帧复制到下一个 H3 帧格，在交付片尾放置
 
 | 接口 | 响应 |
 | --- | --- |
-| `POST /api/v1/jobs` | 持久接单后返回 HTTP 202 和 `task_id`、`state`。同一调用方和幂等键的规范化输入相同时返回原任务。改变工作流、素材顺序或尺寸意图时请使用新幂等键，冲突返回 409。等待和运行任务达到配置上限时返回 429。 |
+| `POST /api/v1/jobs` | 持久接单后返回 HTTP 202 和 `task_id`、`state`。幂等键和规范化输入都相同时返回原任务。改变工作流、素材顺序或尺寸意图时请使用新幂等键，冲突返回 409。等待和运行任务达到配置上限时返回 429。 |
 | `GET /api/v1/jobs` | 返回 `items` 和 `next_cursor`。支持 `limit`、`cursor`，或按精确的 `request_key` 找回丢失受理响应的任务。 |
 | `GET /api/v1/jobs/{id}` | 返回已持久化状态和 `status_detail`。状态包括 `queued`、`dispatching`、`submitted`、`running`、`collecting`、`completed`、`failed`、`cancelled`、`unknown`。 |
 | `POST /api/v1/jobs/{id}/cancel` | 取消等待派发的任务，保留任务记录。已进入派发返回 409。 |
-| `GET /api/v1/jobs/{id}/result` | 取回 MP4 文件流。响应带 `X-Content-SHA256`，任务回执的 `result` 带字节数和哈希。服务端在每次取件前复核文件大小与 SHA-256，文件缺失或内容损坏时返回 `409 result_unavailable`。 |
+| `GET /api/v1/jobs/{id}/result` | 取回 MP4 文件流。响应带 `X-Content-SHA256`，任务回执的 `result` 带字节数和哈希。`video_result` 查文件类型和大小，服务端在实际下载时复核 SHA-256，文件缺失或内容损坏时返回 `409 result_unavailable`。 |
 
 Bridge 按同一任务 ID 恢复。调用方断连后查询原 ID 或原幂等键。ComfyUI 明确拒绝校验时任务为 `failed/prompt_rejected`。提交状态不确定时观察原 prompt 的队列或历史，客户端可按原任务继续查。媒体转存和分镜归属由调用方处理。
 

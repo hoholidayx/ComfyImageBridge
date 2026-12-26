@@ -123,7 +123,7 @@ class StatusTests(unittest.TestCase):
         target = self.image(at=100)
         video = uuid()
         with native.transaction() as db, patch('time.time', return_value=99):
-            native.insert(db, video, 'private-owner', 'k', 'fp', 'video', 'v1', {}, 1, {}, {'kind': 'video'})
+            native.insert(db, video, 'k', 'fp', 'video', 'v1', {}, 1, {}, {'kind': 'video'})
         prompt = uuid()
         with self.store.transaction() as db:
             db.execute("UPDATE jobs SET state='queued',prompt_id=? WHERE task_id=?", (prompt, first))

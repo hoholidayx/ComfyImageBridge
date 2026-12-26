@@ -1,5 +1,11 @@
 # 变更记录
 
+## 0.30.0 · 可信局域网直连
+
+- 视频 MCP 和原生 HTTP 免密，旧客户端携带的 Authorization 头不再参与任务选择。视频任务列表、取片和排队取消对能访问 Bridge 的客户端开放。图片仍通过 MCP 直接取回 PNG。
+- 视频请求键在同一实例共享。遇到多条同键的旧记录时，按任务 ID 查询和取片。`video_result` 返回下载路径，实际下载时才复核文件摘要。
+- 先升级 Bridge，再更新只需地址的 Toonflow 适配器 1.11.0。见[迁移说明](docs/native-jobs.md#可信局域网接入)。
+
 ## 0.29.0 · Agent 直连 MCP
 
 - HTTP MCP 增加带 Bearer 身份的 `video_capabilities`，按实例公布视频输入参数和状态结构。普通有声 Omni 兼容显式请求声音，DWD 可省略空参考数组。参数错误提示冲突字段和可用选项。[视频 Skill](skills/comfy-video-mcp/SKILL.md)

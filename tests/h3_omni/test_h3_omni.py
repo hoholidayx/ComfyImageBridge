@@ -119,7 +119,7 @@ class OmniDimensionsTests(unittest.TestCase):
         self.jobs = Jobs(self.api.data, [self.base_runner, self.mixed_runner], 10)
 
     def submit(self, key, runner, payload):
-        return self.jobs.submit('client', key, runner.workflow, payload)
+        return self.jobs.submit(key, runner.workflow, payload)
 
     def assert_job_error(self, status, code, key, runner, payload):
         with self.assertRaises(JobError) as raised:
@@ -180,7 +180,7 @@ class OmniDimensionsTests(unittest.TestCase):
         resized = self.submit('eleven-uhd', self.mixed_runner, payload | {'reference_images': [uhd] * 9})
         self.assertEqual(len(resized['warnings']), 11)
         self.assertEqual({warning['to'] for warning in resized['warnings']}, {'2048x1152'})
-        self.assertEqual(self.jobs.status('client', resized['task_id'])['warnings'], resized['warnings'])
+        self.assertEqual(self.jobs.status(resized['task_id'])['warnings'], resized['warnings'])
 
     def test_exact_image_budgets_and_the_lower_deployment_limit(self):
         self.open(mixed=True, av=True)
@@ -401,7 +401,7 @@ class OmniDimensionsTests(unittest.TestCase):
             self.assert_job_error(503, 'backend_unavailable', 'unavailable', self.mixed_runner, payload)
             inspect.side_effect = ValueError('synthetic invalid MP4')
             self.assert_job_error(400, 'invalid_request', 'bad-video', self.mixed_runner, payload)
-        self.assertEqual(self.jobs.list('client', 20, 2**63-1, None)['items'], [accepted])
+        self.assertEqual(self.jobs.list(20, 2**63-1, None)['items'], [accepted])
 
     def test_media_form_limits_and_unbound_prompt_references(self):
         from comfy_workflow_api.workflows.h3_omni import inputs
@@ -556,10 +556,10 @@ class OmniDimensionsTests(unittest.TestCase):
         self.open()
         self.mixed_runner.start = Mock()
         dispatch_tick(self.image_jobs, self.jobs)
-        task = self.jobs.status('client', pending['task_id'])
+        task = self.jobs.status(pending['task_id'])
         self.assertEqual((task['state'], task['error_code']), ('failed', 'workflow_unavailable'))
         self.mixed_runner.start.assert_not_called()
-        self.assertEqual(self.jobs.result('client', done['task_id']), (output, result))
+        self.assertEqual(self.jobs.result(done['task_id']), (output, result))
         self.assertEqual(self.submit('done', self.mixed_runner, self.mixed)['state'], 'completed')
 
     def test_only_current_compiler_version_dispatches(self):
@@ -572,7 +572,7 @@ class OmniDimensionsTests(unittest.TestCase):
                 executor.start = Mock()
                 dispatch_tick(self.image_jobs, self.jobs)
                 executor.start.assert_not_called()
-                result = self.jobs.status('client', task['task_id'])
+                result = self.jobs.status(task['task_id'])
                 self.assertEqual((result['state'], result['error_code']), ('failed', 'workflow_version_unavailable'))
 
     def test_native_request_stages_uploads_and_reconciles_reference_media(self):
@@ -587,8 +587,8 @@ class OmniDimensionsTests(unittest.TestCase):
         client_id = '00000000-0000-4000-8000-000000000008'
         runner.progress_feed = Mock()
         runner.progress_feed.arm.return_value = client_id
-        app = Starlette(routes=routes(self.jobs, {'client': 'synthetic-token'}, lambda: True))
-        headers = {'Authorization': 'Bearer synthetic-token', 'Idempotency-Key': 'media'}
+        app = Starlette(routes=routes(self.jobs, lambda: True))
+        headers = {'Idempotency-Key': 'media'}
 
         async def submit():
             async with AsyncClient(transport=ASGITransport(app), base_url='http://test', trust_env=False) as client:
@@ -706,7 +706,7 @@ class OmniDimensionsTests(unittest.TestCase):
         self.assertEqual(executor.client.upload.call_count, 3)
         self.assertEqual(executor.status(task_id)['error_code'], 'prompt_rejected')
         dispatch_tick(self.image_jobs, self.jobs)
-        self.assertEqual(self.jobs.status('client', task_id)['state'], 'failed')
+        self.assertEqual(self.jobs.status(task_id)['state'], 'failed')
 
     def test_http_uses_the_verified_grid_and_reports_adjustments(self):
         from httpx2 import ASGITransport, AsyncClient
@@ -715,12 +715,12 @@ class OmniDimensionsTests(unittest.TestCase):
 
         self.api.settings['omni']['max_total_image_pixels'] = 64
         self.open(mixed=True, limits=dimensions)
-        app = Starlette(routes=routes(self.jobs, {'client': 'synthetic-token'}, lambda: True))
+        app = Starlette(routes=routes(self.jobs, lambda: True))
 
         async def check_http():
             async with AsyncClient(transport=ASGITransport(app), base_url='http://test', trust_env=False) as client:
                 for executor, payload in ((self.base_runner, self.request), (self.mixed_runner, self.mixed)):
-                    headers = {'Authorization': 'Bearer synthetic-token', 'Idempotency-Key': executor.workflow}
+                    headers = {'Idempotency-Key': executor.workflow}
                     adjusted = await client.post('/api/v1/jobs', headers=headers | {'Idempotency-Key': executor.workflow + '-adjust'}, json={
                         'workflow': executor.workflow, 'input': payload | {'resolution': '800x512'},
                     })

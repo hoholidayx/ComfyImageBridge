@@ -2,7 +2,7 @@
 
 ## 网关与工作流模块
 
-公共包位于根目录 `src/comfy_workflow_api/`。Windows 通过 `platforms/windows_gateway.py` 装配 HTTP 服务，图片与视频共用进程内派发器。平台适配负责服务路径、进程识别、凭据访问、GPU 资源观察、视频 worker 和参考图编码节点。Windows 使用持锁线程运行 H3，调用本机 ffprobe 验收，不加载 Linux 运维模块。下文的独立进程、温控与睡眠门禁属于 Linux 部署。
+公共包位于根目录 `src/comfy_workflow_api/`。Windows 通过 `platforms/windows_gateway.py` 装配 HTTP 服务，图片与视频共用进程内派发器。平台适配负责服务路径、进程识别、GPU 资源观察、视频 worker 和参考图编码节点。Windows 使用持锁线程运行 H3，调用本机 ffprobe 验收，不加载 Linux 运维模块。下文的独立进程、温控与睡眠门禁属于 Linux 部署。
 
 Ubuntu 的 Bridge HTTP 应用与每个 stdio 子进程分别装配协议。HTTP MCP 和 stdio 共用同一份 MCP Server 定义。两者通过 `workflows/image_jobs/` 访问同一 SQLite 队列，H3 原生任务由 `gateway/native/` 受理。独立的 `gateway/worker.py` 持有数据目录的 worker 锁，恢复任务、协调两套队列并向 ComfyUI 的 `/prompt` 提交执行图。
 
@@ -12,7 +12,7 @@ Ubuntu 的 Bridge HTTP 应用与每个 stdio 子进程分别装配协议。HTTP 
 
 `gateway/dispatch.py` 先核对两套队列中已派发的任务，再按收单顺序选择下一项，时间相同时原生任务优先。图片和视频都进入 ComfyUI 自己的队列。H3 Omni 子进程持有排他提交锁，单次 `/prompt` 请求结束后释放该锁，并持有自己的任务锁直到收尾。丢失回执时根据原 prompt ID 查询，缺少证据时保留未知状态。
 
-原生接口接入客户端见[任务接口](native-jobs.md)。Asset Studio 已从 Bridge 构建和运行依赖中移除。
+视频 MCP 和原生 HTTP 共用实例级请求键，按任务 ID 查询、下载和取消。数据库保留旧 `owner` 列用于兼容已有任务库，访问与重试不按该列筛选。原生接口接入客户端见[任务接口](native-jobs.md)。Asset Studio 已从 Bridge 构建和运行依赖中移除。
 
 ## 内网 MCP
 

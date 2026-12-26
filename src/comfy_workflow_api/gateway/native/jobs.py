@@ -2,7 +2,9 @@
 from contextlib import nullcontext
 from hashlib import file_digest, sha256
 import json
+import re
 import secrets
+import stat
 import time
 import uuid
 
@@ -11,6 +13,9 @@ from .store import NativeJobStore
 from ...task_status import TERMINAL
 from ...task_status.view import status_detail
 from ...workflows.video import RUN_DIRECTORY, slow_seconds
+
+
+request_key_pattern = re.compile(r'[a-zA-Z0-9._-]{1,128}')
 
 
 class JobError(ValueError):
@@ -66,12 +71,18 @@ class Jobs:
             return self._public(row)
         raise JobError(409, 'request_conflict', 'Idempotency key is already bound to other inputs')
 
-    def submit(self, owner, request_key, workflow, payload):
+    def _by_key(self, db, request_key):
+        rows = self.store.by_key(db, request_key)
+        if len(rows) > 1:
+            raise JobError(409, 'request_conflict', 'Multiple historical tasks share this key. Use task_id to retrieve one.')
+        return rows[0] if rows else None
+
+    def submit(self, request_key, workflow, payload):
         if workflow not in self.runners:
             raise JobError(400, 'unknown_workflow', 'Workflow is not enabled')
         runner = self.runners[workflow]
         with self.store.transaction() as db:
-            row = self.store.by_key(db, owner, request_key)
+            row = self._by_key(db, request_key)
         if row and row['workflow'] != workflow:
             raise JobError(409, 'request_conflict', 'Idempotency key is already bound to another workflow')
         try:
@@ -93,16 +104,16 @@ class Jobs:
                 if self.environment is not None:
                     self.environment.require_gpu_available()
                 with self.store.transaction(immediate=True) as db:
-                    row = self.store.by_key(db, owner, request_key)
+                    row = self._by_key(db, request_key)
                     if row:
                         return self._replay(row, fingerprint, runner, normalized, image_hashes)
                     if self.store.pending_count(db) >= self.max_pending:
                         raise JobError(429, 'queue_full', 'The Bridge native task queue is full')
                     context = {'kind': 'video', 'workflow': workflow}
                     context.update(runner.status_context(normalized))
-                    self.store.insert(db, task_id, owner, request_key, fingerprint, workflow, runner.version,
+                    self.store.insert(db, task_id, request_key, fingerprint, workflow, runner.version,
                                       normalized, secrets.randbelow(2**31), inputs, context)
-                    return self._public(self._owned(db, owner, task_id))
+                    return self._public(self._task(db, task_id))
         except WorkflowRejected as exc:
             raise JobError(400, exc.code, str(exc), details=exc.details) from exc
         except JobError:
@@ -111,21 +122,21 @@ class Jobs:
             raise JobError(400, 'invalid_request', str(exc)) from exc
         except BackendUnavailable as exc:
             with self.store.transaction() as db:
-                row = self.store.by_key(db, owner, request_key)
+                row = self._by_key(db, request_key)
             if row:
                 return self._replay(row, fingerprint, runner, normalized, image_hashes)
             raise JobError(503, getattr(exc, 'code', 'backend_unavailable'), str(exc)) from exc
 
-    def _owned(self, db, owner, task_id):
-        row = self.store.owned(db, owner, task_id)
+    def _task(self, db, task_id):
+        row = self.store.find(db, task_id)
         if row is None:
             raise JobError(404, 'task_not_found', 'Task was not found')
         return row
 
-    def status(self, owner, task_id):
+    def status(self, task_id):
         with self.store.transaction() as db:
             db.execute('BEGIN')
-            row = self._owned(db, owner, task_id)
+            row = self._task(db, task_id)
             result = self._public(row)
             snapshot = None
             if self.environment is not None and row['state'] not in TERMINAL:
@@ -142,37 +153,46 @@ class Jobs:
                     result['slow'] = True
         return result
 
-    def list(self, owner, limit, before, request_key):
-        rows = self.store.list(owner, limit, before, request_key)
+    def list(self, limit, before, request_key):
+        rows = self.store.list(limit, before, request_key)
         if request_key is not None:
             return {'items': [self._public(row) for row in rows], 'next_cursor': None}
         return {'items': [self._public(row) for row in rows[:limit]],
                 'next_cursor': rows[limit-1]['rowid'] if len(rows) > limit else None}
 
-    def cancel(self, owner, task_id):
+    def cancel(self, task_id):
         with self.store.transaction(immediate=True) as db:
-            row = self._owned(db, owner, task_id)
+            row = self._task(db, task_id)
             if row['state'] == 'cancelled':
                 return self._public(row)
             if row['state'] != 'queued':
                 raise JobError(409, 'task_already_dispatched', 'Only waiting tasks can be cancelled')
             self.store.cancel(db, task_id)
-            return self._public(self._owned(db, owner, task_id))
+            return self._public(self._task(db, task_id))
 
-    def result(self, owner, task_id):
+    def result_info(self, task_id):
         with self.store.transaction() as db:
-            row = self._owned(db, owner, task_id)
+            row = self._task(db, task_id)
             if row['state'] != 'completed':
                 raise JobError(409, 'result_not_ready', 'The task result is not ready')
             runner = self.runners.get(row['workflow'])
             path = (runner.result_path(task_id) if runner is not None
                     else self.home.parent / RUN_DIRECTORY / task_id / 'result.mp4')
             metadata = json.loads(row['result'])
-        if path.is_symlink() or not path.is_file():
-            raise JobError(409, 'result_unavailable', 'The verified result is unavailable')
+        try:
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size != metadata['bytes']:
+                raise JobError(409, 'result_unavailable', 'The stored video no longer matches its receipt')
+        except OSError as exc:
+            raise JobError(409, 'result_unavailable', 'The verified result is unavailable') from exc
+        return path, metadata
+
+    def result(self, task_id):
+        # Read the full file only for download, not when returning a link.
+        path, metadata = self.result_info(task_id)
         try:
             with path.open('rb') as stream:
-                if path.stat().st_size != metadata['bytes'] or file_digest(stream, 'sha256').hexdigest() != metadata['sha256']:
+                if file_digest(stream, 'sha256').hexdigest() != metadata['sha256']:
                     raise JobError(409, 'result_unavailable', 'The stored video no longer matches its receipt')
         except OSError as exc:
             raise JobError(409, 'result_unavailable', 'The verified result is unavailable') from exc

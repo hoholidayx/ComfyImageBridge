@@ -23,7 +23,7 @@ Windows 原生最小部署放在 E 盘，复用同一套工作流并连接现有
 
 - `pose_control: true` 由调用方显式请求 PoseStudio。Bridge 不识别深度图。恰好两张图是 ChatR Omni v0.2 的 PoseStudio 启用条件之一，普通 UNI 编辑仍可传 1–10 张参考图。[MCP 工具与客户端示例](docs/mcp.md) · [客户端 Skill](skills/comfy-image-mcp/SKILL.md)
 - Breeze 2 Q8 配音按实例启用，默认关闭。见 [独立 CPU 队列、WAV 交付与验收](docs/tts.md)和[独立配音 Skill](skills/comfy-tts-mcp/SKILL.md)。
-- H3 视频通过 HTTP MCP 或原生 HTTP 共用 Bearer 身份与任务队列。调用 `video_capabilities` 查询可用模型和素材，再用 `video_submit`、`video_status`、`video_result`。默认 Omni，DWD 显式选 `minimax-h3-dwd`。[视频 Skill](skills/comfy-video-mcp/SKILL.md) · [H3 原生任务 API](docs/native-jobs.md) · [Toonflow 适配](docs/toonflow.md)
+- 可信局域网内，图片和视频无需 API Key 或令牌。H3 视频的 HTTP MCP 与原生 HTTP 共用队列和幂等键。调用 `video_capabilities` 查询可用模型和素材，再用 `video_submit`、`video_status`、`video_result`。默认 Omni，DWD 显式选 `minimax-h3-dwd`。[视频 Skill](skills/comfy-video-mcp/SKILL.md) · [H3 原生任务 API](docs/native-jobs.md) · [Toonflow 适配](docs/toonflow.md)
 
 图片、视频与配音的单任务查询均可返回阶段、队列位置、耗时、可用的剩余时间区间及下一步操作。[任务状态与示例](docs/task-status.md)
 

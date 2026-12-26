@@ -149,16 +149,10 @@ class TTSWireTests(unittest.IsolatedAsyncioTestCase):
                 await self.call(client, 'image_status', {'task_id': str(uuid4())}, error='task_not_found')
 
     async def test_bad_tts_config_does_not_disable_other_tools_or_health(self):
-        # A private synthetic token for the disposable native video API.
-        secret = uuid4().hex
-        token_file = self.root / 'fixture.token'
-        token_file.write_text(secret)
-        token_file.chmod(0o600)
         await self.start('[tts]\nenabled=true\nthreads="invalid"\n'
-                         '[omni]\nenabled=true\ngpu_pci="0000:03:00.0"\n'
-                         f'[gateway.client_tokens]\nfixture="{token_file}"\n')
+                         '[omni]\nenabled=true\ngpu_pci="0000:03:00.0"\n')
         async with AsyncClient(trust_env=False) as http:
-            response = await http.get(self.base + '/api/v1/jobs', headers={'Authorization': 'Bearer ' + secret})
+            response = await http.get(self.base + '/api/v1/jobs')
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json()['items'], [])
         async with self.http() as client:

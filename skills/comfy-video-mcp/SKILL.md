@@ -5,7 +5,7 @@ description: 直接调用 ComfyBridge HTTP MCP，用 H3 Omni 或 DWD 将首帧�
 
 # 直接生成 H3 视频
 
-宿主在 HTTP MCP 连接上配置视频 Bearer 凭据，负责读文件、编码素材和下载成片。调用 `tools/list`，用 `video_capabilities` 传 `{}` 查询当前实例。旧版缺少此工具时由宿主调用同一 Bridge 的 `GET /api/v1/video/capabilities`。按返回的 `models`、`default_model` 和各模型 `modes` 选择。
+局域网直连只需 Bridge 地址，无需密钥。宿主负责读文件、编码素材和下载成片。调用 `tools/list`，用 `video_capabilities` 传 `{}` 查询当前实例。旧版缺少此工具时由宿主调用同一 Bridge 的 `GET /api/v1/video/capabilities`。按返回的 `models`、`default_model` 和各模型 `modes` 选择。
 
 ## 选模型和素材
 
@@ -22,7 +22,7 @@ Windows 未指定尺寸时先跑约 480p。只指定画幅就传 `aspect_ratio`�
 
 ## 提交示例
 
-宿主为每条新片生成并保存唯一 `request_id`，用纯 Base64 PNG 替换占位内容。省略未使用的可选字段。以下三例各调用一次 `video_submit`。
+宿主为每条新片生成并保存全实例唯一的 `request_id`，建议使用 UUID，用纯 Base64 PNG 替换占位内容。省略未使用的可选字段。以下三例各调用一次 `video_submit`。
 
 默认 Omni 首帧竖屏样片。
 
@@ -64,6 +64,6 @@ Omni 纯参考图。
 
 1. 保存提交回执返回的 **`task_id`**。它与幂等键 `request_id` 分开保存。受理后按 `actual_resolution` 报告成片尺寸，按 `render_resolution`、`render_adjustment` 和 `warnings` 解释内部网格及素材调整。
 2. 用 `video_status` 传 `{"task_id":"返回的任务 UUID"}`。按 `status_detail.next_action` 和 `poll_after_seconds` 续查。整单剩余时间看 `eta.task`。遇到 `inspect` 或 `stop` 时保留原任务号并报告状态。慢速标记只用于提示耗时。
-3. `completed` 后用同一 `task_id` 调 `video_result`。由宿主从 Bridge 服务根地址拼接 `download_path`，使用同一 Bearer 下载，核对 `bytes` 和 `sha256` 后交付可打开的 MP4。
-4. 受理响应丢失时由宿主按原身份查询 `GET /api/v1/jobs?request_key=...`。重放须沿用原键、模型、参数和素材顺序。已取得任务号时按原号续查，下载中断只需重新取片。
-5. 参数错误看 `details.field`。超预算时说明 `details.limits` 和 `details.suggested_resolution`，确定新尺寸后用新键提交。凭据错误交给宿主检查连接配置。
+3. `completed` 后用同一 `task_id` 调 `video_result`。由宿主从 Bridge 服务根地址拼接 `download_path`，直接 GET 下载，核对 `bytes` 和 `sha256` 后交付可打开的 MP4。
+4. 受理响应丢失时由宿主查询 `GET /api/v1/jobs?request_key=...`。同键返回多个旧任务时按原 `task_id` 核对。重放须沿用原键、模型、参数和素材顺序。已取得任务号时按原号续查，下载中断只需重新取片。
+5. 参数错误看 `details.field`。超预算时说明 `details.limits` 和 `details.suggested_resolution`，确定新尺寸后用新键提交。

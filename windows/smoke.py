@@ -53,10 +53,9 @@ async def image_test(args):
 
 def video_test(args):
     base = args.url + '/api/v1/jobs'
-    headers = {'Authorization':'Bearer ' + args.token.read_text().strip()}
     body = {'workflow':'h3-omni-hybrid-v1','input':{'prompt':'The geometric robot slowly waves a hand.',
             'first_frame':base64.b64encode(args.video.read_bytes()).decode()}}
-    req = Request(base, json.dumps(body).encode(), {**headers,'Content-Type':'application/json','Idempotency-Key':str(uuid4())})
+    req = Request(base, json.dumps(body).encode(), {'Content-Type':'application/json','Idempotency-Key':str(uuid4())})
     try:
         with urlopen(req, timeout=30) as r:
             job = json.load(r)
@@ -67,7 +66,7 @@ def video_test(args):
     task = job['task_id']; print(task, job['state'], flush=True)
     deadline = time.monotonic() + 750; previous = None
     while time.monotonic() < deadline:
-        with urlopen(Request(base+'/'+task, headers=headers), timeout=20) as r:
+        with urlopen(base+'/'+task, timeout=20) as r:
             job = json.load(r)
         if previous != job['state']:
             print(job['state'], flush=True); previous = job['state']
@@ -78,7 +77,7 @@ def video_test(args):
         time.sleep(2)
     else:
         raise TimeoutError(task + ': no resubmission')
-    with urlopen(Request(base+'/'+task+'/result', headers=headers), timeout=60) as r:
+    with urlopen(base+'/'+task+'/result', timeout=60) as r:
         content = r.read()
         digest = sha256(content).hexdigest()
         if content[4:8] != b'ftyp' or digest != r.headers['X-Content-SHA256']:
@@ -96,10 +95,7 @@ if __name__ == '__main__':
     p.add_argument('--preset',choices=('fast','quality'))
     modes.add_argument('--edit',type=Path,nargs='+')
     modes.add_argument('--video',type=Path)
-    p.add_argument('--token',type=Path)
     args=p.parse_args()
-    if args.video and not args.token:
-        p.error('--video requires --token')
     args.output_dir.mkdir(parents=True, exist_ok=True)
     started=time.monotonic()
     result=video_test(args) if args.video else asyncio.run(image_test(args))

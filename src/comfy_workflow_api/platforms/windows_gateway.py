@@ -6,7 +6,7 @@ from ..api import WorkflowAPI
 from ..gateway.app import create_app
 from ..gateway.dispatch import dispatch_tick
 from ..shared.queues import image_queue, native_queue
-from ..settings import bridge_base_url, gateway_clients, load_settings, mcp_listen
+from ..settings import bridge_base_url, load_settings, mcp_listen
 from ..task_status.comfy import ComfyEvents
 
 
@@ -25,7 +25,6 @@ def build(root):
     api = WorkflowAPI(root=root, base_url=url)
     images = image_queue(api, None)
     native = native_queue(api, None, retake=False)
-    clients = gateway_clients(root, settings) if native is not None else None
     feed = ComfyEvents(api.client.base_url, api.data, [images.store.database] +
                        ([native.store.database] if native else []), api.runtime.instance)
     images.progress_feed = feed
@@ -34,7 +33,7 @@ def build(root):
             runner.progress_feed = feed
     tick = partial(dispatch_tick, images, native)
     run = partial(images.run, worker_lifespan=feed.running, tick=tick)
-    return create_app(images, host=host, port=port, run_worker=run, native_jobs=native, clients=clients)
+    return create_app(images, host=host, port=port, run_worker=run, native_jobs=native)
 
 
 def main(argv=None):

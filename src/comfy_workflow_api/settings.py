@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 import re
 from .platforms import host
-import stat
 import tomllib
 from urllib.parse import urlsplit
 
@@ -167,24 +166,3 @@ def environment_gpu_pci(settings):
     configured = settings.get('environment_monitor', {}).get('gpu_pci')
     omni = settings.get('omni', {}).get('gpu_pci')
     return configured or (omni if _PCI_ADDRESS.fullmatch(str(omni)) else None)
-
-
-def gateway_clients(root, settings):
-    clients = settings['gateway'].get('client_tokens')
-    if not isinstance(clients, dict) or not clients:
-        raise ValueError('Enabled native workflows require gateway.client_tokens')
-    secrets = {}
-    for name, filename in clients.items():
-        if not re.fullmatch(r'[a-zA-Z0-9._-]{1,64}', name) or not isinstance(filename, str) or not filename:
-            raise ValueError('Invalid Bridge client name or token file')
-        path = resolve_path(filename, root)
-        with path.open('r', encoding='ascii') as stream:
-            info = os.fstat(stream.fileno())
-            private = stat.S_ISREG(info.st_mode) and host.private_token(stream)
-            if not private:
-                raise ValueError('Bridge token files must be private to the service user')
-            secret = stream.read(257).strip()
-        if not re.fullmatch(r'[A-Za-z0-9._~-]{32,256}', secret) or secret in secrets.values():
-            raise ValueError('Invalid or duplicate Bridge credential')
-        secrets[name] = secret
-    return secrets

@@ -1,4 +1,4 @@
-"""MCP access to existing native video jobs and authenticated MP4 downloads."""
+"""MCP access to existing native video jobs and direct MP4 downloads."""
 import asyncio
 from typing import Literal
 
@@ -8,15 +8,14 @@ from pydantic import Field
 from ...workflows.h3_omni.inputs import max_references
 from ...workflows.h3_omni.model import REFERENCE_FIELDS
 from ...workflows.video import DWD_MODEL, OMNI_MODEL
-from ..native.auth import authorize, request_key_pattern
-from ..native.jobs import JobError
+from ..native.jobs import JobError, request_key_pattern
 from .mcp import UUID_PATTERN, _Arguments
 from .mcp_slots import CallSlots
 
 
 class SubmitArguments(_Arguments):
     request_id: str = Field(pattern=f'^{request_key_pattern.pattern}$',
-                            description='New idempotency key per clip. Reuse only with identical inputs. Save the returned task_id separately.')
+                            description='Unique key per clip across this Bridge. Prefer a UUID. Reuse only with identical inputs. Save the returned task_id separately.')
     model: str | None = None
     prompt: str = Field(min_length=1, max_length=8000)
     first_frame: str | None = Field(default=None, description='First-frame guide, raw base64 PNG. Can be used alone.')
@@ -125,49 +124,41 @@ def submission_payload(request, capabilities):
     return payload
 
 
-def tools_for(jobs, clients, worker_ready, structured):
+def tools_for(jobs, worker_ready, structured):
     models = jobs.video_models
     slots = CallSlots(jobs.home, 'video-upload')
     capabilities = models.capabilities()
     schema = submission_schema(capabilities)
 
-    def owner(ctx):
-        header = ctx.request.headers.get('authorization', '') if ctx.request is not None else ''
-        return authorize(header, clients)
-
-    async def discover(ctx, args):
-        owner(ctx)
+    async def discover(_ctx, args):
         _Arguments.model_validate(args)
         return structured(models.capabilities())
 
-    async def submit(ctx, args):
-        client = owner(ctx)
+    async def submit(_ctx, args):
         request = SubmitArguments.model_validate(args)
         payload = submission_payload(request, capabilities)
         workflow = models.workflow(request.model, payload)
         while worker_ready():
             with slots.claim() as acquired:
                 if acquired:
-                    job = await anyio.to_thread.run_sync(jobs.submit, client, request.request_id, workflow, payload)
+                    job = await anyio.to_thread.run_sync(jobs.submit, request.request_id, workflow, payload)
                     return structured(job)
             await asyncio.sleep(.05)
         raise JobError(503, 'worker_unavailable', 'The Bridge worker is unavailable')
 
-    async def status(ctx, args):
-        client = owner(ctx)
+    async def status(_ctx, args):
         task = TaskArguments.model_validate(args)
-        return structured(await asyncio.to_thread(jobs.status, client, task.task_id))
+        return structured(await asyncio.to_thread(jobs.status, task.task_id))
 
-    async def result(ctx, args):
-        client = owner(ctx)
+    async def result(_ctx, args):
         task = TaskArguments.model_validate(args)
-        _, metadata = await asyncio.to_thread(jobs.result, client, task.task_id)
+        _, metadata = await asyncio.to_thread(jobs.result_info, task.task_id)
         return structured({'task_id': task.task_id, **metadata, 'mime_type': 'video/mp4',
                            'download_path': f'/api/v1/jobs/{task.task_id}/result'})
 
     task_schema = TaskArguments.model_json_schema()
     ordinary = next(iter(capabilities['models'].values()))
-    description = ('Submit one video with this connection’s Bearer credential. '
+    description = ('Submit one video. '
                    f'Ordinary clips are {ordinary["frames"]} frames at {ordinary["fps"]} fps. '
                    'Save the returned task_id for video_status and video_result. See video_capabilities for supported inputs.')
     if 'aspect_ratio' in schema['properties']:
@@ -175,11 +166,10 @@ def tools_for(jobs, clients, worker_ready, structured):
     if all(spec['output_audio'] == 'generated' for spec in capabilities['models'].values()):
         description += ' Ordinary clips default to generated 32 kHz stereo audio.'
     return {
-        'video_capabilities': (discover, 'Read enabled video models, defaults, input modes, sizes, budgets and audio policies '
-                                        'using the video Bearer credential.', _Arguments.model_json_schema()),
+        'video_capabilities': (discover, 'Read enabled video models, defaults, input modes, sizes, budgets and audio policies.',
+                               _Arguments.model_json_schema()),
         'video_submit': (submit, description, schema),
-        'video_status': (status, 'Read progress with the same Bearer. Follow status_detail.next_action and poll_after_seconds. '
+        'video_status': (status, 'Read video progress. Follow status_detail.next_action and poll_after_seconds. '
                                  'When completed call video_result.', task_schema),
-        'video_result': (result, 'Return verified MP4 metadata and an authenticated download path. '
-                                 'Send the same Bearer credential when downloading.', task_schema),
+        'video_result': (result, 'Return MP4 metadata and download_path. GET it directly from the Bridge base URL.', task_schema),
     }

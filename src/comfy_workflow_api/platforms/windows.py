@@ -1,40 +1,9 @@
-"""Windows generation admission and local credential checks."""
+"""Windows generation admission and ComfyUI readiness."""
 from contextlib import contextmanager, nullcontext
 
 from ..backend import BackendUnavailable
 from .windows_comfyui import WindowsComfyUI
 from .windows_process import listener_identity
-
-
-def private_token(stream):
-    # Read the DACL of the OPEN file, not a separate pathname lookup. Fail closed.
-    import msvcrt
-    import win32api
-    import win32security as sec
-    from pywintypes import error
-    try:
-        token = sec.OpenProcessToken(win32api.GetCurrentProcess(), 8)
-        try:
-            user = sec.GetTokenInformation(token, sec.TokenUser)[0]
-        finally:
-            token.Close()
-        sd = sec.GetSecurityInfo(msvcrt.get_osfhandle(stream.fileno()), sec.SE_FILE_OBJECT,
-                                 sec.OWNER_SECURITY_INFORMATION | sec.DACL_SECURITY_INFORMATION)
-        dacl = sd.GetSecurityDescriptorDacl()
-        if dacl is None:
-            return False
-        trusted = {sec.ConvertSidToStringSid(user), 'S-1-5-18', 'S-1-5-32-544'}
-        if sec.ConvertSidToStringSid(sd.GetSecurityDescriptorOwner()) not in trusted:
-            return False
-        for i in range(dacl.GetAceCount()):
-            ace = dacl.GetAce(i)
-            if ace[0][0] == sec.ACCESS_DENIED_ACE_TYPE:
-                continue
-            if ace[0][0] != sec.ACCESS_ALLOWED_ACE_TYPE or sec.ConvertSidToStringSid(ace[-1]) not in trusted:
-                return False
-        return True
-    except (error, OSError, ValueError):
-        return False
 
 
 class WindowsGenerationRuntime:

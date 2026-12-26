@@ -22,6 +22,7 @@ class NativeJobStore:
                 CREATE TABLE IF NOT EXISTS inputs (
                     task_id TEXT NOT NULL, name TEXT NOT NULL, data BLOB, PRIMARY KEY(task_id, name)
                 );
+                CREATE INDEX IF NOT EXISTS native_request_key ON jobs(request_key);
                 CREATE INDEX IF NOT EXISTS native_job_work ON jobs(state, next_check, created);
             """)
             observations.install(db)
@@ -35,34 +36,35 @@ class NativeJobStore:
             yield db
 
     @staticmethod
-    def by_key(db, owner, request_key):
-        return db.execute('SELECT * FROM jobs WHERE owner=? AND request_key=?', (owner, request_key)).fetchone()
+    def by_key(db, request_key):
+        return db.execute('SELECT * FROM jobs WHERE request_key=?', (request_key,)).fetchall()
 
     @staticmethod
     def pending_count(db):
         return db.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','dispatching','submitted','running','collecting')").fetchone()[0]
 
     @staticmethod
-    def insert(db, task_id, owner, request_key, fingerprint, workflow, version, payload, seed, inputs, context=None):
+    def insert(db, task_id, request_key, fingerprint, workflow, version, payload, seed, inputs, context=None):
+        # Keep the existing NOT NULL column for rollback. Access and retries are shared across the LAN.
         accepted = time.time()
         db.execute("""INSERT INTO jobs
                      (task_id, owner, request_key, fingerprint, workflow, version, state, payload, seed, created)
                      VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)""",
-                   (task_id, owner, request_key, fingerprint, workflow, version, json.dumps(payload), seed, accepted))
+                   (task_id, 'local', request_key, fingerprint, workflow, version, json.dumps(payload), seed, accepted))
         observations.accept(db, task_id, context or {'kind': 'video', 'workflow': workflow},
                             [version, context, sorted(inputs)] if context else None, accepted)
         db.executemany('INSERT INTO inputs VALUES (?, ?, ?)', ((task_id, name, data) for name, data in inputs.items()))
 
     @staticmethod
-    def owned(db, owner, task_id):
-        return db.execute('SELECT * FROM jobs WHERE owner=? AND task_id=?', (owner, task_id)).fetchone()
+    def find(db, task_id):
+        return db.execute('SELECT * FROM jobs WHERE task_id=?', (task_id,)).fetchone()
 
-    def list(self, owner, limit, before, request_key):
+    def list(self, limit, before, request_key):
         with self.transaction() as db:
             if request_key is not None:
-                return db.execute('SELECT * FROM jobs WHERE owner=? AND request_key=?', (owner, request_key)).fetchall()
-            return db.execute('SELECT rowid, * FROM jobs WHERE owner=? AND rowid<? ORDER BY rowid DESC LIMIT ?',
-                              (owner, before, limit+1)).fetchall()
+                return self.by_key(db, request_key)
+            return db.execute('SELECT rowid, * FROM jobs WHERE rowid<? ORDER BY rowid DESC LIMIT ?',
+                              (before, limit+1)).fetchall()
 
     @staticmethod
     def cancel(db, task_id):

@@ -17,7 +17,7 @@ pi/pi_extensions/
 | 交付位置 | 本轮职责 |
 | --- | --- |
 | ComfyImageBridge | 优化 MCP 能力发现、默认值、错误和执行回执。继续由已有工作流、原生 Jobs 和共享 GPU 队列完成生成、恢复和媒体校验。 |
-| pi-video-generation | 注册视频工具，负责本机文件、连接身份、任务持久化、断线恢复、MP4 下载与会话交付。首版覆盖 Windows H3 普通视频。 |
+| pi-video-generation | 注册视频工具，负责本机文件、Bridge 地址、任务持久化、断线恢复、MP4 下载与会话交付。首版覆盖 Windows H3 普通视频。 |
 | pi-image-generation | 延用已发布的生图、编辑及后端选择规则。补充 PoseStudio 实际生效反馈和可供查询的图片任务摘要。 |
 | 文档与 Skill | 分开描述 Pi 工具和 Bridge 原始 MCP 调用，提供弱模型可以直接套用的最小示例。 |
 
@@ -40,12 +40,12 @@ pi/pi_extensions/
 ### MCP 改动落点
 
 - [工具注册与说明](../src/comfy_workflow_api/gateway/protocols/mcp.py)按当前实例生成 Server Instructions、输入提示和默认值。说明在图片工具内 `request_id` 同时是 `task_id`。仅启用的图片模型出现在选项和档位提示中。
-- [视频工具](../src/comfy_workflow_api/gateway/protocols/mcp_video.py)新增只读 `video_capabilities`，沿用视频 Bearer 身份，直接返回 [VideoModels.capabilities()](../src/comfy_workflow_api/gateway/native/video.py) 的数据。与 `GET /api/v1/video/capabilities` 比较同实例结果。客户端连接旧版时，仅在缺少该工具时改用已有 HTTP 能力接口。认证或连接失败要报告实际原因。
+- [视频工具](../src/comfy_workflow_api/gateway/protocols/mcp_video.py)新增只读 `video_capabilities`，直接返回 [VideoModels.capabilities()](../src/comfy_workflow_api/gateway/native/video.py) 的数据。与 `GET /api/v1/video/capabilities` 比较同实例结果。客户端连接旧版时，仅在缺少该工具时改用已有 HTTP 能力接口。认证或连接失败要报告实际原因。
 - 视频 Schema 按所有已启用模式的能力并集生成。独立参考图、音视频参考、重拍、静音选项仅在有对应能力时公布。重拍可独立使用音视频字段。按模型写清必需素材和互斥项，服务端校验实际组合。保留只有 DWD 时显式选择模型的规则。
 - 给 `video_status` 补充与真实回执一致的 `outputSchema`，复用 [状态结构](../src/comfy_workflow_api/gateway/protocols/mcp_status.py)。区分受理、进度和取片元数据。保留 `structuredContent`、原错误码和资源超限的 `details.limits`、`details.suggested_resolution`。校验错误按字段返回可执行的修正，不回显媒体内容。
 - [图片任务](../src/comfy_workflow_api/workflows/image_jobs/service.py)对显式请求姿态控制的任务记录适配判断。受理时说明是否支持，执行后依据实际执行分支给出 `pose_control_applied` 和旁路原因。执行前、失败及缺少证据的历史任务允许缺省。保留已有指纹和重放语义。仅 ChatR Omni v0.2 双参考、fast 或 quality 可启用。已知姿态深度图用于控姿时必须显式传 `pose_control: true`，图片数量只参与兼容性判断。
 
-新增能力由旧客户端可忽略的字段或工具提供。原生 HTTP 的工作流 ID、任务归属及历史结果继续可用。先在 MCP 边界规范化兼容输入，再使用既有路由、校验和幂等逻辑。
+新增能力由旧客户端可忽略的字段或工具提供。原生 HTTP 的工作流 ID 和历史结果继续可用。可信局域网内统一按 Bridge 地址访问，无需凭据。图片和视频可按原任务 ID 跨连接取件，视频请求键全实例共享。先在 MCP 边界规范化兼容输入，再使用既有路由、校验和幂等逻辑。
 
 ## 2. Pi 给 Agent 的工具
 
@@ -116,7 +116,7 @@ Omni 纯参考图，第一张提供主体，第二张提供场景。
 
 ### 安装和配置
 
-参照 [pi-image-generation 的安装与投递约定](https://github.com/hoholidayx/pi-image-generation/blob/main/README.md)。独立 Pi 扩展包按 Bot 启用，支持隔离调试。配置建议放在 `~/.pi/agent/pi-video-generation/config.json`，维护 Bridge MCP 地址、视频客户端凭据引用、输出目录、启用的 Bot 和可选的 `wakeOnCompletion`。任务库、输入快照与 MP4 保存在仓库外。
+参照 [pi-image-generation 的安装与投递约定](https://github.com/hoholidayx/pi-image-generation/blob/main/README.md)。独立 Pi 扩展包按 Bot 启用，支持隔离调试。配置建议放在 `~/.pi/agent/pi-video-generation/config.json`，维护 Bridge MCP 地址、输出目录、启用的 Bot 和可选的 `wakeOnCompletion`。任务库、输入快照与 MP4 保存在仓库外。
 
 接入前核对 Bot 的工具权限、默认工作方式及 Skill 路由。启用直连的 Bot 优先使用 Pi 工具生成普通视频，用户要求画布工作时再进入 Toonflow。升级或首次启用后刷新 Pi 工具，检查真实注册的参数和说明。分别验证只安装视频、只安装图片和同时安装两者。
 
@@ -152,7 +152,7 @@ Pi 工具统一用 `task_id` 指代本地任务号，插件内部以 `remote_tas
 1. **本地留存。** 解析素材并保留槽位、顺序和重复引用。以会话、会话文件、来源分支条目和工具调用 ID 去重。生成本地 UUID，保存请求、输入快照和交付位置后才返回本地排队回执。对 Agent 只公开这个稳定的任务号。
 2. **能力与受理。** 获取实例能力，解析并保存实际模型和有效参数。插件将本地 UUID 作为视频 `request_id`，将文件转为纯 Base64，去掉 `description`、`async` 等本地字段后调用 `video_submit`。持久化 Bridge 返回的独立 `task_id`、工作流、版本和准备回执。此时才可报告 Bridge 已受理。
 3. **跟踪。** 后台用远端 `task_id` 调用 `video_status`，遵循 `status_detail.next_action` 和 `poll_after_seconds`。进度摘要可显示排队数、阶段、采样步、已耗时及整单 `eta.task`。只有阶段估计时注明范围。多任务错开查询。
-4. **取片。** `completed` 后调用 `video_result`，用同一 Bridge 地址和同一客户端 Bearer 下载回执指定的 `download_path`。流式写入临时文件，核对任务、字节数与 SHA-256 后原子落盘。由 Bridge 负责 MP4 解码和音轨契约校验。文件可用后才报告本地完成。
+4. **取片。** `completed` 后调用 `video_result`，从提交时的 Bridge 地址直接下载回执指定的 `download_path`。流式写入临时文件，核对任务、字节数与 SHA-256 后原子落盘。由 Bridge 负责 MP4 解码和音轨契约校验。文件可用后才报告本地完成。
 5. **交付。** 异步任务在原会话分支空闲时展示一次可打开的 MP4，带标题、实际模型、成片尺寸、声音和耗时。同步工具已经成功返回的文件由当轮展示。交付标记和可选唤醒标记分别去重。Pi 退出后重开原会话继续，压缩上下文后仍能找回原件。
 
 普通视频默认 124 帧、24 fps，启用声音时为 32 kHz 立体声。Windows 未指定尺寸时按首帧、尾帧、第一张独立参考图的顺序推断画幅。常见试跑尺寸为 `864x486`、`486x864`、`480x480`。预设与自定义尺寸共用对应模型的实测资源预算，Pi 传原始尺寸和素材，由 Bridge 完成偶数适配、内部 32 像素网格对齐及工作副本缩放。显示实际调整和原因，详细值保留在结构化回执。超过 180 秒标慢速，600 秒用于档位准入估算，客户端等待上限单独处理。[资源规则](native-jobs.md)
@@ -162,17 +162,17 @@ Pi 工具统一用 `task_id` 指代本地任务号，插件内部以 `remote_tas
 | 时点 | 插件处理 |
 | --- | --- |
 | 文件打不开、能力查询失败、参数冲突 | 明确尚未向生成接口提交，指出具体字段或文件槽位。 |
-| 提交后响应丢失 | 用原身份及 `GET /api/v1/jobs?request_key=...` 找回远端任务。需要重放时沿用原键、模型、参数和快照。 |
+| 提交后响应丢失 | 在原 Bridge 用 `GET /api/v1/jobs?request_key=...` 找回远端任务。同键匹配多条旧记录时，按原任务 ID 核对。需要重放时沿用原键、模型、参数和快照。 |
 | 查询断线、同步等待中断、Pi 重启 | 已有远端 ID 时只续查该任务。同步等待未完成则返回可续查的本地任务号，记录后续交付责任。 |
-| 模型默认值、连接或 Bot 权限变化 | 恢复使用受理时记录的路由和原客户端身份。原配置不可用时暂停并提示。 |
+| 模型默认值、连接或 Bot 权限变化 | 恢复使用受理时记录的Bridge 地址和模型。原配置不可用时暂停并提示。 |
 | 超出预算 | 展示触发项和同画幅建议尺寸。用户指定的尺寸或素材需要变更时，经确认后作为新请求提交。 |
 | `inspect`、任务失败或幂等冲突 | 停止自动重提，保留任务号和原因。区分待核实与已确认失败。 |
 | 成片下载中断、文件损坏或投递中断 | 从取片或投递阶段恢复。校验失败的临时文件不可交付，恢复过程沿用原生成任务。 |
 
 ## 4. 文档和 Skill
 
-- [MCP 接入](mcp.md)前置最短调用路径，分别说明图片 PNG 内容块和视频受保护下载、两种任务 ID、认证范围及错误恢复。部署和运维细节通过链接按需展开。
-- [图片 Skill](../skills/comfy-image-mcp/SKILL.md)专注图片，新增 `skills/comfy-video-mcp/SKILL.md`。两个 Skill 的名称、描述、工具名和示例都能独立匹配。视频 Skill 说明原始 MCP 使用 Bearer、Base64 和远端任务号。
+- [MCP 接入](mcp.md)前置最短调用路径，分别说明图片 PNG 内容块和视频直接下载、两种任务 ID、共享请求键及错误恢复。部署和运维细节通过链接按需展开。
+- [图片 Skill](../skills/comfy-image-mcp/SKILL.md)专注图片，新增 `skills/comfy-video-mcp/SKILL.md`。两个 Skill 的名称、描述、工具名和示例都能独立匹配。视频 Skill 说明原始 MCP 使用的 Base64、远端任务号和免密下载路径。
 - 视频插件随包提供面向 Pi 的简短使用说明和 Skill。开头给出“从上一张图生成样片”“指定 DWD 双帧静音”“Omni 纯参考”三例。优先展示本机文件参数、默认行为和错误处理。重拍与画布操作指向 [Toonflow 文档](toonflow.md)。
 - 工具描述单独可读，标明必填素材、模型差异、默认有声、试跑画幅和自动交付。列出从 Toonflow 切换时容易混用的名称，例如视频模型用 `minimax-h3-dwd`，音频开关用 `generate_audio`，画幅用 `aspect_ratio`，成片宽高用 `resolution`。普通视频省略 `target_frames`。
 
@@ -180,7 +180,7 @@ Pi 工具统一用 `task_id` 指代本地任务号，插件内部以 `remote_tas
 
 | 阶段 | 验收条件 |
 | --- | --- |
-| 1. Bridge MCP 与文档 | 对第 1 节逐行回归。覆盖仅图片、仅 Omni、仅 DWD、双模型、启用和禁用参考及重拍的工具发现。比较 MCP 和 HTTP 能力，验证跨身份查询及下载隔离、同键换模型冲突、旧任务可查。运行[项目离线检查](development.md#本地验证)。 |
+| 1. Bridge MCP 与文档 | 对第 1 节逐行回归。覆盖仅图片、仅 Omni、仅 DWD、双模型、启用和禁用参考及重拍的工具发现。比较 MCP 和 HTTP 能力，验证免密跨连接查询和下载、同键换模型冲突、旧任务可查。运行[项目离线检查](development.md#本地验证)。 |
 | 2. 视频插件离线闭环 | 在临时 Pi 用户目录用模拟 Bridge 贯通工具注册、素材顺序、异步及同步交付。模拟每个持久化边界的断线和进程重启、重复工具调用、双会话并发、分支切换及重复唤醒。核对一次受理、一次交付和文件完整性。运行类型检查、测试和打包预览。 |
 | 3. 图片联用与弱模型 | 图片插件生成的原图可直接用作首帧。分别用目标弱模型和常用强模型在新会话执行下列任务，记录实际工具调用、首次成功率、纠错轮次、上下文用量与交付结果。 |
 | 4. 获准实机验收与发布 | 在同一 ComfyUI 上交替执行 Omni、DWD 和图片任务。核对成片解码、音轨、实际尺寸、排队与端到端耗时，验证 Orca 桌面和手机可打开成片。检查 Toonflow 原生路线。先发布兼容的 Bridge，再按 Bot 启用插件，保留回滚版本和在途任务。 |

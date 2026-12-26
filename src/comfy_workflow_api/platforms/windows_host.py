@@ -15,11 +15,6 @@ def gateway_main(argv):
     return main(argv)
 
 
-def private_token(stream):
-    from .windows import private_token
-    return private_token(stream)
-
-
 def service_paths(root, settings, resolve_path):
     service = settings.get('service', {})
     def optional(key):

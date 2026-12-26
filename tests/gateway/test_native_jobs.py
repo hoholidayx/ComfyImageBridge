@@ -67,14 +67,14 @@ class NativeJobsTests(unittest.TestCase):
         self.images = Mock()
         self.images.pending_created.return_value = None
 
-    def submit(self, key='one', owner='client', frame='png'):
-        return self.jobs.submit(owner, key, 'example', {'prompt': 'Synthetic cube', 'frame': frame})
+    def submit(self, key='one', frame='png'):
+        return self.jobs.submit(key, 'example', {'prompt': 'Synthetic cube', 'frame': frame})
 
     def test_restart_and_fifo_while_backend_is_unavailable(self):
         one, two = self.submit(), self.submit('two')
         self.runner.available = False
         dispatch_tick(self.images, self.jobs)
-        self.assertEqual(self.jobs.status('client', one['task_id'])['error_code'], 'backend_unavailable')
+        self.assertEqual(self.jobs.status(one['task_id'])['error_code'], 'backend_unavailable')
         self.assertEqual(self.runner.dispatched, [])
         self.jobs = Jobs(self.root, [self.runner], 2)
         self.runner.available = True
@@ -95,10 +95,10 @@ class NativeJobsTests(unittest.TestCase):
         self.assertEqual((error.exception.status, error.exception.code), (503, ExternalGpuBusy.code))
         dispatch_tick(self.images, self.jobs)
         self.assertEqual(self.submit()['task_id'], posted['task_id'])
-        status = self.jobs.status('client', posted['task_id'])
+        status = self.jobs.status(posted['task_id'])
         self.assertEqual(status['state'], 'submitted')
         self.assertEqual(status['environment_error']['code'], ExternalGpuBusy.code)
-        self.assertEqual(self.jobs.status('client', waiting['task_id'])['error_code'], ExternalGpuBusy.code)
+        self.assertEqual(self.jobs.status(waiting['task_id'])['error_code'], ExternalGpuBusy.code)
         self.assertEqual(len(self.runner.dispatched), 1)
 
     def test_standalone_worker_dispatches_existing_native_queue_without_http(self):
@@ -117,14 +117,28 @@ class NativeJobsTests(unittest.TestCase):
                 patch.object(stop, 'wait', side_effect=lambda _: stop.set()):
             run_worker(self.root, stop)
         self.assertEqual([row[0] for row in self.runner.dispatched], [task['task_id']])
-        self.assertEqual(self.jobs.status('client', task['task_id'])['state'], 'dispatching')
+        self.assertEqual(self.jobs.status(task['task_id'])['state'], 'dispatching')
 
-    def test_idempotency_ownership_capacity_and_cancel(self):
+    def test_legacy_keys_are_shared_without_choosing_between_duplicate_tasks(self):
+        first = self.submit('shared')
+        with self.jobs.store.transaction() as db:
+            db.execute("UPDATE jobs SET owner='legacy'")
+        self.assertEqual(self.submit('shared'), first)
+        second = self.submit('second')
+        with self.jobs.store.transaction() as db:
+            db.execute("UPDATE jobs SET request_key='shared' WHERE task_id=?", (second['task_id'],))
+        self.assertCountEqual(self.jobs.list(20, 2**63-1, 'shared')['items'], [first, second])
+        with self.assertRaises(JobError) as conflict:
+            self.submit('shared')
+        self.assertEqual(conflict.exception.code, 'request_conflict')
+        self.assertEqual(self.jobs.status(first['task_id'])['state'], 'queued')
+
+    def test_idempotency_capacity_and_cancel(self):
         one = self.submit()
         self.assertEqual(one, self.submit())
         for operation, code in (
             (lambda: self.submit(frame='another'), 'request_conflict'),
-            (lambda: self.jobs.status('other', one['task_id']), 'task_not_found'),
+            (lambda: self.jobs.status('missing'), 'task_not_found'),
         ):
             with self.assertRaises(JobError) as raised:
                 operation()
@@ -133,13 +147,13 @@ class NativeJobsTests(unittest.TestCase):
         with self.assertRaises(JobError) as raised:
             self.submit('three')
         self.assertEqual(raised.exception.status, 429)
-        self.assertEqual(self.jobs.cancel('client', two['task_id'])['state'], 'cancelled')
+        self.assertEqual(self.jobs.cancel(two['task_id'])['state'], 'cancelled')
         self.assertEqual(self.submit('two')['state'], 'cancelled')
         dispatch_tick(self.images, self.jobs)
         with self.assertRaises(JobError):
-            self.jobs.cancel('client', one['task_id'])
-        self.assertEqual(self.jobs.list('client', 1, 2**63-1, 'two')['items'][0]['task_id'], two['task_id'])
-        self.assertNotIn('payload', self.jobs.list('client', 1, 2**63-1, None)['items'][0])
+            self.jobs.cancel(one['task_id'])
+        self.assertEqual(self.jobs.list(1, 2**63-1, 'two')['items'][0]['task_id'], two['task_id'])
+        self.assertNotIn('payload', self.jobs.list(1, 2**63-1, None)['items'][0])
 
     def test_concurrent_inspection_replays_the_same_persisted_task(self):
         inspecting = Barrier(2, timeout=5)
@@ -149,21 +163,21 @@ class NativeJobsTests(unittest.TestCase):
             second = pool.submit(self.submit)
             task = first.result(timeout=6)
             self.assertEqual(second.result(timeout=6), task)
-        self.assertEqual(self.jobs.list('client', 2, 2**63-1, None)['items'], [task])
+        self.assertEqual(self.jobs.list(2, 2**63-1, None)['items'], [task])
 
     def test_uncertain_ack_uses_status_and_same_result(self):
         one = self.submit()
         dispatch_tick(self.images, self.jobs)
         self.runner.state = 'unknown'
         dispatch_tick(self.images, self.jobs)
-        self.assertEqual(self.jobs.status('client', one['task_id'])['state'], 'unknown')
+        self.assertEqual(self.jobs.status(one['task_id'])['state'], 'unknown')
         self.jobs = Jobs(self.root, [self.runner], 2)
         with self.jobs.store.transaction() as db:
             db.execute('UPDATE jobs SET next_check=0')
         self.runner.state = 'collecting'
         dispatch_tick(self.images, self.jobs)
-        first = self.jobs.result('client', one['task_id'])
-        second = self.jobs.result('client', one['task_id'])
+        first = self.jobs.result(one['task_id'])
+        second = self.jobs.result(one['task_id'])
         self.assertEqual(first, second)
         self.assertEqual(len(self.runner.dispatched), 1)
 

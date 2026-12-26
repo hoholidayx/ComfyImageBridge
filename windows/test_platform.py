@@ -1,4 +1,4 @@
-"""Offline Windows-only acceptance: process locks, instance identity, secure token ACL, shared imports."""
+"""Offline Windows-only acceptance: process locks, instance identity, shared imports."""
 from pathlib import Path
 from contextlib import closing
 import os
@@ -47,25 +47,6 @@ class WindowsChecks(unittest.TestCase):
         import comfy_workflow_api.shared.queues
         self.assertNotIn('comfy_workflow_api.operations.runtime',sys.modules)
         self.assertNotIn('comfy_workflow_api.workflows.tts.executor',sys.modules)
-
-    def test_locked_private_token_checked_on_handle(self):
-        from comfy_workflow_api.platforms.windows import private_token
-        import win32security as sec
-        import ntsecuritycon as con
-        # Use a synthetic token only, never change an actual service credential.
-        with tempfile.TemporaryDirectory() as d:
-            path=Path(d)/'test.token';path.touch()
-            import win32api
-            token=sec.OpenProcessToken(win32api.GetCurrentProcess(),8)
-            try: user=sec.GetTokenInformation(token,sec.TokenUser)[0]
-            finally: token.Close()
-            acl=sec.ACL();acl.AddAccessAllowedAce(sec.ACL_REVISION,con.FILE_ALL_ACCESS,user)
-            mode=sec.DACL_SECURITY_INFORMATION|sec.PROTECTED_DACL_SECURITY_INFORMATION
-            sec.SetNamedSecurityInfo(str(path),sec.SE_FILE_OBJECT,mode,None,None,acl,None)
-            with path.open() as f:self.assertTrue(private_token(f))
-            acl.AddAccessAllowedAce(sec.ACL_REVISION,con.FILE_GENERIC_READ,sec.CreateWellKnownSid(sec.WinWorldSid,None))
-            sec.SetNamedSecurityInfo(str(path),sec.SE_FILE_OBJECT,mode,None,None,acl,None)
-            with path.open() as f:self.assertFalse(private_token(f))
 
 if __name__=='__main__':
     unittest.main()

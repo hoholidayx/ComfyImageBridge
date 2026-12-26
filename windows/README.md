@@ -5,7 +5,7 @@ Bridge 用自己的 CPython 3.12 环境连接本机 ComfyUI，默认复用现有
 ## 目录与分工
 
 - 把项目检出/发布到 `E:\ComfyBridge\app`（须含 `src`、`workflows`、`pyproject.toml`、`uv.lock` 和 `windows/`）。
-- `config\windows.toml` 是本机配置；`data\` 保存队列、回执和用于取件的结果；`secrets\local.token` 是原生视频 API 的凭据，不入 Git。服务日志在 `logs\bridge.log`。图片、视频烟测的导出目录可单独指定为 `E:\tmp\comfybridge-smoke`。
+- `config\windows.toml` 是本机配置；`data\` 保存队列、回执和用于取件的结果。服务日志在 `logs\bridge.log`。图片、视频烟测的导出目录可单独指定为 `E:\tmp\comfybridge-smoke`。
 - Linux 与 Windows 都调用同一个 Python 包的 `shared.queues`、工作流编译器、版本化快照、SQLite 任务队列、HTTP/MCP 协议和结果验证。从仓库根运行 `git archive --format=zip -o bridge.zip HEAD src workflows examples tests/support pyproject.toml uv.lock windows`，解压到 app。Windows 发布包不含 Linux 部署目录。
 - Linux 运维脚本独立保留。Windows 不提供自动停止或重启 Comfy、热保护、硬件统计、休眠恢复、Breeze CPU TTS、原生 stdio、Omni 音视频参考或 retake。Windows 仍受系统和驱动本身的硬件保护。结果不会因请求中途失联而自动重新提交。
 
@@ -20,7 +20,7 @@ Bridge 用自己的 CPython 3.12 环境连接本机 ComfyUI，默认复用现有
 
 ## 安装、验证与启停
 
-独立 Python 3.12 与 uv 的绝对路径按本机填写。安装脚本只写专用 Bridge 目录，使用同一份 `uv.lock`；不替换现有配置、令牌或 Comfy 的解释器。不要把共享目录/磁盘根传给安装脚本。脚本会限制该专用目录权限为本用户、SYSTEM 与本机 Administrators。
+独立 Python 3.12 与 uv 的绝对路径按本机填写。安装脚本只写专用 Bridge 目录，使用同一份 `uv.lock`；不替换现有配置或 Comfy 的解释器。不要把共享目录/磁盘根传给安装脚本。脚本会限制该专用目录权限为本用户、SYSTEM 与本机 Administrators。
 
 ```powershell
 cd E:\ComfyBridge\app\windows
@@ -47,10 +47,10 @@ E:\ComfyBridge\.venv\Scripts\python.exe -B -m unittest discover -s . -p "test_*.
 | 调用方 | 接口 |
 | --- | --- |
 | 图片工具 | MCP `/mcp`：`image_generate` 或 `image_submit` → `image_status` → `image_result`；通过 `images` 提交参考图。 |
-| H3 视频 | 原生 HTTP 用 Bearer + Idempotency-Key 提交 `POST /api/v1/jobs`。HTTP MCP 通过同一 Bearer 使用 `video_capabilities` 查询能力，`video_submit` 提交，凭返回的 `task_id` 调用 `video_status` 和 `video_result`。完成后走受保护路径下载 MP4。[原生 API](../docs/native-jobs.md) · [视频 Skill](../skills/comfy-video-mcp/SKILL.md) |
+| H3 视频 | 原生 HTTP 用 `Idempotency-Key` 提交 `POST /api/v1/jobs`。HTTP MCP 使用 `video_capabilities` 查询能力，`video_submit` 提交，凭返回的 `task_id` 调用 `video_status` 和 `video_result`。完成后按 `download_path` 直接下载 MP4。[原生 API](../docs/native-jobs.md) · [视频 Skill](../skills/comfy-video-mcp/SKILL.md) |
 | Mac / LAN | 直接访问 `http://<Windows-LAN-IP>:8787/mcp`，用启动脚本打印的地址。Bridge 不改 Windows 防火墙；若系统防火墙拦截，检查可信局域网网络配置。 |
 
-原生视频凭据仅放在获准客户端，**不要**抄到文档或聊天。图像/视频 MCP 返回任务应从对应接口取回；`data` 下原始回执不是客户端 API。按 `GET /api/v1/video/capabilities` 查询目标机当前开放的模型和实测规格。
+可信局域网内只需 Bridge 地址。安装不再创建视频令牌。新版本忽略旧的 `[gateway.client_tokens]` 配置，回滚前请保留原配置和密钥文件。所有能访问 Bridge 的客户端共享视频任务列表、下载和排队取消权限。按 `GET /api/v1/video/capabilities` 查询目标机当前开放的模型和实测规格。
 
 ## H3 Omni 普通视频
 
@@ -58,7 +58,7 @@ E:\ComfyBridge\.venv\Scripts\python.exe -B -m unittest discover -s . -p "test_*.
 
 在目标机完成空队列出片测试后，在私有 TOML 的 `[omni]` 中启用 `multiref_enabled`，再添加一组或多组 `[[omni.image_resource_limits]]`。每组填写该次通过的 `resolution`、任务副本总像素 `prepared_pixels`、模型实际编码总像素 `conditioning_pixels`、端到端耗时上界 `seconds`。每组数字来自同一组通过的样例。用 Windows WDDM 每秒采样专用和共享显存，记录出片的峰值、耗时和解码规格。耗时从空队列受理计到可取片，600 秒是实测档位的准入估算上限，超过 180 秒标为慢速。已受理任务按原执行流程完成。使用实测档位的实例由同一 API 给出默认尺寸、预设和放行记录。
 
-测试 Bridge 使用独立数据、回环端口和凭据。正式切换前排空图片、视频和 ComfyUI 队列，只用现有管理脚本停止和启动 Bridge。保留上一版 app 与配置作为回滚入口，并核对 ComfyUI 监听进程和旧结果。调用方约定见 [Windows 普通视频 API](../docs/native-jobs.md#windows-普通视频)。
+测试 Bridge 使用独立数据和回环端口。正式切换前排空图片、视频和 ComfyUI 队列，只用现有管理脚本停止和启动 Bridge。保留上一版 app 与配置作为回滚入口，并核对 ComfyUI 监听进程和旧结果。调用方约定见 [Windows 普通视频 API](../docs/native-jobs.md#windows-普通视频)。
 
 ## H3 DWD 两步帧引导视频
 
@@ -67,7 +67,7 @@ E:\ComfyBridge\.venv\Scripts\python.exe -B -m unittest discover -s . -p "test_*.
 - 在同一个 ComfyUI 的 `custom_nodes` 安装 [ComfyUI-piFlow v1.4.4](https://github.com/Lakonik/ComfyUI-piFlow/tree/d36494a309254a44c175b558abc7cd0719e78082)，固定提交 `d36494a309254a44c175b558abc7cd0719e78082`。停机前排空 Bridge 和 ComfyUI 队列，从原 `Start-ComfyUI.cmd` 入口重启一次加载节点。核对 `DWD Decode`、`Load LakonLab Adapter` 和 `pi-Flow Scheduler` 的节点信息。
 - 在已有模型目录保留 `diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors`、`loras/pi_h3_1_5_2step_dwd_adapter_int8_convrot.safetensors`、`qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors` 和 `minimax_h3_video_vae_int8_convrot.safetensors`。视频 VAE 用于帧引导编码。DWD 节点直接还原视频帧，默认音轨由同一采样结果经 `minimax_h3_audio_vae_fp32.safetensors` 解码。采样仍用实测的 Euler 和固定参数。
 - 用回环候选 Bridge、独立数据和生产 ComfyUI 完成测试。按目标机出片实测登记 `[[h3_dwd.resource_limits]]`，每条填写 `resolution`（偶数宽高、长边最多 1280）和覆盖目标机切换冷跑的整数 `seconds`。从 0.28.0 起，这些记录作为所有画幅和尺寸的渲染预算档位，配置格式沿用原值。仅为通过实测的目标机打开 `[h3_dwd].enabled`。取片复用已有 ffprobe，可用 `[video].ffprobe_path` 指定，继续兼容 `[omni].ffprobe_path`。
-- 发布按固定 Git 提交构建，沿用正式 Bridge 的独立 Python 环境、锁文件和数据目录。排空后由 `bridge.ps1` 切换并核对两个端口、健康、带 Bearer 的能力接口和既有结果。只需要停止新增 DWD 请求时可禁用 `[h3_dwd].enabled` 后重启 Bridge。回退整个版本时恢复上一版 app 和部署配置，保留数据。
+- 发布按固定 Git 提交构建，沿用正式 Bridge 的独立 Python 环境、锁文件和数据目录。排空后由 `bridge.ps1` 切换并核对两个端口、健康、免密能力接口和既有结果。只需要停止新增 DWD 请求时可禁用 `[h3_dwd].enabled` 后重启 Bridge。回退整个版本时恢复上一版 app 和部署配置，保留数据。
 
 ### 0.28.0 H3 DWD 自定义尺寸验收
 
@@ -97,7 +97,7 @@ E:\ComfyBridge\.venv\Scripts\python.exe -B -m unittest discover -s . -p "test_*.
 
 ### 0.26.0 H3 DWD 静音实测
 
-2026-12-25 在 Windows RX 7900 XTX、ComfyUI 0.50.0 与 paired AIMDO 环境测试。原启动入口加载固定 piFlow 节点后，回环候选 Bridge 依次运行 Omni → DWD → ChatR v0.2 → DWD → Omni，再运行 DWD 冷热对照和两个约 480p 档位。窗口内只使用这一套 ComfyUI。测试通过 MCP 提交和续查，并使用原生 Bearer 下载与校验结果。ChatR 首次通过后用了实际 ComfyUI 执行 ID 重查权重和回执，随后在同一 ComfyUI 进程续跑。
+2026-12-25 在 Windows RX 7900 XTX、ComfyUI 0.50.0 与 paired AIMDO 环境测试。原启动入口加载固定 piFlow 节点后，回环候选 Bridge 依次运行 Omni → DWD → ChatR v0.2 → DWD → Omni，再运行 DWD 冷热对照和两个约 480p 档位。窗口内只使用这一套 ComfyUI。测试通过 MCP 提交和续查，当时的 0.27.0 使用原生 Bearer 下载与校验结果。ChatR 首次通过后用了实际 ComfyUI 执行 ID 重查权重和回执，随后在同一 ComfyUI 进程续跑。
 
 | 任务 | 交付尺寸 | 端到端（秒） | 专用 / 共享显存峰值（GiB） | 交付 |
 | --- | --- | ---: | ---: | --- |
@@ -146,7 +146,7 @@ $py='E:\ComfyBridge\.venv\Scripts\python.exe'
 $app='E:\ComfyBridge\app'
 & $py "$app\windows\smoke.py" --url http://<Windows-LAN-IP>:8787 --output-dir E:\tmp\comfybridge-smoke
 & $py "$app\windows\smoke.py" --edit "$app\examples\robot.png" --url http://<Windows-LAN-IP>:8787 --output-dir E:\tmp\comfybridge-smoke
-& $py "$app\windows\smoke.py" --video "$app\examples\robot.png" --token E:\ComfyBridge\secrets\local.token --url http://<Windows-LAN-IP>:8787 --output-dir E:\tmp\comfybridge-smoke
+& $py "$app\windows\smoke.py" --video "$app\examples\robot.png" --url http://<Windows-LAN-IP>:8787 --output-dir E:\tmp\comfybridge-smoke
 ```
 
 用 `--model chatr-omni` 或 `--model qwen-image-2.1` 选模型，分别加 `--preset fast` 或 `--preset quality`。可传 `--edit robot.png palette.png` 验双图。省略模型和档位使用部署默认值。
@@ -207,7 +207,7 @@ $app='E:\ComfyBridge\app'
 2026-12-10，实际 Windows / RX 7900 XTX，ComfyUI 0.48.0、保留 1 GiB 显存。以下是三次**单次端到端耗时**（提交、轮询、取件与校验），非吞吐基准：
 
 - Qwen fast 512×512：MCP 文生图 6.8 秒，单图编辑 30.7 秒。都用第二个 MCP 连接取件，Pillow 实际解码 PNG，SHA-256 与服务器匹配。
-- Omni 标准首帧：100.7 秒，从认证的 HTTP 入口取回 354276 字节 MP4。ffprobe 数到 H.264 768×448、124 帧、24 fps、5.167 秒，另含 32 kHz 双声道 AAC。无令牌为 401。
+- Omni 标准首帧：100.7 秒，从认证的 HTTP 入口取回 354276 字节 MP4。ffprobe 数到 H.264 768×448、124 帧、24 fps、5.167 秒，另含 32 kHz 双声道 AAC。该历史版本无令牌时返回 401。
 - 单独重启 Bridge 后，同一成片回执、长度和哈希保持不变，ComfyUI 原 PID 未变。Mac 经临时 SSH 隧道完成 MCP 握手、枚举四个图片工具，并读回重启前的已完成图片状态；未改客户端。
 - 按需启动增量验证：Windows 上用临时假后端分别跑了原生 argv 和批处理启动。两个 Bridge 进程并发时，仅启动一次，且能在两个发起进程退出后复用。独立 Bridge 用自动启动配置接入当时已运行的真实 ComfyUI，原 PID 不变，512×512 PNG 端到端验收耗时 8.9 秒。未停正式 ComfyUI 做真实模型冷启动。
 

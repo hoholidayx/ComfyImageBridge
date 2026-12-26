@@ -7,7 +7,7 @@ import signal
 from ..api import WorkflowAPI
 from ..operations.bridge.listener import mcp_bind_host
 from ..operations.bridge.worker_control import WorkerControl
-from ..settings import bridge_base_url, gateway_clients, load_settings, mcp_listen, module_root
+from ..settings import bridge_base_url, load_settings, mcp_listen, module_root
 from .app import SERVICE, create_app
 from .worker import image_queue, native_queue
 from ..workflows.tts.service import create_lane
@@ -18,9 +18,8 @@ def create_managed_app(root, base_url, *, host, port):
     if base_url != bridge_base_url(api.settings):
         raise ValueError('The HTTP frontend and its shared worker require the same configured ComfyUI URL')
     native = native_queue(api)
-    clients = gateway_clients(root, api.settings) if native is not None else None
     return create_app(image_queue(api), host=host, port=port, shared_worker=WorkerControl(root, api.settings),
-                      native_jobs=native, clients=clients, tts=create_lane(api))
+                      native_jobs=native, tts=create_lane(api))
 
 
 async def serve_stdio(root, base_url):

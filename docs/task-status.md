@@ -1,6 +1,6 @@
 # 任务状态查询
 
-图片、语音与视频可分别用 `image_status`、`tts_status`、`video_status` 查询 `status_detail`。视频也可用 `GET /api/v1/jobs/{id}`，两者都使用提交回执的 `task_id` 和同一 Bearer 身份。MCP 状态工具通过 `outputSchema` 公布字段，`structuredContent` 和 JSON 文本块承载同一份回执。宿主按顶层 `state` 处理结果，从详情中选取用户当前关心的信息。
+图片、语音与视频可分别用 `image_status`、`tts_status`、`video_status` 查询 `status_detail`。视频也可用 `GET /api/v1/jobs/{id}`，两者都使用提交回执的 `task_id`。MCP 状态工具通过 `outputSchema` 公布字段，`structuredContent` 和 JSON 文本块承载同一份回执。宿主按顶层 `state` 处理结果，从详情中选取用户当前关心的信息。
 
 下例为合成数据。采样已经走到第 12 步，近期步速足以估算采样剩余时间。整张图片还要解码、取回并校验，当前没有足够的整单样本。
 
