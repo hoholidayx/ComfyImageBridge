@@ -32,20 +32,22 @@
 | `duration: 5` | 120 | 124 | 5.166667 |
 | `duration: 10` | 240 | 243 | 10.125 |
 
-秒数先乘 24，向上取整为请求帧数。同一幂等键可用等价请求帧数重试，更改请求帧数须换键。能力中的 `frames` 是默认值，`max_frames` 和 `max_duration` 是请求上限，`frame_grid` 说明交付规则。受理和状态中的 `frames` 是实际交付帧数。资源校验按内部对齐后的宽 × 高 × 实际帧数与素材开销共同判断。10 秒不能保证所有 720p 组合都可用，超预算给出同帧数的建议尺寸。局部重拍暂不开放。
+秒数先乘 24，向上取整为请求帧数。同一幂等键可用等价请求帧数重试，更改请求帧数须换键。能力中的 `frames` 是默认值，`max_frames` 和 `max_duration` 是请求上限，`frame_grid` 说明交付规则。受理和状态中的 `frames` 是实际交付帧数。时长只影响估时，不降低可选成片尺寸。局部重拍暂不开放。
 
-启用 Windows 实测资源档位后，首帧和尾帧各占一个可选槽，独立参考图最多 9 张，全部图片合计最多 11 张。工具提交原始 PNG 和素材顺序，Bridge 在任务副本中等比缩放。首尾帧与参考图均计入处理后的总像素。Bridge 还校验对齐后的渲染像素乘帧数，以及模型实际编码的素材像素。首尾引导按渲染画布计入编码，帧引导工作流中的隐含 `<Picture 1>` 也计入。
+Windows 实测路线的首帧和尾帧各占一个可选槽。Omni 独立参考图最多 9 张，所有图片合计最多 11 张。Bridge 保留原图、槽位和顺序。单张超过 921,600 像素、预计超过 600 秒或缺少耗时实测时只提示，继续受理。
 
 | 调用方式 | 输出 |
 | --- | --- |
-| 省略 `resolution` | 约 480p。可选 `input.aspect_ratio`（如 `9:16`）。省略画幅时依次按首帧、尾帧、第一张参考图的画幅取值。常用尺寸为横屏 864×486、竖屏 486×864、方形 480×480。 |
-| 明确传 `resolution` | 预设和自定义尺寸共用资源校验。通过校验时按请求尺寸交付，例如 576×1024 或 700×700。MP4 奇数边自动调为最近偶数，等距时尽量保留画幅。成片边长范围为 32–1280 px，实际可用组合由目标机档位决定。 |
+| 省略 `resolution` | 约 480p。可传 `input.aspect_ratio` 指定画幅，缺省按首帧、尾帧、第一张参考图依次推断。16:9、9:16、1:1 分别为 864×486、486×864、480×480。 |
+| 明确传 `resolution` | 宽高优先。每边至少 32 像素，每帧最多 921,600 像素，不限制为预设或 1280 长边。MP4 奇数边就近对偶，回执说明调整。 |
+
+例如 720×1280、960×960、1536×600 均为 921,600 像素。720×1280 内部使用 736×1280 网格，按最终成片面积校验。即使请求 10 秒，仍按网格交付 243 帧，不减帧、不降档。
 
 Windows 两条普通视频工作流默认交付带 H3 生成音轨的 MP4。只提交图片即可收到可解码的 32 kHz 立体声。音视频参考输入的支持范围由部署单独决定。
 
-调用 `GET /api/v1/h3-omni/capabilities`，读取预设、默认尺寸、实测资源档位及时间阈值。超过 180 秒标为慢速，600 秒是实测档位的准入估算上限。已受理任务按原执行流程完成。回执额外返回 `render_resolution`、`image_sizes`、`prepared_pixels`、`conditioning_pixels`、`render_pixel_frames`、`estimated_seconds` 和 `slow`。尺寸或编码调整在 `warnings[].reasons` 标明。完成状态以实际受理到可取片的耗时标记慢速。
+通过 `GET /api/v1/h3-omni/capabilities` 读取规格。受理与状态回执中，`image_sizes`、`prepared_pixels` 按原图各槽位统计，`conditioning_pixels` 和 `render_pixel_frames` 反映模型编码与渲染开销。Omni 根据这三项查同方向的标定记录，DWD 单独按渲染工作量估时。超过 180 秒标慢速，完成后按实际耗时标记。未覆盖的组合没有可靠的 `estimated_seconds`，提示 `timing_unverified`。预计超过 600 秒提示 `estimated_over_budget`。二者都不会拒绝或自动中止任务。
 
-超限返回 `400 invalid_request`，`error.details.limits` 列出触发项和相应实测边界。存在保留同画幅与全部素材的可用尺寸时，`error.details.suggested_resolution` 给出该尺寸。更改请求尺寸后用新的幂等键提交。Windows 的安装和实测记录见 [Windows 部署](../windows/README.md)。
+成片像素超限时 Omni 返回 `400 invalid_request`，DWD 返回 `400 resolution_unavailable`。`error.details.limits.output_pixels` 给出申请值和上限，`suggested_resolution` 提供接近原画幅的建议，如 1024×1024 可改为 960×960。确认修改后再用新幂等键提交。[Windows 实测记录](../windows/README.md)
 
 ### Windows H3 DWD 帧引导视频
 
@@ -53,11 +55,11 @@ Windows 两条普通视频工作流默认交付带 H3 生成音轨的 MP4。只�
 
 DWD 固定 2 步、24 fps，默认 124 帧。原生 `input.generate_audio` 和 MCP `generate_audio` 接受布尔值。省略或传 `true` 时从同一次采样的音频 latent 解码 32 kHz 立体声音轨，取片时验证其可解码。传 `false` 时跳过音频解码并验证 MP4 没有音轨。受理与状态回执返回实际使用的 `generate_audio`。改变音频开关须使用新幂等键。重放 0.26.0 中已经受理的 DWD 静音请求时，保留原键及原参数并明确传 `false`。
 
-自 0.28.0 起，DWD 和 Windows Omni 的输出尺寸规则一致。预设和自定义宽×高共用资源校验，边长范围为 32–1280 px，横、竖、方共用 DWD 的实测渲染预算。省略 `resolution` 时，按显式 `aspect_ratio` 或第一张可用引导帧的实际画幅试跑约 480p。`18:32` 与 `9:16` 等价，也可传 `4:3`。通过预算校验的偶数尺寸按请求交付，奇数边对齐至最近偶数。
+DWD 与 Omni 共用上述尺寸规则。省略 `resolution` 时按显式 `aspect_ratio` 或第一张可用引导帧推断画幅。`18:32` 与 `9:16` 等价，也可传 `4:3`。
 
-能力接口的 `profiles` 列出目标机实测记录，`presets` 和 `default_resolutions` 列出按预算可提交的常用尺寸。请求的内部渲染像素乘帧数落在某一 DWD 实测档位内时，沿用覆盖该负载的 DWD 耗时上界。超限返回 `400 resolution_unavailable`，`error.details.limits` 标明成片边长或渲染负载上限，`error.details.suggested_resolution` 在有可用尺寸时给出保留画幅和全部素材的建议。
+能力接口的 `profiles` 列出目标机实测记录。内部网格可能大于成片，不能将标定记录直接当成建议尺寸。
 
-每张引导图的工作副本预算等于请求的内部渲染宽×高，双帧使用两倍总像素预算。内部宽高向下对齐 32 px，例如 720×1280 使用 704×1280 渲染。回执记录 `requested_resolution`、`actual_resolution`、`render_resolution`、`render_pixel_frames`、素材尺寸、告警及 `estimated_seconds`。内部网格调整用 `render_adjustment: "h3_render_grid"` 表示。畸形 PNG 返回 `400 invalid_request`。超过 180 秒标记慢速，600 秒是档位准入估算上限。节点或权重缺失时任务报告 `dwd_unavailable`。[Windows 实机记录](../windows/README.md#0270-h3-dwd-首尾帧与音轨验收)
+内部网格调整用 `render_adjustment: "h3_render_grid"` 表示。畸形 PNG 返回 `400 invalid_request`。节点或权重缺失时任务报告 `dwd_unavailable`。[Windows 实机记录](../windows/README.md#0270-h3-dwd-首尾帧与音轨验收)
 
 ### Ubuntu 普通视频
 
@@ -65,11 +67,11 @@ DWD 固定 2 步、24 fps，默认 124 帧。原生 `input.generate_audio` 和 M
 
 ### 渲染与素材
 
-首尾帧引导在 32 像素网格上渲染。交付尺寸有边未对齐时，执行图在编码前等比适配到交付画幅，例如在 1280×704 渲染并交付 1280×720。回执与取片校验均使用交付宽高。
+Windows 成片短边达到 720 时，内部宽高向上对齐 32，例如 1280×736 渲染、1280×720 交付。其余尺寸沿用向下对齐。回执给出 `requested_resolution`、`actual_resolution` 和 `render_resolution`。单图超建议值提示 `source_over_pixels`，高清输出遇小图提示 `source_below_hd`。Bridge 不为满足预算预先缩图，模型节点内部仍按工作流编码。
 
-HTTP 请求体最大 48 MiB。PNG 原素材每边最多 8192 px，面积最多 3200 万像素。纯图任务将工作图最长边等比限制为 2048 px，派发素材每张最多 16 MiB、合计最多 32 MiB。超限素材压缩工作副本。首帧对应第 0 帧，尾帧对应最后一帧。成片最大 128 MiB。
+HTTP 请求体最大 48 MiB，Windows 普通视频解码后的 PNG 文件合计最多 36 MiB，每边最多 8192 px，单张解码面积最多 3200 万像素。文件传输、格式与解码边界独立于清晰度建议。
 
-按请求槽位合计工作图像素，纯图任务默认预算为 4800 万像素，超过部署预算时继续等比缩小。音视频参考任务仍按原输入字节上限和最多 800 万像素校验。相同图片占两个槽位时计两次。受理回执和状态查询返回 `requested_resolution`、`actual_resolution` 和 `warnings`，告警列出成片或各图片槽位调整前后的尺寸。旧任务和重复请求沿用原回执。
+未启用实测档位的传统纯图路线保留工作副本缩放和总像素校验。音视频参考任务沿用原输入字节上限和最多 800 万像素校验。
 
 ## 在目标 Comfy 主机部署
 
@@ -89,9 +91,11 @@ av_references_enabled = false
 max_total_image_pixels = 48_000_000
 ```
 
-混合参考默认关闭。目标机验收通过后，把 `omni.multiref_enabled` 设为 `true`。`[omni.output_dimensions]` 保留已验收的宽高网格，包含 `min_width`、`max_width`、`width_step`、`min_height`、`max_height`、`height_step`，并覆盖默认尺寸。`omni.image_profiles` 登记实测通过的尺寸和图片总数，例如 `{ resolution = "768x768", max_images = 3 }`。档位的宽高须对齐 16 px，最长边至多 1280 px。启用档位后，纯图交付可在同画幅的已验收宽高和图片总数以内选自定义尺寸。旧网格也可作为宽高上限，重合档位使用显式容量。未配置 `image_profiles` 的实例沿用原网格和降档规则。
+混合参考默认关闭。目标机验收通过后，把 `omni.multiref_enabled` 设为 `true`。Windows 配置 `omni.image_resource_limits` 后采用上文的每帧像素上限。
 
-通过 `omni.max_total_image_pixels` 可收紧本机的 PNG 总像素预算。取值为 1 至 48,000,000 的整数，单位为像素。
+未启用上述 Windows 实测路线时，`[omni.output_dimensions]` 保留已验收的宽高网格，包含 `min_width`、`max_width`、`width_step`、`min_height`、`max_height`、`height_step`，并覆盖默认尺寸。`omni.image_profiles` 登记实测通过的尺寸和图片总数，例如 `{ resolution = "768x768", max_images = 3 }`。档位的宽高须对齐 16 px，最长边至多 1280 px。启用档位后，纯图交付可在同画幅的已验收宽高和图片总数以内选自定义尺寸。旧网格也可作为宽高上限，重合档位使用显式容量。未配置 `image_profiles` 的实例沿用原网格和降档规则。
+
+传统路线可通过 `omni.max_total_image_pixels` 收紧本机的 PNG 总像素预算。取值为 1 至 48,000,000 的整数，单位为像素。
 
 同时开启 `omni.multiref_enabled` 与 `omni.av_references_enabled` 可接收音视频参考，后者默认关闭。含参考视频的新任务在受理前调用现有 ComfyUI Python 环境的 PyAV 检查，检查器不可用时返回 `503 backend_unavailable`。部署后通过原生 API 分别跑音频、视频和混合用例，核对 ComfyUI 接线与 MP4。
 
@@ -126,7 +130,7 @@ H3 派发后由 ComfyUI 管理执行队列，由 Bridge Monitor 提供任务温�
 
 原生请求仍直接指定 `workflow`。MCP 的 `video_submit` 接受 `model`，按输入模式映射到工作流。两种提交入口使用同一个任务库和幂等命名空间。MCP 的 `request_id` 等于原生 HTTP 的 `Idempotency-Key`，受理后使用 Bridge 返回的 `task_id` 查状态、取片。复用同一幂等键时切换模型或改素材返回 `request_conflict`。任务在受理时记录工作流及版本，续查、取片和派发恢复按该记录执行。[MCP 视频工具](mcp.md#视频工具)
 
-MCP 的 `video_capabilities` 与上述通用 HTTP 能力接口返回相同数据。`default_resolutions` 只列出实测档位覆盖的约 480p 尺寸。启用重拍时可从 `retake_profiles` 读取各尺寸的帧数范围。
+MCP `video_capabilities` 与 HTTP 共用能力数据。读取 `default_resolutions` 和 `presets` 获取默认值和建议尺寸，`max_output_pixels` 是成片每帧上限，`recommended_image_pixels` 和 `advisory_seconds` 为建议值。Omni 的 `limits` 和 DWD 的 `profiles` 供估时参考。
 
 MCP 的 `video_submit` 在路由前移除空参考数组。只提供引导帧时 Omni 走 `h3-omni-hybrid-v1`，DWD 走 `h3-dwd-fl2va-v1`。直接使用原生 HTTP 时请按指定工作流的输入表组装字段，DWD 仅传首尾引导素材，Omni 普通视频省略 `generate_audio`。
 

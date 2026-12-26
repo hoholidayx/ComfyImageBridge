@@ -12,6 +12,7 @@ from ..video.runner import VideoRunner, main
 from .compiler import compile_graph, fps, output_namespace, snapshot, steps, workflow_id
 from .inputs import normalize
 from .resources import ResourceProfile
+from ..video.sizing import validate_output
 
 
 class DwdRunner(VideoRunner):
@@ -24,9 +25,11 @@ class DwdRunner(VideoRunner):
     def __init__(self, api):
         config = api.settings['h3_dwd']
         super().__init__(api, config)
-        self.profile = ResourceProfile(config['resource_limits'])
+        rows = config['resource_limits']
+        self.profile = ResourceProfile(rows)
         snapshot_hash = snapshot()[0]['snapshot_sha256']
-        limits = json.dumps(self.profile.limits, sort_keys=True, separators=(',', ':'))
+        identity = rows if any('frames' in row for row in rows) else {row['resolution']: row['seconds'] for row in rows}
+        limits = json.dumps(identity, sort_keys=True, separators=(',', ':'))
         # Keep the version identity used by queued jobs from 0.27.0.
         self.version = sha256(f'{self.workflow}:2:{snapshot_hash}:{limits}'.encode()).hexdigest()
 
@@ -47,13 +50,7 @@ class DwdRunner(VideoRunner):
         return self.profile.prepare(payload, inputs)
 
     def check_admission(self, payload):
-        size = parse_resolution(payload['resolution'])
-        count = delivery_frames(payload)
-        if self.profile.estimate(size, count) is None:
-            self.profile.reject(size, count)
-        preparation = payload['preparation']
-        if preparation['prepared_pixels'] > self.profile.pixel_budget(size, preparation['image_count']):
-            raise WorkflowRejected('invalid_request', 'H3 DWD frame guides exceed the profile pixel budget')
+        validate_output(parse_resolution(payload['resolution']), 'resolution_unavailable')
 
     def validate_submission(self, payload, inputs):
         for picture in inputs.values():
@@ -62,7 +59,7 @@ class DwdRunner(VideoRunner):
     def compile_task(self, job, payload, paths):
         return compile_graph(job['task_id'], payload['prompt'], job['seed'], paths.get('first_png'), payload['resolution'],
                              last=paths.get('last_png'), generate_audio=payload['generate_audio'],
-                             length=delivery_frames(payload))
+                             length=delivery_frames(payload), render_resolution=payload.get('preparation', {}).get('render_resolution'))
 
     @staticmethod
     def audio_policy(payload, inputs):

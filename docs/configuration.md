@@ -32,8 +32,8 @@ Linux 部署保留完整仓库目录结构，包括配置、脚本、工作流�
 | `h3_image.max_reference_pixels` | 4194304，每张参考图的视觉、VAE 两条编码路径各自允许的最大像素数。 |
 | `h3_image.max_total_pixels` | 12582912，预算为输出画布面积加每张参考图两条编码路径的面积之和，重复参考逐张计入。[计算方法与示例](mcp.md#h3-image-参考图预算) |
 | `omni.av_references_enabled` | `false`。与 `omni.multiref_enabled` 同时开启后，H3 混合入口可接收独立 WAV 和无声 MP4，输出固定为 768×448。MP4 参考由 ComfyUI 环境已有的 PyAV 检查。[H3 音视频参考](native-jobs.md#音视频参考) |
-| `omni.image_resource_limits` | Windows 普通视频的实测放行记录。启用后省略尺寸按画幅试跑约 480p，所有显式尺寸统一校验工作图、编码和渲染像素预算。[Windows 实测配置](../windows/README.md#h3-omni-普通视频) |
-| `omni.max_total_image_pixels` | `48000000`，取 1 至 48000000 的整数。限制 H3 新任务首尾帧和参考图的像素总和。带音视频时有效上限取此值与 `8000000` 中的较小值。[H3 原生任务接口](native-jobs.md) |
+| `omni.image_resource_limits` | Windows 普通视频的[耗时标定记录](../windows/README.md#h3-omni-普通视频)。Windows 普通视频默认按画幅生成约 480p 样片。Omni 和 DWD 都可自定义宽高，成片每帧最多 921,600 像素，例如 720×1280、960×960 或 1536×600。预设只作建议。 |
+| `omni.max_total_image_pixels` | `48000000`，取 1 至 48000000 的整数。仅限制未配置实测档位的传统路线和音视频参考任务。Windows 实测路线的纯图输入不受此总数限制。带音视频时有效上限取此值与 `8000000` 中的较小值。[H3 原生任务接口](native-jobs.md) |
 
 原生工作流配置见[任务接口部署](native-jobs.md)。局域网客户端只需服务地址。旧 `[gateway.client_tokens]` 不再生效，新安装无需创建密钥文件。
 
@@ -88,10 +88,10 @@ chatr_backend = "90k"
 
 ## H3 普通视频帧数
 
-可传 `duration`（秒，大于 0 且最多 10）或 `frames`（整数 1–240），二选一。两项都省略时默认 124 帧。按 24 fps 向上对齐到 5 + 17k 帧，原长交付，不裁剪。5 秒交付 124 帧，10 秒交付 243 帧（10.125 秒）。Omni 的 `[[omni.image_resource_limits]]` 可按标定样片填写实际 `frames`，省略为 124。各档的渲染、素材、编码像素和时间来自同一组合。
+可传 `duration`（秒，大于 0 且最多 10）或 `frames`（整数 1–240），二选一。两项都省略时默认 124 帧。按 24 fps 向上对齐到 5 + 17k 帧，原长交付，不裁剪。5 秒交付 124 帧，10 秒交付 243 帧（10.125 秒）。Omni 的 `[[omni.image_resource_limits]]` 和 0.32.0 起 DWD 的 `[[h3_dwd.resource_limits]]` 均可按标定样片填写实际 `frames`，省略为 124。各档的渲染、素材、编码像素和时间来自同一组合。
 
 ## H3 DWD 部署配置
 
-Windows 使用 `[h3_dwd].enabled` 单独启用 H3 FL2VA 1.5 两步帧引导视频。每条 `[[h3_dwd.resource_limits]]` 填目标机已验证的偶数 `resolution` 和出片耗时上界 `seconds`。从 0.28.0 起，现有记录直接作为预设和自定义尺寸的资源上界，以对齐后的渲染面积 × 124 帧作为各档预算，按本次实际渲染帧数计算请求开销，横、竖、方共用。单张引导图的工作副本像素预算取请求的内部渲染面积，双帧加总。通过 `GET /api/v1/video/capabilities` 查看 `profiles` 实测记录、`default_resolutions` 约 480p 试跑尺寸和 `presets` 常用尺寸。每个请求通过 `generate_audio` 选择是否交付音轨，默认开启。
+Windows 使用 `[h3_dwd].enabled` 单独启用 H3 FL2VA 1.5 两步视频。0.32.0 新增标定时，两个模型的 `resolution` 填实际内部网格，旧记录按原向下对齐的面积计算。每条 `[[h3_dwd.resource_limits]]` 填内部尺寸、实际交付帧数 `frames`（默认 124）和耗时 `seconds`。DWD 按渲染像素乘帧数估时，Omni 还参考素材与编码像素。Bridge 保留原图、槽位和顺序。单张超过 921,600 像素、预计超过 600 秒或缺少耗时实测时只提示，继续受理。DWD 生成音轨默认开启，可用 `generate_audio: false` 关闭。
 
 Windows 视频验证可共用 `[video].ffprobe_path`，省略时沿用已有 `[omni].ffprobe_path`。Ubuntu 的正式配置保持 DWD 禁用。[节点安装与 Windows 验收](../windows/README.md#h3-dwd-两步帧引导视频)

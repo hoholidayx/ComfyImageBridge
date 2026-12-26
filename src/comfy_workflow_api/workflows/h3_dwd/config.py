@@ -1,5 +1,5 @@
 """Validate deployment-specific DWD calibration without imaging dependencies."""
-from ..video import maximum_seconds
+from ..video.timing import default_frames, valid_calibration_frames
 from ..video.graph import measured_size_allowed, parse_resolution
 
 
@@ -15,12 +15,15 @@ def configure(settings, *, supported):
         raise ValueError('H3 DWD has measured resource profiles on Windows only')
     seen = set()
     for item in limits:
-        if not isinstance(item, dict) or item.keys() != {'resolution', 'seconds'}:
-            raise ValueError('Each H3 DWD resource profile requires resolution and seconds')
+        if not isinstance(item, dict) or item.keys() - {'frames'} != {'resolution', 'seconds'}:
+            raise ValueError('Each H3 DWD resource profile requires resolution and seconds, with optional frames')
         width, height = parse_resolution(item['resolution'])
         resolution = f'{width}x{height}'
-        if (resolution in seen or not measured_size_allowed((width, height)) or type(item['seconds']) is not int
-                or not 1 <= item['seconds'] <= maximum_seconds):
-            raise ValueError('H3 DWD profiles require unique even dimensions up to 1280 and 1–600 seconds')
-        seen.add(resolution)
+        count = item.get('frames', default_frames)
+        if not valid_calibration_frames(count):
+            raise ValueError('H3 DWD profiles require an aligned H3 frame count')
+        if ((resolution, count) in seen or not measured_size_allowed((width, height)) or type(item['seconds']) is not int
+                or item['seconds'] < 1):
+            raise ValueError('H3 DWD profiles require unique frames and even dimensions of at least 32 and positive seconds')
+        seen.add((resolution, count))
         item['resolution'] = resolution

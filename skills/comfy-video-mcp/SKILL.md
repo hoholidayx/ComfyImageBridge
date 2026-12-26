@@ -16,17 +16,17 @@ description: 直接调用 ComfyBridge HTTP MCP，用 H3 Omni 或 DWD 将首帧�
 | 指定两步快速 DWD | 显式传 `model: "minimax-h3-dwd"`，至少一张引导帧。独立参考素材与 DWD 冲突时说明限制，保留全部素材等待用户选择。 |
 | 要求静音 | DWD 传 `generate_audio: false`。Windows 普通 Omni 只交付有声视频。 |
 
-Windows 普通片可传 `duration`（秒，大于 0 且最多 10）或 `frames`（整数 1–240），二选一。两项都省略时默认 124 帧。按 24 fps 向上对齐到 5 + 17k 帧，原长交付，不裁剪。5 秒交付 124 帧，10 秒交付 243 帧（10.125 秒）。以回执 `frames`、`duration` 报告实际长度，别把请求秒数当成成片长度。超预算时说明原因和同画幅尺寸建议，保留请求时长和全部素材。暂不提供局部重拍。
+Windows 普通片可传 `duration`（秒，大于 0 且最多 10）或 `frames`（整数 1–240），二选一。两项都省略时默认 124 帧。按 24 fps 向上对齐到 5 + 17k 帧，原长交付，不裁剪。5 秒交付 124 帧，10 秒交付 243 帧（10.125 秒）。以回执 `frames`、`duration` 报告实际长度，别把请求秒数当成成片长度。未经确认不缩短、降档或删图。暂不提供局部重拍。
 
 Windows 默认生成 32 kHz 立体声。只需图片即可生成声音。普通片省略 `mode` 和 `target_frames`。实例没有默认模型时需明确传 `model`。
 
-Windows 未指定尺寸时先跑约 480p。只指定画幅就传 `aspect_ratio`，例如 `9:16`，否则依次按首帧、尾帧、第一张独立参考图推断。用户明确指定尺寸或要求升格时才填 `resolution`，例如 `700x700`。宽高优先，预设和自定义尺寸都按模型预算校验。
+Windows 普通视频默认按画幅生成约 480p 样片。Omni 和 DWD 都可自定义宽高，成片每帧最多 921,600 像素，例如 720×1280、960×960 或 1536×600。预设只作建议。只指定画幅传 `aspect_ratio`，否则依次按首帧、尾帧、第一张独立参考图推断。显式 `resolution` 优先。Bridge 保留原图、槽位和顺序。单张超过 921,600 像素、预计超过 600 秒或缺少耗时实测时只提示，继续受理。转述 `source_over_pixels`、`source_below_hd`、`estimated_over_budget` 或 `timing_unverified`，已受理任务沿用原任务号。
 
 ## 提交示例
 
 宿主为每条新片生成并保存全实例唯一的 `request_id`，建议使用 UUID，用纯 Base64 PNG 替换占位内容。省略未使用的可选字段。以下三例各调用一次 `video_submit`。
 
-默认 Omni 首帧竖屏样片。
+默认 Omni 首帧竖屏视频。
 
 ```json
 {
@@ -68,4 +68,4 @@ Omni 纯参考图。
 2. 用 `video_status` 传 `{"task_id":"返回的任务 UUID"}`。按 `status_detail.next_action` 和 `poll_after_seconds` 续查。整单剩余时间看 `eta.task`。遇到 `inspect` 或 `stop` 时保留原任务号并报告状态。慢速标记只用于提示耗时。
 3. `completed` 后用同一 `task_id` 调 `video_result`。由宿主从 Bridge 服务根地址拼接 `download_path`，直接 GET 下载，核对 `bytes` 和 `sha256` 后交付可打开的 MP4。
 4. 受理响应丢失时由宿主查询 `GET /api/v1/jobs?request_key=...`。同键返回多个旧任务时按原 `task_id` 核对。重放须沿用原键、模型、参数和素材顺序。已取得任务号时按原号续查，下载中断只需重新取片。
-5. 参数错误看 `details.field`。超预算时说明 `details.limits` 和 `details.suggested_resolution`，确定新尺寸后用新键提交。
+5. 参数错误看 `details.field`。成片像素超限时说明 `details.limits` 和 `details.suggested_resolution`，确定新尺寸后用新键提交。

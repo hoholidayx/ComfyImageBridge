@@ -1,0 +1,51 @@
+# Windows RX 7900 XTX，0.32.0 候选增量。resolution 填实测内部网格。
+# 保留原档位，在目标机私有配置末尾一次性追加已验收的记录。
+
+# H3 DWD 首尾帧，交付 1280×720
+[[h3_dwd.resource_limits]]
+resolution = "1280x736"
+seconds = 128
+
+# H3 Omni 首尾帧加一张独立参考图，交付 720×1280
+[[omni.image_resource_limits]]
+resolution = "736x1280"
+prepared_pixels = 2826240
+conditioning_pixels = 2826240
+seconds = 348
+
+# 交付 720×1080
+[[omni.image_resource_limits]]
+resolution = "736x1088"
+frames = 192
+prepared_pixels = 2402304
+conditioning_pixels = 2402304
+seconds = 452
+
+# 交付 1280×720
+[[omni.image_resource_limits]]
+resolution = "1280x736"
+frames = 192
+prepared_pixels = 2826240
+conditioning_pixels = 2826240
+seconds = 538
+
+# 交付 720×720
+[[omni.image_resource_limits]]
+resolution = "736x736"
+prepared_pixels = 1625088
+conditioning_pixels = 1625088
+seconds = 181
+
+# H3 DWD 首尾帧，交付 720×1280
+[[h3_dwd.resource_limits]]
+resolution = "736x1280"
+frames = 192
+seconds = 179
+
+# H3 Omni 首尾帧加一张独立参考图，交付 720×1280
+[[omni.image_resource_limits]]
+resolution = "736x1280"
+frames = 192
+prepared_pixels = 2826240
+conditioning_pixels = 2826240
+seconds = 541

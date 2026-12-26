@@ -1,19 +1,18 @@
 """Shared output sizing for the measured H3 workflows."""
+from math import prod, sqrt
+
+from ...backend import WorkflowRejected
 from ...media_input import oriented_png_size
-from .graph import max_output_side, measured_size_allowed, parse_resolution, render_grid
+from .graph import max_output_side, max_output_pixels, output_size_allowed, parse_resolution, render_grid
 
 
 sample_short_edge = 480
 sample_sizes = {'16:9': (864, 486), '9:16': (486, 864), '1:1': (480, 480)}
-presets = (*sample_sizes.values(), (1024, 576), (576, 1024), (700, 700), (1280, 720), (720, 1280))
+presets = (*sample_sizes.values(), (1024, 576), (576, 1024), (700, 700), (720, 720), (960, 960), (1280, 720), (720, 1280))
 
 
 def size_text(size):
     return '{}x{}'.format(*size)
-
-
-def orientation(size):
-    return (size[0] > size[1]) - (size[0] < size[1])
 
 
 def even_neighbors(value):
@@ -23,7 +22,7 @@ def even_neighbors(value):
 def even_size(size):
     width, height = size
     candidates = [(w, h) for w in even_neighbors(width) for h in even_neighbors(height) if w and h]
-    bounded = [candidate for candidate in candidates if measured_size_allowed(candidate)]
+    bounded = [candidate for candidate in candidates if output_size_allowed(candidate)]
     return min(bounded or candidates,
                key=lambda candidate: (abs(candidate[0] / candidate[1] - width / height), candidate[0] * candidate[1]))
 
@@ -46,22 +45,29 @@ def dimensions(intent, images):
     return tuple(max(render_grid, round(side * scale / 2) * 2) for side in (width, height))
 
 
-def output_limits(size):
-    if max(size) > max_output_side:
-        return {'output_long_edge': {'actual': max(size), 'limit': max_output_side}}
+def validate_output(size, error_code):
+    if output_size_allowed(size):
+        return
     if min(size) < render_grid:
-        return {'output_short_edge': {'actual': min(size), 'minimum': render_grid}}
-    return {}
+        limits = {'output_short_edge': {'actual': min(size), 'minimum': render_grid}}
+        message = f'成片短边至少 {render_grid} 像素。'
+    elif prod(size) > max_output_pixels:
+        limits = {'output_pixels': {'actual': prod(size), 'limit': max_output_pixels}}
+        message = f'成片每帧 {prod(size):,} 像素，超过上限 {max_output_pixels:,}。'
+    else:
+        raise WorkflowRejected(error_code, 'MP4 成片宽高须为偶数。')
+    scale = sqrt(max_output_pixels / prod(size))
+    target = tuple(max(render_grid, int(side * scale / 2) * 2) for side in size)
+    suggestion = size_text(target) if output_size_allowed(target) else None
+    if suggestion:
+        message += f'可选 {suggestion}，或自定义上限内的尺寸。'
+    raise WorkflowRejected(error_code, message, details={'limits': limits, 'suggested_resolution': suggestion})
 
 
-def suggest_resolution(target, available):
-    long_side = max(target)
-    closest = None
-    for candidate_side in range(min(max_output_side, long_side - 2), render_grid - 1, -2):
-        size = tuple(2 * round(side * candidate_side / (2 * long_side)) for side in target)
-        if orientation(size) == orientation(target) and available(size):
-            if size[0] * target[1] == size[1] * target[0]:
-                return size_text(size)
-            if closest is None:
-                closest = size_text(size)
-    return closest
+def output_size(intent, images, error_code):
+    requested = dimensions(intent, images)
+    actual = even_size(requested)
+    if prod(requested) > max_output_pixels:
+        validate_output(requested, error_code)
+    validate_output(actual, error_code)
+    return requested, actual

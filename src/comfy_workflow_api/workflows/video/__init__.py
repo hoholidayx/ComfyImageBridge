@@ -1,7 +1,7 @@
 """Shared facilities for versioned video adapters."""
 
 slow_seconds = 180
-maximum_seconds = 600
+advisory_seconds = 600
 
 OMNI_MODEL = 'minimax-h3-omni'
 DWD_MODEL = 'minimax-h3-dwd'

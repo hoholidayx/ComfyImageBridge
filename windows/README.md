@@ -54,6 +54,28 @@ E:\ComfyBridge\.venv\Scripts\python.exe -B -m unittest discover -s . -p "test_*.
 
 ## H3 Omni 普通视频
 
+### 0.32.0 自定义成片尺寸与高清渲染（本地候选，尚未上线）
+
+2026-12-26 在 Windows RX 7900 XTX 上，用候选执行图直接提交到现有 ComfyUI。每次先确认图片、视频和 ComfyUI 队列空闲。素材是合成几何图，首帧、尾帧和可选独立参考图都与内部画布等大。每条成片均经 Bridge 的 MP4 校验并用 FFmpeg 全流解码，H.264、24 fps、AAC 32 kHz 立体声。未更改正式 Bridge、ComfyUI 和配置。
+
+| 模型与素材 | 交付尺寸 | 内部画布 | 帧数 | 素材总像素 | ComfyUI 秒 | 提交至取片并解码秒 | 专用 / 共享显存峰值 GiB |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| DWD 首尾帧 | 1280×720 | 1280×736 | 124 | 1,884,160 | 111.93 | 127.40 | 23.24 / 3.29 |
+| Omni 首尾帧＋1 图 | 720×1280 | 736×1280 | 124 | 2,826,240 | 345.62 | 347.85 | 23.39 / 3.48 |
+| Omni 首尾帧＋1 图 | 720×1080 | 736×1088 | 192 | 2,402,304 | 450.18 | 451.18 | 23.45 / 4.56 |
+| Omni 首尾帧＋1 图 | 1280×720 | 1280×736 | 192 | 2,826,240 | 536.07 | 537.51 | 23.25 / 5.09 |
+| Omni 首尾帧＋1 图 | 720×720 | 736×736 | 124 | 1,625,088 | 177.92 | 180.18 | 23.21 / 5.03 |
+| DWD 首尾帧 | 720×1280 | 736×1280 | 192 | 1,884,160 | 177.62 | 178.69 | 23.22 / 5.34 |
+| Omni 首尾帧＋1 图 | 720×1280 | 736×1280 | 192 | 2,826,240 | 537.70 | 540.33 | 23.52 / 5.31 |
+
+上表记录的是调整素材策略前验证的高清执行图。横屏 Omni 未另测 124 帧，方形 720×720 仅实测 124 帧。Omni 与 DWD 各用自己的样本估时，不以实测组合限制画幅。180 秒为慢速标记阈值。
+
+Windows 普通视频默认按画幅生成约 480p 样片。Omni 和 DWD 都可自定义宽高，成片每帧最多 921,600 像素，例如 720×1280、960×960 或 1536×600。预设只作建议。Bridge 保留原图、槽位和顺序。单张超过 921,600 像素、预计超过 600 秒或缺少耗时实测时只提示，继续受理。720×1280 请求 10 秒仅验证了离线受理。素材不再为总像素预算缩小，显存和耗时可能高于历史样例。Omni 内部仍按原有 match 规则编码。
+
+显存为 WDDM 约每秒采样的整卡观测值。首条 DWD 开始约 9 秒后才开始采样，且取片耗时包含修正 Windows 子目录分隔符后找回同一成片的时间，未重发。ComfyUI 秒数取执行记录，取片列含轮询、局域网下载与完整解码，不含上传和 Bridge 排队。这里的实测覆盖执行图，正式 HTTP、MCP、Pi 与画布端到端仍待上线复核。
+
+保留历史记录，按需将[补充标定](hd-profiles.toml)一次性追加到候选私有 TOML。新行填写实际内部画布和帧数，耗时按取片列向上取整。旧 704×1280 实测仅用于原负载估时。缺少覆盖时仍允许提交，回执提示耗时未验证。升级前排空三队列，保留上一版本和配置用于回退。核对 `default_resolutions`、`max_output_pixels`、`recommended_image_pixels` 和 `advisory_seconds`。
+
 ### 0.31.0 普通视频时长验收
 
 2026-12-26，Windows RX 7900 XTX，隔离数据目录与回环 Bridge，共用原 ComfyUI。用合成几何机器人图片逐条提交，下表为 Bridge 受理至可取片的秒数，包含排队。四条 MP4 均经 FFmpeg 全流解码，视频为 H.264、24 fps。有声片为 AAC、32 kHz 立体声，音画时长一致。结果不代表所有画幅和时长的组合均已实测。
@@ -69,7 +91,7 @@ E:\ComfyBridge\.venv\Scripts\python.exe -B -m unittest discover -s . -p "test_*.
 
 在候选 Bridge 上验证默认 124 帧与自定义时长的 24 fps MP4，成片带可解码的 32 kHz 立体声 H3 生成音轨。单首帧、单尾帧和双帧用 `h3-omni-hybrid-v1`，纯参考图与混合参考用 `h3-omni-multiref-hybrid-v1`。原图、槽位与顺序直接通过原生 API 提交。
 
-在目标机完成空队列出片测试后，在私有 TOML 的 `[omni]` 中启用 `multiref_enabled`，再添加一组或多组 `[[omni.image_resource_limits]]`。每组填写实际交付帧数 `frames`（省略为 124）、该次通过的 `resolution`、任务副本总像素 `prepared_pixels`、模型实际编码总像素 `conditioning_pixels`、端到端耗时上界 `seconds`。每组数字来自同一组通过的样例。用 Windows WDDM 每秒采样专用和共享显存，记录出片的峰值、耗时和解码规格。耗时从空队列受理计到可取片，600 秒是实测档位的准入估算上限，超过 180 秒标为慢速。已受理任务按原执行流程完成。使用实测档位的实例由同一 API 给出默认尺寸、预设和放行记录。
+在目标机完成空队列出片测试后，在私有 TOML 的 `[omni]` 中启用 `multiref_enabled`，再添加一组或多组 `[[omni.image_resource_limits]]`。每组填写实际交付帧数 `frames`（省略为 124）、该次实测的内部网格 `resolution`、任务副本总像素 `prepared_pixels`、模型实际编码总像素 `conditioning_pixels`、端到端耗时上界 `seconds`。每组数字来自同一组通过的样例。用 Windows WDDM 每秒采样专用和共享显存，记录出片的峰值、耗时和解码规格。耗时从空队列受理计到可取片，0.32.0 起超过 600 秒仅提示，超过 180 秒标为慢速。已受理任务按原执行流程完成。使用实测档位的实例由同一 API 给出默认尺寸、预设和标定记录。
 
 测试 Bridge 使用独立数据和回环端口。正式切换前排空图片、视频和 ComfyUI 队列，只用现有管理脚本停止和启动 Bridge。保留上一版 app 与配置作为回滚入口，并核对 ComfyUI 监听进程和旧结果。调用方约定见 [Windows 普通视频 API](../docs/native-jobs.md#windows-普通视频)。
 
@@ -79,7 +101,7 @@ E:\ComfyBridge\.venv\Scripts\python.exe -B -m unittest discover -s . -p "test_*.
 
 - 在同一个 ComfyUI 的 `custom_nodes` 安装 [ComfyUI-piFlow v1.4.4](https://github.com/Lakonik/ComfyUI-piFlow/tree/d36494a309254a44c175b558abc7cd0719e78082)，固定提交 `d36494a309254a44c175b558abc7cd0719e78082`。停机前排空 Bridge 和 ComfyUI 队列，从原 `Start-ComfyUI.cmd` 入口重启一次加载节点。核对 `DWD Decode`、`Load LakonLab Adapter` 和 `pi-Flow Scheduler` 的节点信息。
 - 在已有模型目录保留 `diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors`、`loras/pi_h3_1_5_2step_dwd_adapter_int8_convrot.safetensors`、`qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors` 和 `minimax_h3_video_vae_int8_convrot.safetensors`。视频 VAE 用于帧引导编码。DWD 节点直接还原视频帧，默认音轨由同一采样结果经 `minimax_h3_audio_vae_fp32.safetensors` 解码。采样仍用实测的 Euler 和固定参数。
-- 用回环候选 Bridge、独立数据和生产 ComfyUI 完成测试。按目标机出片实测登记 `[[h3_dwd.resource_limits]]`，每条填写 `resolution`（偶数宽高、长边最多 1280）和覆盖目标机切换冷跑的整数 `seconds`。从 0.28.0 起，这些记录作为所有画幅和尺寸的渲染预算档位，配置格式沿用原值。仅为通过实测的目标机打开 `[h3_dwd].enabled`。取片复用已有 ffprobe，可用 `[video].ffprobe_path` 指定，继续兼容 `[omni].ffprobe_path`。
+- 用回环候选 Bridge、独立数据和生产 ComfyUI 完成测试。按目标机出片实测登记 `[[h3_dwd.resource_limits]]`，每条填写 `resolution`（实际内部画布）、`frames`（实际帧数，省略为 124）和覆盖目标机切换冷跑的整数 `seconds`。0.32.0 起这些记录仅用于估时，配置格式沿用原值。仅为通过实测的目标机打开 `[h3_dwd].enabled`。取片复用已有 ffprobe，可用 `[video].ffprobe_path` 指定，继续兼容 `[omni].ffprobe_path`。
 - 发布按固定 Git 提交构建，沿用正式 Bridge 的独立 Python 环境、锁文件和数据目录。排空后由 `bridge.ps1` 切换并核对两个端口、健康、免密能力接口和既有结果。只需要停止新增 DWD 请求时可禁用 `[h3_dwd].enabled` 后重启 Bridge。回退整个版本时恢复上一版 app 和部署配置，保留数据。
 
 ### 0.28.0 H3 DWD 自定义尺寸验收

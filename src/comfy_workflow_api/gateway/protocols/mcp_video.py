@@ -22,7 +22,7 @@ class SubmitArguments(_Arguments):
     duration: float | None = Field(default=None, strict=True, gt=0, le=max_duration,
                                    description='Seconds at 24 fps, rounded up to 5 + 17k frames (10 s delivers 243 frames). Omit both timing fields for 124 frames.')
     frames: int | None = Field(default=None, strict=True, ge=1, le=max_frames,
-                               description='Requested frames instead of duration. Rounded up to 5 + 17k, without trimming. Subject to render budget.')
+                               description='Requested frames instead of duration. Rounded up to 5 + 17k, without trimming.')
     first_frame: str | None = Field(default=None, description='First-frame guide, raw base64 PNG. Can be used alone.')
     last_frame: str | None = Field(default=None, description='Last-frame guide, raw base64 PNG. Can be used alone or with first_frame.')
     generate_audio: bool = Field(default=True, examples=[True], description=(
@@ -36,11 +36,11 @@ class SubmitArguments(_Arguments):
     reference_audios: list[str] | None = Field(default=None, max_length=1,
                                                description='One base64 WAV where Omni AV references are enabled.')
     resolution: str | None = Field(default=None, max_length=24, description=(
-        'Set only for an explicit output size or upscale, e.g. 576x1024. Overrides aspect_ratio. '
-        'See video_capabilities for model budgets and the receipt for actual_resolution.'
+        'Explicit width x height, e.g. 720x1280. On measured image routes use at most 921600 pixels per output frame. Overrides aspect_ratio. '
+        'See video_capabilities for defaults and the receipt for actual_resolution.'
     ))
     aspect_ratio: str | None = Field(default=None, max_length=9,
-                                   description='Target ratio for the approximately 480p trial where supported, e.g. 9:16.')
+                                   description='Target ratio for the default ~480p output on measured routes, e.g. 9:16.')
     mode: Literal['recreate', 'transfer'] | None = Field(default=None, description=(
         'Omni retake only. Requires target_frames, one reference image and one reference video. Recreate also needs both frame guides.'
     ))
@@ -169,11 +169,11 @@ def tools_for(jobs, worker_ready, structured):
                    f'Ordinary clips default to {ordinary["frames"]} frames at {ordinary["fps"]} fps. '
                    'Save the returned task_id for video_status and video_result. See video_capabilities for supported inputs.')
     if 'aspect_ratio' in schema['properties']:
-        description += ' On measured routes, omit resolution for a ~480p trial in the requested or source aspect ratio.'
+        description += ' On measured image routes omit resolution for ~480p. Custom sizes up to 921600 pixels per frame are allowed. Sources are retained. Per-image pixel and 600 s runtime warnings are advisory.'
     if all(spec['output_audio'] == 'generated' for spec in capabilities['models'].values()):
         description += ' Ordinary clips default to generated 32 kHz stereo audio.'
     return {
-        'video_capabilities': (discover, 'Read enabled video models, defaults, input modes, sizes, budgets and audio policies.',
+        'video_capabilities': (discover, 'Read enabled video models, defaults, input modes, sizes, timing estimates and audio policies.',
                                _Arguments.model_json_schema()),
         'video_submit': (submit, description, schema),
         'video_status': (status, 'Read video progress. Follow status_detail.next_action and poll_after_seconds. '

@@ -254,10 +254,11 @@ class OmniDimensionsTests(unittest.TestCase):
     def test_measured_default_and_explicit_legacy_resolution_have_distinct_identity(self):
         original = self.submit('old', self.base_runner, self.request)
         self.api.settings['omni']['image_resource_limits'] = [
-            {'resolution': '864x486', 'prepared_pixels': 1_000_000, 'conditioning_pixels': 1_000_000, 'seconds': 172},
+            {'resolution': '1280x736', 'prepared_pixels': 1_000_000, 'conditioning_pixels': 3_000_000, 'seconds': 172},
         ]
         self.open(mixed=True)
-        self.assertEqual(self.base_runner.resource_profile.capabilities()['default_resolutions'], {'16:9': '864x486'})
+        self.assertEqual(self.base_runner.resource_profile.capabilities()['default_resolutions'],
+                         {'16:9': '864x486', '9:16': '486x864', '1:1': '480x480'})
         explicit = self.request | {'resolution': '768x448'}
         implicit = self.request | {'aspect_ratio': '16:9'}
         self.assertEqual(self.submit('old', self.base_runner, explicit), original)
@@ -270,11 +271,11 @@ class OmniDimensionsTests(unittest.TestCase):
 
     def test_measured_image_workflows_mux_and_verify_generated_audio(self):
         self.api.settings['omni']['image_resource_limits'] = [
-            {'resolution': '864x486', 'prepared_pixels': 1_000_000, 'conditioning_pixels': 1_000_000, 'seconds': 172},
+            {'resolution': '1280x736', 'prepared_pixels': 1_000_000, 'conditioning_pixels': 3_000_000, 'seconds': 172},
         ]
         self.open(mixed=True)
-        guide = {'prompt': 'A wooden tap', 'first_frame': self.images[0], 'aspect_ratio': '16:9', 'duration': 2}
-        pure = {'prompt': 'A wooden tap', 'reference_images': self.images, 'aspect_ratio': '16:9', 'frames': 48}
+        guide = {'prompt': 'A wooden tap', 'first_frame': self.images[0], 'resolution': '1280x720', 'duration': 2}
+        pure = {'prompt': 'A wooden tap', 'reference_images': self.images, 'resolution': '1280x720', 'frames': 48}
         module = self.runner_module
         with patch.object(module, 'check_live'), patch.object(video_runner.host, 'video_python', return_value=None), \
                 patch.object(video_runner, 'verify_mp4') as verify:
@@ -286,13 +287,15 @@ class OmniDimensionsTests(unittest.TestCase):
                     runner._stage(runner.scope(task), row, json.loads(row['payload']), prepared)
                     graph = read_json(runner.scope(task) / 'graph.json')
                     self.assertEqual(graph['136']['inputs']['length'], 56)
+                    self.assertEqual(graph['136']['inputs']['height'], 736)
+                    self.assertEqual(graph['1160']['inputs']['height'], 720)
                     self.assertEqual(graph['121']['class_type'], 'VAEDecodeAudio')
                     self.assertEqual(graph['130']['inputs']['audio'], ['121', 0])
                     self.assertNotIn('1130', graph)
                     receipt = read_json(runner.scope(task) / 'receipt.json')
                     runner.client.request.return_value = b'\0\0\0\x18ftypfixture'
                     runner.result(task, receipt | {'filename': 'clip_001.mp4'})
-                    self.assertEqual(verify.call_args.args[2:], (864, 486))
+                    self.assertEqual(verify.call_args.args[2:], (1280, 720))
                     self.assertTrue(verify.call_args.kwargs['require_audio'])
                     self.assertEqual(verify.call_args.kwargs['frames'], 56)
 
@@ -310,24 +313,50 @@ class OmniDimensionsTests(unittest.TestCase):
         self.assertEqual(receipt['warnings'][0]['reasons'], ['mp4_even_dimensions'])
         self.assertTrue(receipt['slow'])
         with self.assertRaises(JobError) as rejected:
-            self.submit('too-large', self.mixed_runner, request | {'resolution': '800x800'})
-        self.assertIn('render_pixel_frames', rejected.exception.details['limits'])
+            self.submit('too-large', self.mixed_runner, request | {'resolution': '1024x1024'})
+        self.assertEqual(rejected.exception.details['limits']['output_pixels']['limit'], 921600)
         suggestion = rejected.exception.details['suggested_resolution']
-        self.assertEqual(suggestion.split('x')[0], suggestion.split('x')[1])
+        self.assertEqual(suggestion, '960x960')
         smaller = self.submit('suggestion', self.mixed_runner, request | {'resolution': suggestion})
         self.assertEqual(len(smaller['image_sizes']), 11)
 
-    def test_measured_budget_can_select_the_profile_with_more_encoding_capacity(self):
+    def test_hd_and_trial_keep_original_bytes_above_aggregate_and_slot_recommendations(self):
+        area = 736 * 1280
         self.api.settings['omni']['image_resource_limits'] = [
-            {'resolution': '720x1280', 'prepared_pixels': 442_368, 'conditioning_pixels': 442_368, 'seconds': 260},
-            {'resolution': '720x1280', 'prepared_pixels': 399_360, 'conditioning_pixels': 1_315_840, 'seconds': 280},
+            {'resolution': '736x1280', 'prepared_pixels': area * 3, 'conditioning_pixels': area * 3, 'seconds': 350},
         ]
         self.open(mixed=True)
-        payload = {'prompt': self.request['prompt'], 'first_frame': solid_png(832, 1472), 'resolution': '720x1280'}
-        receipt = self.submit('large-guide', self.base_runner, payload)
-        self.assertEqual(receipt['actual_resolution'], '720x1280')
-        self.assertLessEqual(receipt['prepared_pixels'], 399_360)
-        self.assertEqual(receipt['warnings'][0]['reasons'], ['prepared_pixels'])
+        large, small, exact = solid_png(2200, 2400), solid_png(256, 384), solid_png(720, 1280)
+        request = {'prompt': 'A rolling ball', 'first_frame': large, 'last_frame': exact,
+                   'reference_images': [small] + [large] * 8, 'aspect_ratio': '9:16'}
+        for key, fields, output, render, count in [
+            ('trial', {}, '486x864', '480x864', 124),
+            ('long', {'resolution': '720x1280', 'duration': 10}, '720x1280', '736x1280', 243),
+        ]:
+            task = self.submit(key, self.mixed_runner, request | fields)
+            self.assertEqual((task['actual_resolution'], task['render_resolution'], task['frames']), (output, render, count))
+            self.assertGreater(task['prepared_pixels'], 48_000_000)
+            self.assertIsNone(task.get('estimated_seconds'))
+            codes = [w['code'] for w in task['warnings']]
+            self.assertEqual(codes.count('source_over_pixels'), 9)
+            self.assertEqual(codes.count('source_below_hd'), int(key == 'long'))
+            self.assertIn('timing_unverified', codes)
+            _, stored = self.jobs.store.claim(task['task_id'])
+            originals = {'first_png': large, 'last_png': exact,
+                         **{f'reference_png_{i}': img for i, img in enumerate(request['reference_images'])}}
+            self.assertEqual(stored, {slot: base64.b64decode(img) for slot, img in originals.items()})
+
+    def test_slow_calibration_is_only_an_advisory(self):
+        self.api.settings['omni']['image_resource_limits'] = [
+            {'resolution': '736x1280', 'frames': 192, 'prepared_pixels': 2_000_000,
+             'conditioning_pixels': 3_000_000, 'seconds': 601},
+            {'resolution': '1280x736', 'frames': 192, 'prepared_pixels': 2_000_000,
+             'conditioning_pixels': 3_000_000, 'seconds': 538},
+        ]
+        self.open(mixed=True)
+        task = self.submit('slow', self.base_runner, self.request | {'resolution': '720x1280', 'duration': 8})
+        self.assertEqual((task['frames'], task['estimated_seconds'], task['slow']), (192, 601, True))
+        self.assertIn({'code': 'estimated_over_budget', 'advisory_seconds': 600}, task['warnings'])
 
     def test_reference_images_without_frame_guides(self):
         self.open(mixed=True)

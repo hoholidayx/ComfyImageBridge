@@ -21,9 +21,10 @@ def validate_omni_pngs(inputs, pixel_budget):
     """Count request slots before fully decoding any of their PNGs."""
     pictures = [data for role, data in inputs.items()
                 if role in ('first_png', 'last_png') or role.startswith('reference_png_')]
-    pixels = sum(width * height for width, height in map(png_size, pictures))
-    if pixels > pixel_budget:
-        raise ValueError(f'H3 Omni PNG inputs total {pixels} pixels, exceeding the {pixel_budget} pixel limit')
+    if pixel_budget is not None:
+        pixels = sum(width * height for width, height in map(png_size, pictures))
+        if pixels > pixel_budget:
+            raise ValueError(f'H3 Omni PNG inputs total {pixels} pixels, exceeding the {pixel_budget} pixel limit')
     for data in pictures:
         validate_png(data, max_side=max_image_side, max_pixels=max_image_pixels)
 

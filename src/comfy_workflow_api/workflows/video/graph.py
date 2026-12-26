@@ -4,8 +4,10 @@ import re
 from urllib.parse import quote
 
 
+hd_short_edge = 720
 render_grid = 32
 max_output_side = 1280
+max_output_pixels = hd_short_edge * 1280
 input_loaders = {'LoadImage': 'image', 'LoadVideo': 'file', 'LoadAudio': 'audio'}
 weight_choices = {'UNETLoader': {'unet_name'}, 'VAELoader': {'vae_name'}, 'CLIPLoader': {'clip_name'},
                   'Load LakonLab Adapter': {'adapter_name'}}
@@ -20,12 +22,25 @@ def parse_resolution(value):
     raise ValueError('Video resolution must be a positive integer width and height, such as 768x448')
 
 
-def render_size(width, height):
+def floor_grid(width, height):
+    # Historical calibration rows describe output sizes rendered on the lower grid.
     return tuple(side // render_grid * render_grid for side in (width, height))
 
 
+def render_size(width, height):
+    if min(width, height) < hd_short_edge:
+        return floor_grid(width, height)
+    return tuple((side + render_grid - 1) // render_grid * render_grid for side in (width, height))
+
+
+def output_size_allowed(size):
+    return (min(size) >= render_grid and size[0] * size[1] <= max_output_pixels
+            and all(side % 2 == 0 for side in size))
+
+
 def measured_size_allowed(size):
-    return render_grid <= min(size) and max(size) <= max_output_side and all(side % 2 == 0 for side in size)
+    # Calibration records can describe the internal grid, e.g. 736x1280.
+    return min(size) >= render_grid and all(side % 2 == 0 for side in size)
 
 
 def validate_input_path(name, suffix):

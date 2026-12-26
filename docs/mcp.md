@@ -10,7 +10,7 @@
 | 后台生图或编辑 | `image_submit` → `image_status` → `image_result` | 任务完成后保存 PNG，核对 `structuredContent.sha256`。 |
 | 生成一条视频 | `video_capabilities` → `video_submit` → `video_status` → `video_result` | 视频的 `request_id` 用于幂等重试。保存受理回执另发的 `task_id` 查进度和取片，按 `download_path` 直接下载 MP4。 |
 
-按 `status_detail.next_action` 决定下一步。参数错误先读 `error_code` 和 `message`，按 `details.field` 定位参数。例如图片 `seed` 传数字时，`details.example` 给出字符串 `"42"`。在支持声音开关的实例误传 `generateAudio` 时，`details.suggested_field` 给出 `generate_audio`。超出视频预算时读 `details.limits` 和 `details.suggested_resolution`。修改参数后作为新请求提交，重试同一请求则复用原 ID 和原素材。
+按 `status_detail.next_action` 决定下一步。参数错误先读 `error_code` 和 `message`，按 `details.field` 定位参数。例如图片 `seed` 传数字时，`details.example` 给出字符串 `"42"`。在支持声音开关的实例误传 `generateAudio` 时，`details.suggested_field` 给出 `generate_audio`。成片像素超限时读 `details.limits` 和 `details.suggested_resolution`。修改参数后作为新请求提交，重试同一请求则复用原 ID 和原素材。
 
 客户端按用途安装 [图片 Skill](../skills/comfy-image-mcp/SKILL.md) 或 [视频 Skill](../skills/comfy-video-mcp/SKILL.md)。Pi 图片插件直接接受本机文件引用，其工具参数见 [Pi 客户端](#pi-客户端)。
 
@@ -234,7 +234,7 @@ uv run --project . --locked --extra mcp python examples/verify_image_mcp.py \
 
 | 工具 | 调用方法 |
 | --- | --- |
-| `video_capabilities` | 传 `{}`。返回 `default_model`、`models`、`disabled_models`。按模型查看 `modes`、音轨、帧率、试跑尺寸与预算。 |
+| `video_capabilities` | 传 `{}`。返回 `default_model`、`models`、`disabled_models`。按模型查看 `modes`、音轨、帧率、默认尺寸、像素上限与估时提示。 |
 | `video_submit` | 传 `request_id`、`prompt` 和所选模型支持的素材字段。工具返回 `task_id`、`workflow`、`version` 与初始状态。 |
 | `video_status` | 带原 `task_id` 续查，按 `status_detail` 显示阶段、耗时和预计剩余时间。 |
 | `video_result` | 任务 `completed` 后传 `task_id`。工具返回生成回执的字节数、SHA-256 和 `download_path`。直接 GET 下载 MP4，Bridge 在下载时复核摘要。 |
@@ -242,7 +242,7 @@ uv run --project . --locked --extra mcp python examples/verify_image_mcp.py \
 - 启用 `minimax-h3-omni` 时，省略 `model` 走 Omni。仅启用 DWD 的实例须显式传 `model`。Windows 的 Omni 普通 8 步路线支持单首帧、单尾帧、双帧、纯参考图及部署已启用的混合参考，默认生成 32 kHz 立体声。参考图放在有序 `reference_images` 数组。Omni 请求的 `reference_images`、`reference_videos` 和 `reference_audios` 可省略或传空数组。支持的音视频参考见部署能力。
 - 两步视频显式传 `model: "minimax-h3-dwd"`。传 `first_frame`、`last_frame` 或同时传两者，PNG 由宿主转为纯 Base64。独立参考素材使用部署已启用的 Omni 路线。
 - DWD 的 `generate_audio` 默认 `true`，仅提供图片即可收到模型生成的 32 kHz 立体声。只有需要静音 MP4 时才传 `false`。从受理或状态回执核对实际值。改开关用新请求 ID，重复提交 0.26.0 已受理的静音请求时在原 ID 上明确传 `false`。
-- 提交 Schema 展示启用模式的参数并集。Windows 普通片可传 `duration`（秒，大于 0 且最多 10）或 `frames`（整数 1–240），二选一。两项都省略时默认 124 帧。按 24 fps 向上对齐到 5 + 17k 帧，原长交付，不裁剪。5 秒交付 124 帧，10 秒交付 243 帧（10.125 秒）。用回执 `requested_frames`、`frames` 和 `duration` 核对请求和交付，尺寸预算按实际帧数校验。局部重拍入口关闭，省略 `mode` 和 `target_frames`。检测到 `video_capabilities` 时优先用它，旧实例缺少该工具时直接访问 `GET /api/v1/video/capabilities`。两者共用模型注册表。
+- 提交 Schema 展示启用模式的参数并集。Windows 普通片可传 `duration`（秒，大于 0 且最多 10）或 `frames`（整数 1–240），二选一。两项都省略时默认 124 帧。按 24 fps 向上对齐到 5 + 17k 帧，原长交付，不裁剪。5 秒交付 124 帧，10 秒交付 243 帧（10.125 秒）。用回执 `requested_frames`、`frames` 和 `duration` 核对请求和交付，按实际帧数估时。局部重拍入口关闭，省略 `mode` 和 `target_frames`。检测到 `video_capabilities` 时优先用它，旧实例缺少该工具时直接访问 `GET /api/v1/video/capabilities`。两者共用模型注册表。
 - 新版 MCP 对两个模型都将空参考数组视为省略。为兼容旧版，未使用的字段直接省略。保证生成声音的 Omni 普通路线兼容显式 `generate_audio: true`，请求静音会指出该字段与模型冲突。DWD 保留独立的声音开关和默认值。
-- 省略 `resolution` 时可传 `aspect_ratio` 选择约 480p 的试跑画幅。启用实测预算的 Omni 与 0.28.0 起的 DWD 可直接传自定义宽高，例如 `576x1024`，显式尺寸优先，由各模型的实测预算校验。用受理或状态回执的 `actual_resolution` 查成片尺寸，`render_resolution` 和 `render_adjustment` 说明内部渲染调整。
+- Windows 普通视频默认按画幅生成约 480p 样片。Omni 和 DWD 都可自定义宽高，成片每帧最多 921,600 像素，例如 720×1280、960×960 或 1536×600。预设只作建议。只指定画幅时传 `aspect_ratio`。显式 `resolution` 优先，奇数边就近对偶。Bridge 保留原图、槽位和顺序。单张超过 921,600 像素、预计超过 600 秒或缺少耗时实测时只提示，继续受理。查看 `actual_resolution`、`render_resolution` 和 `warnings`。成片像素超限时转述 `details.suggested_resolution`。
 - `request_id` 在当前实例的所有视频调用方之间共享，建议每条新片使用新 UUID。它用作原生幂等键，和返回的 `task_id` 分别保存。丢失受理回执时用原模型、原素材顺序和原参数重试，也可用 `GET /api/v1/jobs?request_key=...` 找回任务。历史同键有多条时，按原 `task_id` 选取。切换模型须使用新键，否则返回 `request_conflict`。

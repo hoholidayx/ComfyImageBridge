@@ -3,6 +3,8 @@ from math import ceil
 
 fps = 24
 default_frames = 124
+frame_start = 5
+frame_step = 17
 max_duration = 10
 max_frames = max_duration * fps
 
@@ -24,7 +26,11 @@ def normalize_timing(payload):
 
 
 def render_frames(frames):
-    return frames + (5 - frames) % 17
+    return frames + (frame_start - frames) % frame_step
+
+
+def valid_calibration_frames(count):
+    return type(count) is int and frame_start <= count <= render_frames(max_frames) and render_frames(count) == count
 
 
 def delivery_frames(payload):
@@ -39,4 +45,4 @@ def timing_receipt(payload):
 
 def timing_capabilities():
     return {'frames': default_frames, 'fps': fps, 'max_frames': max_frames, 'max_duration': max_duration,
-            'frame_grid': {'start': 5, 'step': 17, 'round': 'up', 'max_output_frames': render_frames(max_frames)}}
+            'frame_grid': {'start': frame_start, 'step': frame_step, 'round': 'up', 'max_output_frames': render_frames(max_frames)}}

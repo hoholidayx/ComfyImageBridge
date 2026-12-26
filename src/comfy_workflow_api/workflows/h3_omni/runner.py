@@ -14,7 +14,8 @@ from .compiler import (
     output_namespace, parse_resolution, snapshot, workflow_id,
 )
 from .inputs import normalize_guides, prepare_omni_pngs, validate_omni_pngs
-from .resources import ResourceProfile, metrics
+from .resources import ResourceProfile
+from ..video.sizing import validate_output
 
 reference_extensions = {'reference_mp4': '.mp4', 'reference_wav': '.wav'}
 
@@ -76,7 +77,7 @@ class OmniRunner(VideoRunner):
         if reference_extensions.keys() & inputs.keys():
             return payload, inputs
         if self.resource_profile is not None:
-            return self.resource_profile.prepare(payload, inputs, self.image_pixel_budget)
+            return self.resource_profile.prepare(payload, inputs)
         requested = payload.get('resolution', default_resolution)
         actual = self.image_resolution(requested, len(inputs))
         prepared, warnings = prepare_omni_pngs(inputs, self.image_pixel_budget)
@@ -123,6 +124,8 @@ class OmniRunner(VideoRunner):
         budget = self.image_pixel_budget
         if reference_extensions.keys() & inputs.keys():
             budget = min(budget, max_av_image_pixels)
+        elif self.resource_profile is not None:
+            budget = None
         validate_omni_pngs(inputs, budget)
 
     def check_admission(self, payload):
@@ -130,8 +133,7 @@ class OmniRunner(VideoRunner):
         width, height = parse_resolution(resolution)
         preparation = payload.get('preparation', {})
         if self.resource_profile is not None and not payload.get('has_video_reference') and not payload.get('has_audio_reference'):
-            if self.resource_profile.estimate((width, height), {key: preparation[key] for key in metrics}) is None:
-                raise WorkflowRejected('invalid_request', 'H3 Omni task exceeds this Bridge resource profile')
+            validate_output((width, height), 'invalid_request')
             return
         if self.image_profiles and 'image_count' in preparation:
             requested = parse_resolution(preparation['requested_resolution'])
@@ -147,7 +149,8 @@ class OmniRunner(VideoRunner):
 
     def compile_task(self, job, payload, paths):
         return compile_graph(job['task_id'], payload['prompt'], job['seed'], paths.get('first_png'), paths.get('last_png'),
-                             resolution=payload.get('resolution', default_resolution), length=delivery_frames(payload))
+                             resolution=payload.get('resolution', default_resolution), length=delivery_frames(payload),
+                             render_resolution=payload.get('preparation', {}).get('render_resolution'))
 
 def main(runner_type=OmniRunner):
     run_worker(runner_type)

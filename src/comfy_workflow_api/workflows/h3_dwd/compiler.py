@@ -7,7 +7,7 @@ import json
 
 from ...storage import is_job_id
 from ..video.timing import default_frames as frames, fps
-from ..video.graph import measured_size_allowed, parse_resolution, render_size, validate_input_path
+from ..video.graph import output_size_allowed, parse_resolution, render_size, validate_input_path
 
 
 workflow_id = 'h3-dwd-fl2va-v1'
@@ -30,7 +30,7 @@ def snapshot():
     return deepcopy(_snapshot())
 
 
-def compile_graph(task_id, prompt, seed, first, resolution, *, last=None, generate_audio=True, length=frames):
+def compile_graph(task_id, prompt, seed, first, resolution, *, last=None, generate_audio=True, length=frames, render_resolution=None):
     if not is_job_id(task_id) or not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= 8000:
         raise ValueError('Invalid H3 DWD task ID or prompt')
     if type(seed) is not int or not 0 <= seed < 2**53:
@@ -38,9 +38,9 @@ def compile_graph(task_id, prompt, seed, first, resolution, *, last=None, genera
     if first is None and last is None:
         raise ValueError('H3 DWD requires a first frame or a last frame')
     width, height = parse_resolution(resolution)
-    if not measured_size_allowed((width, height)):
-        raise ValueError('H3 DWD requires even output dimensions from 32 to 1280 pixels')
-    render_width, render_height = render_size(width, height)
+    if not output_size_allowed((width, height)):
+        raise ValueError('H3 DWD requires even output dimensions of at least 32 per side and up to 921600 pixels')
+    render_width, render_height = parse_resolution(render_resolution) if render_resolution else render_size(width, height)
     _, graph = snapshot()
     graph['92']['inputs']['filename_prefix'] = f'{output_namespace}/{task_id}/clip'
     graph['129']['inputs']['noise_seed'] = seed

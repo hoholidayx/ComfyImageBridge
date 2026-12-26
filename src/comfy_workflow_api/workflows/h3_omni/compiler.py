@@ -6,7 +6,7 @@ import re
 
 from ...storage import is_job_id
 from ..video.timing import default_frames as frame_count
-from ..video.graph import check_live, parse_resolution, render_size, validate_input_path
+from ..video.graph import check_live, parse_resolution, floor_grid, validate_input_path
 
 workflow_id = 'h3-omni-hybrid-v1'
 output_namespace = 'video/comfy-bridge-omni'
@@ -41,7 +41,7 @@ def snapshot():
     return manifest, json.loads(content)
 
 
-def compile_guided_graph(task_id, prompt, seed, first, last, references=(), *, resolution=default_resolution, length=frame_count):
+def compile_guided_graph(task_id, prompt, seed, first, last, references=(), *, resolution=default_resolution, length=frame_count, render_resolution=None):
     """Compile supplied frame guides and set the output dimensions for the dispatch receipt."""
     if not (is_job_id(task_id) and isinstance(prompt, str) and 0 < len(prompt.strip()) <= 8000
             and type(seed) is int and 0 <= seed < 2**53):
@@ -55,7 +55,7 @@ def compile_guided_graph(task_id, prompt, seed, first, last, references=(), *, r
     inputs.update(prompt=prompt.strip(), length=length)
     width, height = parse_resolution(resolution)
     # H3 guide latents are patchified on a 32-pixel grid. Fit decoded frames to the delivery size.
-    render_width, render_height = render_size(width, height)
+    render_width, render_height = parse_resolution(render_resolution) if render_resolution else floor_grid(width, height)
     inputs['width'], inputs['height'] = render_width, render_height
     if (render_width, render_height) != (width, height):
         graph['1160'] = {'class_type': 'ImageScale', 'inputs': {
@@ -75,10 +75,10 @@ def compile_guided_graph(task_id, prompt, seed, first, last, references=(), *, r
     return graph
 
 
-def compile_graph(task_id, prompt, seed, first, last, *, resolution=default_resolution, length=frame_count):
+def compile_graph(task_id, prompt, seed, first, last, *, resolution=default_resolution, length=frame_count, render_resolution=None):
     if first is None and last is None:
         raise ValueError('H3 Omni requires a first frame or a last frame')
-    graph = compile_guided_graph(task_id, prompt, seed, first, last, resolution=resolution, length=length)
+    graph = compile_guided_graph(task_id, prompt, seed, first, last, resolution=resolution, length=length, render_resolution=render_resolution)
     if any(value.lstrip('0') != '1' for value in re.findall(r'<Picture\s+(\d+)>', prompt, re.I)):
         raise ValueError('This H3 Omni workflow provides only <Picture 1>')
     graph['1000']['inputs']['image'] = first if first is not None else last
