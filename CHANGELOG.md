@@ -1,5 +1,10 @@
 # 变更记录
 
+## 0.29.0 · Agent 直连 MCP
+
+- HTTP MCP 增加带 Bearer 身份的 `video_capabilities`，按实例公布视频输入参数和状态结构。普通有声 Omni 兼容显式请求声音，DWD 可省略空参考数组。参数错误提示冲突字段和可用选项。[视频 Skill](skills/comfy-video-mcp/SKILL.md)
+- 图片回执区分 PoseStudio 的受理条件和执行结果。图片与视频的 ID、提交及取件流程见 [MCP 快速接入](docs/mcp.md#agent-直接调用)。
+
 ## 0.28.0 · H3 DWD 自定义画幅和尺寸
 
 - DWD 的预设和自定义尺寸共用实测资源校验，复用 Omni 的约 480p 试跑、偶数成片和 32 px 渲染对齐规则。现有 `resolution`、`seconds` 档位作为渲染负载上界，沿用已受理任务的工作流版本。

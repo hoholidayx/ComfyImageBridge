@@ -17,7 +17,6 @@ description: 用 ComfyImageBridge MCP 的 ChatR Omni、原版 Qwen Image 2.1 UNI
 | 明确要用深度图控制姿态 | 部署须使用 ChatR Omni v0.2，恰好两张参考图。由调用方显式传 `model: "chatr-omni"` 和 `pose_control: true`。[姿态深度图用法](references/qwen-uni.md#姿态参考深度图) |
 | 原版 Qwen UNI | `qwen-image-2.1`。见[采样和参考图说明](references/qwen-uni.md)。 |
 | 用 MiniMax H3 生成或编辑静态图片 | 显式传 `minimax-h3-image`。见 [H3 Image 的参考图预算、2K 画布与实测速度](references/h3-image.md)。 |
-| 生成 H3 视频 | 使用配置了原生 Bearer 凭据的 HTTP MCP，调用 `video_submit`、`video_status` 和 `video_result`。目标实例启用 Omni 时默认使用 `minimax-h3-omni`。两步帧引导视频须显式传 `minimax-h3-dwd`。见 [视频工具与素材要求](https://github.com/hoholidayx/ComfyImageBridge/blob/main/docs/mcp.md#视频工具)。 |
 
 ## 选择档位
 
@@ -35,6 +34,7 @@ description: 用 ComfyImageBridge MCP 的 ChatR Omni、原版 Qwen Image 2.1 UNI
 
 - ChatR Omni v0.2 恰好两张参考图时，`fast` 和 `quality` 均支持 PoseStudio。深度图可放第 1 或第 2 张，按实际顺序在提示词中指明姿态和人物各取自哪张图。换序时同步更新编号并使用新任务 ID。
 - 三张或更多参考图会依序参与普通编辑，`pose_control: true` 会被忽略。即使深度图在第 2 或第 3 张，也按普通编辑说明结果。用户明确需要 PoseStudio 且提供了额外参考图时，说明当前只支持两张。
+- 受理时看 `pose_control_supported`。完成后从 `image_status` 或 PNG 回执的 `structuredContent.pose_control_applied` 确认实际执行。为 `false` 时按 `pose_control_reason` 说明旁路原因。缺少执行字段时只能说明已请求，不能确认已启用。
 
 [图片编号示例与实测结论](references/qwen-uni.md#姿态参考深度图)
 
@@ -49,10 +49,3 @@ description: 用 ComfyImageBridge MCP 的 ChatR Omni、原版 Qwen Image 2.1 UNI
 - `external_gpu_busy` 表示目标 GPU 有外部活动。已获得任务 ID 时先用原 ID 查询，仍在执行即可继续取图。`thermal_stop` 表示 ComfyUI 已确认温控中断，向用户报告原任务 ID 和错误码。
 
 [MCP 接入与宿主示例](https://github.com/hoholidayx/ComfyImageBridge/blob/main/docs/mcp.md)
-
-
-## H3 视频
-
-- 从 `GET /api/v1/video/capabilities` 确认目标实例启用的模型、尺寸与素材。Windows 的 Omni 普通视频默认有声，支持首尾帧与独立参考。DWD 固定两步，接受首帧 PNG、尾帧 PNG 或两帧。显式选 DWD 时，省略 `generate_audio` 或传 `true` 会生成 32 kHz 立体声音轨。需要静音 MP4 时传 `false`。独立参考素材使用支持该输入的 Omni 路线。
-- Omni 的三个参考数组可省略或传 `[]`。用户未指定输出尺寸时，按目标画幅试跑约 480p。明确指定宽高时，启用实测预算的 Omni 和 0.28.0 起的 DWD 均可传自定义 `resolution`。预设与自定义尺寸由所选模型的实测预算放行。超限时读 Bridge 的尺寸建议，按回执说明成片尺寸、内部渲染调整和慢速状态。
-- 宿主为提交生成稳定的 `request_id`，从回执保存 `task_id`。按原样重试提交。改模型或音频开关时用新请求 ID。任务 `completed` 后调用 `video_result`，用连接中的同一 Bearer 凭据从 `download_path` 下载并校验 MP4。

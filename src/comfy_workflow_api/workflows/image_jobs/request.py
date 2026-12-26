@@ -6,8 +6,8 @@ import uuid
 from ...client import png_size
 from .. import h3_image
 from ..image_contract import (
-    ASPECT_RATIOS, DEFAULT_OUTPUT_SIDE, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE,
-    MAX_PROMPT_LENGTH, PRESET_NAMES, SEED_LIMIT, valid_output_side,
+    ASPECT_RATIOS, DEFAULT_OUTPUT_SIDE, DIMENSION_MULTIPLE, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE,
+    MAX_OUTPUT_SIDE, MAX_PROMPT_LENGTH, MIN_OUTPUT_SIDE, PRESET_NAMES, SEED_LIMIT, valid_output_side,
 )
 from ..qwen_uni.contract import (
     CHATR, DEFAULT_MODEL, EDIT_WORKFLOW, MAX_REFERENCES, QWEN, TEXT_WORKFLOW, default_preset,
@@ -16,14 +16,17 @@ from ..qwen_uni.contract import (
 
 MAX_IMAGE_BYTES = 20 * 1024**2
 MAX_IMAGE_TOTAL_BYTES = 32 * 1024**2
+SIZE_HINT = (f'Use auto, a ratio ({", ".join(ASPECT_RATIOS)}), or WxH such as 768x1024. '
+             f'Each side must be {MIN_OUTPUT_SIDE}–{MAX_OUTPUT_SIDE} and divisible by {DIMENSION_MULTIPLE}.')
 
 
 class ImageJobError(RuntimeError):
     """A stable service error whose text is safe to return to the caller."""
 
-    def __init__(self, code, message):
+    def __init__(self, code, message, *, field=None):
         super().__init__(message)
         self.code = code
+        self.field = field
 
 
 def canonical_task_id(value):
@@ -47,7 +50,7 @@ def _output_size(size, edit):
             width, height = map(int, match.groups())
             if all(valid_output_side(axis) for axis in (width, height)):
                 return {'mode': 'explicit', 'width': width, 'height': height}
-    raise ImageJobError('invalid_request', 'Size must be auto, a supported ratio, or aligned width x height')
+    raise ImageJobError('invalid_request', 'Invalid size. ' + SIZE_HINT, field='size')
 
 
 def _image_hashes(images, maximum):
@@ -78,16 +81,16 @@ def normalize_request(prompt, preset, size, seed, images, model=DEFAULT_MODEL, *
     elif model == h3_image.MODEL:
         workflow = model
     else:
-        raise ImageJobError('model_not_found', 'Unknown image model')
+        raise ImageJobError('model_not_found', 'Choose a model from the image tool model enum.', field='model')
     if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > MAX_PROMPT_LENGTH:
-        raise ImageJobError('invalid_request', f'Prompt must contain 1–{MAX_PROMPT_LENGTH} characters')
+        raise ImageJobError('invalid_request', f'Prompt must contain 1–{MAX_PROMPT_LENGTH} characters', field='prompt')
     if preset is None:
         preset = h3_image.DEFAULT_PRESET if model == h3_image.MODEL else default_preset(model, settings)
     if not isinstance(preset, str) or preset not in PRESET_NAMES:
         raise ImageJobError('invalid_request', 'Preset must be one of ' + ', '.join(PRESET_NAMES))
     if seed is not None and (not isinstance(seed, str) or not re.fullmatch(r'[0-9]{1,20}', seed)
                              or int(seed) >= SEED_LIMIT):
-        raise ImageJobError('invalid_request', 'Seed must be a decimal unsigned 64-bit integer string')
+        raise ImageJobError('invalid_request', 'Use a uint64 decimal string for seed, e.g. "42".', field='seed')
     maximum = h3_image.MAX_REFERENCES if model == h3_image.MODEL else MAX_REFERENCES
     return {'workflow': workflow, 'model': model, 'prompt': prompt, 'preset': preset,
             'output_size': _output_size(size, bool(images)),

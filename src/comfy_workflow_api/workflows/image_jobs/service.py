@@ -22,7 +22,7 @@ from .. import h3_image
 from ..h3_image.backend import H3ImageUnavailable
 from ..image_contract import SEED_BITS
 from ..image_models import enabled_models
-from ..qwen_uni.pose import supports_pose_control
+from ..qwen_uni import pose
 from ..qwen_uni.contract import CHATR, MAX_REFERENCES, chatr_backend, default_model, default_preset
 from .request import ImageJobError, canonical_task_id, normalize_request
 from .store import ImageJobStore
@@ -34,6 +34,12 @@ LOG = logging.getLogger('comfy_workflow_api.image_jobs')
 def _fingerprint(payload, idempotency_context):
     identity = payload if idempotency_context is None else [payload, idempotency_context]
     return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+
+
+def _pose_feedback(row):
+    # The admission context survives input cleanup and a later change of ChatR backend.
+    context = json.loads(row['context']) if row['context'] else {}
+    return {key: context[key] for key in ('pose_control_supported', 'pose_control_reason') if key in context}
 
 
 @contextmanager
@@ -77,6 +83,16 @@ class ImageJobs:
     @staticmethod
     def _public(row):
         result = {'task_id': row['task_id'], 'state': row['state']}
+        result.update(_pose_feedback(row))
+        if 'pose_control_supported' in result and row['state'] == 'completed' and row['result']:
+            # Keep status and replay available. result() owns artifact validation.
+            try:
+                metadata = json.loads(row['result'])
+            except (TypeError, ValueError):
+                metadata = None
+            for key in ('pose_control_applied', 'pose_control_reason'):
+                if isinstance(metadata, dict) and key in metadata:
+                    result[key] = metadata[key]
         if row['error_code'] is not None:
             result['error_code'] = row['error_code']
         return result
@@ -115,13 +131,19 @@ class ImageJobs:
         # Pin the backend and PoseStudio support when the task is accepted.
         if model == CHATR:
             payload['chatr_backend'] = chatr_backend(self.api.settings)
-        pose_supported = supports_pose_control(payload['workflow'], model, payload.get('chatr_backend'), len(images))
-        if pose_supported and pose_control:
-            payload['pose_control'] = True
+        pose_reason = pose.bypass_reason(payload['workflow'], model, payload.get('chatr_backend'), len(images))
+        pose_supported = pose_reason is None
+        pose_info = {}
+        if pose_control:
+            pose_info['pose_control_supported'] = pose_supported
+            if pose_supported:
+                payload['pose_control'] = True
+            else:
+                pose_info['pose_control_reason'] = pose_reason
         request = json.dumps(payload, sort_keys=True)
         try:
             if model not in self.models:
-                raise ImageJobError('model_not_found', f'Image model {model} is disabled')
+                raise ImageJobError('model_not_found', f'Image model {model} is disabled', field='model')
             canvas = payload['output_size']
             references = [png_size(data) for data in images]
             if model == h3_image.MODEL:
@@ -137,7 +159,7 @@ class ImageJobs:
 
             with self.api.runtime.accepting(task_id):
                 self._check_ready()
-                context = {'kind': 'image', 'model': model, 'preset': payload['preset'], 'reference_count': len(images),
+                context = {'kind': 'image', 'model': model, 'preset': payload['preset'], 'reference_count': len(images), **pose_info,
                            **{k: canvas[k] for k in ('width', 'height', 'aspect_ratio') if k in canvas}}
                 cohort = [payload.get('chatr_backend', model), payload['preset'], canvas, references]
                 accepted_fingerprint = pose_fingerprint if pose_supported else fingerprint
@@ -152,7 +174,7 @@ class ImageJobs:
             raise
         if row is not None:
             return self._existing(row, fingerprint, pose_fingerprint)
-        return {'task_id': task_id, 'state': 'pending'}
+        return {'task_id': task_id, 'state': 'pending', **pose_info}
 
     def status(self, task_id):
         task_id = canonical_task_id(task_id)
@@ -324,6 +346,13 @@ class ImageJobs:
                 result['model'] = h3_image.MODEL
             else:
                 result.update(model=receipt['request_used']['model'], preset=receipt['request_used']['preset'])
+            feedback = _pose_feedback(job)
+            if feedback:
+                result.update(feedback)
+                if 'model_config' in receipt:
+                    result['pose_control_applied'] = pose.POSE_NODE in receipt['model_config']
+                    if feedback['pose_control_supported'] and not result['pose_control_applied']:
+                        result['pose_control_reason'] = 'pose_node_absent'
             self._verify_output(png, result)
             self._finish(task_id, 'completed', result=result, png=png)
 

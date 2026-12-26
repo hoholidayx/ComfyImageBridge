@@ -342,6 +342,8 @@ class ImageJobsTest(unittest.TestCase):
             self.jobs = self.reopen()
             replay = self.jobs.submit(task, 'A geometric robot', **args, pose_control=True)
             self.assertEqual(replay['task_id'], task)
+            self.assertEqual(replay['pose_control_supported'], before == 'v0.2')
+            self.assertNotIn('pose_control_applied', replay)
             context = self.jobs.status(task)['status_detail']['context']
             self.assertEqual(context['model'], CHATR)
             self.assertNotIn('chatr_backend', context)
@@ -355,8 +357,15 @@ class ImageJobsTest(unittest.TestCase):
                 self.assertFalse(graph['468']['inputs']['switch'])
             self.client.complete()
             self.jobs.tick()
-            self.assertEqual(self.jobs.result(task)[0]['model'], CHATR)
-            self.assertEqual(self.jobs.submit(task, 'A geometric robot', **args, pose_control=True)['state'], 'completed')
+            self.jobs = self.reopen()
+            result = self.jobs.result(task)[0]
+            self.assertEqual(result['model'], CHATR)
+            replay = self.jobs.submit(task, 'A geometric robot', **args, pose_control=True)
+            self.assertEqual(replay['state'], 'completed')
+            for receipt in (result, replay, self.jobs.status(task)):
+                self.assertEqual(receipt['pose_control_applied'], 'pose_lora' in graph)
+                if before == '90k':
+                    self.assertEqual(receipt['pose_control_reason'], 'requires_chatr_v02')
             if before == '90k':
                 self.assertEqual(self.jobs.submit(task, 'A geometric robot', **args)['task_id'], task)
             else:
@@ -364,12 +373,34 @@ class ImageJobsTest(unittest.TestCase):
                     self.jobs.submit(task, 'A geometric robot', **args)
                 self.assertEqual(conflict.exception.code, 'request_conflict')
 
+    def test_pose_bypass_is_reported_without_changing_the_edit(self):
+        self.api.settings['qwen_image']['chatr_backend'] = 'v0.2'
+        images = (ROBOT, PALETTE, ROBOT)
+        task = self.submit(images=images, pose_control=True)
+        self.assertFalse(self.jobs.status(task)['pose_control_supported'])
+        self.jobs.tick()
+        self.assertEqual(self.client.uploads, list(images))
+        self.assertNotIn('pose_lora', self.client.posts[-1]['prompt'])
+        self.client.complete()
+        self.jobs.tick()
+        for receipt in (self.jobs.status(task), self.jobs.result(task)[0]):
+            self.assertFalse(receipt['pose_control_applied'])
+            self.assertEqual(receipt['pose_control_reason'], 'requires_exactly_two_references')
+        with self.jobs.store.transaction() as db:
+            db.execute("UPDATE jobs SET result='{' WHERE task_id=?", (task,))
+        self.assertNotIn('pose_control_applied', self.jobs.status(task))
+        self.assertEqual(self.jobs.submit(task, 'A geometric robot', images=images, pose_control=True)['state'], 'completed')
+        with self.assertRaises(ImageJobError) as invalid:
+            self.jobs.result(task)
+        self.assertEqual(invalid.exception.code, 'output_invalid')
+
     def test_supported_pose_without_the_weight_fails_before_upload(self):
         self.api.settings['qwen_image']['chatr_backend'] = 'v0.2'
         task = self.submit(images=(ROBOT, PALETTE), pose_control=True)
         with patch.object(self.client, 'request', return_value={}):
             self.jobs.dispatch_next()
         self.assertEqual(self.jobs.status(task)['error_code'], 'pose_control_unavailable')
+        self.assertNotIn('pose_control_applied', self.jobs.status(task))
         self.assertEqual(self.client.uploads, [])
         self.assertEqual(self.client.posts, [])
 
@@ -402,7 +433,7 @@ class ImageJobsTest(unittest.TestCase):
 
                     self.jobs = self.reopen()
                     self.assertEqual(self.jobs.submit(task, 'A geometric robot', **args),
-                                     {'task_id': task, 'state': 'pending'})
+                                     {'task_id': task, 'state': 'pending', 'pose_control_supported': True})
                     self.assertFalse(self.jobs.dispatch_next())
                     with self.jobs.store.transaction() as db:
                         db.execute('UPDATE jobs SET next_check=0 WHERE task_id=?', (task,))

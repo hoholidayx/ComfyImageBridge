@@ -36,6 +36,9 @@ class Context(BaseModel):
     workflow: str | None = None
     frames: int | None = None
     fps: int | None = None
+    generate_audio: bool | None = None
+    pose_control_supported: bool | None = None
+    pose_control_reason: str | None = None
     profile: str | None = None
     lane: str | None = None
 
@@ -54,12 +57,39 @@ class StatusDetail(BaseModel):
     poll_after_seconds: int | None
 
 
-class ImageStatus(BaseModel):
+class JobStatus(BaseModel):
     task_id: str
     state: str
     status_detail: StatusDetail
     error_code: str | None = None
     environment_error: dict | None = None
+
+
+class ImageStatus(JobStatus):
+    pose_control_supported: bool | None = None
+    pose_control_applied: bool | None = None
+    pose_control_reason: str | None = None
+
+
+class VideoStatus(JobStatus):
+    workflow: str
+    version: str
+    created: float
+    requested_resolution: str | None = None
+    actual_resolution: str | None = None
+    render_resolution: str | None = None
+    render_adjustment: str | None = None
+    generate_audio: bool | None = None
+    image_count: int | None = None
+    image_sizes: dict[str, str] | None = None
+    prepared_pixels: int | None = None
+    conditioning_pixels: int | None = None
+    render_pixel_frames: int | None = None
+    warnings: list[dict] | None = None
+    estimated_seconds: float | None = None
+    elapsed_seconds: float | None = None
+    slow: bool | None = None
+    result: dict | None = None
 
 
 class SpeechStatus(BaseModel):

@@ -51,7 +51,8 @@ class ImageJobStore:
 
     @staticmethod
     def _find(db, task_id):
-        return db.execute('SELECT task_id, fingerprint, pose_supported, state, error_code, prompt_id, created, ended, next_check '
+        return db.execute('SELECT task_id, fingerprint, pose_supported, state, error_code, prompt_id, created, ended, next_check, '
+                          'result, (SELECT context FROM task_observations WHERE task_id=jobs.task_id) AS context '
                           'FROM jobs WHERE task_id=?',
                           (task_id,)).fetchone()
 
@@ -173,7 +174,8 @@ class ImageJobStore:
     def next_job(self, *, pending=None):
         restriction = '' if pending is None else " AND state='pending'" if pending else " AND state!='pending'"
         with self.transaction() as db:
-            return db.execute('SELECT task_id, state, request, backend_id, prompt_id, chosen_seed, error_code, created FROM jobs '
+            return db.execute('SELECT task_id, state, request, backend_id, prompt_id, chosen_seed, error_code, created, '
+                              '(SELECT context FROM task_observations WHERE task_id=jobs.task_id) AS context FROM jobs '
                               'WHERE state IN (?, ?, ?, ?, ?) AND next_check<=?' + restriction + ' ORDER BY next_check, created, rowid LIMIT 1',
                               (*ACTIVE, time.time())).fetchone()
 

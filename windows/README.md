@@ -47,7 +47,7 @@ E:\ComfyBridge\.venv\Scripts\python.exe -B -m unittest discover -s . -p "test_*.
 | 调用方 | 接口 |
 | --- | --- |
 | 图片工具 | MCP `/mcp`：`image_generate` 或 `image_submit` → `image_status` → `image_result`；通过 `images` 提交参考图。 |
-| H3 视频 | 原生 HTTP 用 Bearer + Idempotency-Key 提交 `POST /api/v1/jobs`。也可在带同一 Bearer 的 HTTP MCP 连接使用 `video_submit`、`video_status`、`video_result`。完成后走同一受保护路径下载 MP4。[原生 API](../docs/native-jobs.md) · [MCP 视频工具](../docs/mcp.md#视频工具) |
+| H3 视频 | 原生 HTTP 用 Bearer + Idempotency-Key 提交 `POST /api/v1/jobs`。HTTP MCP 通过同一 Bearer 使用 `video_capabilities` 查询能力，`video_submit` 提交，凭返回的 `task_id` 调用 `video_status` 和 `video_result`。完成后走受保护路径下载 MP4。[原生 API](../docs/native-jobs.md) · [视频 Skill](../skills/comfy-video-mcp/SKILL.md) |
 | Mac / LAN | 直接访问 `http://<Windows-LAN-IP>:8787/mcp`，用启动脚本打印的地址。Bridge 不改 Windows 防火墙；若系统防火墙拦截，检查可信局域网网络配置。 |
 
 原生视频凭据仅放在获准客户端，**不要**抄到文档或聊天。图像/视频 MCP 返回任务应从对应接口取回；`data` 下原始回执不是客户端 API。按 `GET /api/v1/video/capabilities` 查询目标机当前开放的模型和实测规格。

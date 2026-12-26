@@ -108,7 +108,9 @@ H3 派发后由 ComfyUI 管理执行队列，由 Bridge Monitor 提供任务温�
 
 原生请求仍直接指定 `workflow`。MCP 的 `video_submit` 接受 `model`，按输入模式映射到工作流。两种提交入口使用同一个任务库和幂等命名空间。MCP 的 `request_id` 等于原生 HTTP 的 `Idempotency-Key`，受理后使用 Bridge 返回的 `task_id` 查状态、取片。相同身份和幂等键下切换模型或改素材返回 `request_conflict`。任务在受理时记录工作流及版本，续查、取片和派发恢复按该记录执行。[MCP 视频工具](mcp.md#视频工具)
 
-MCP 的 Omni 请求可将参考数组留空。空数组等同于省略该字段，只有首尾引导图时走 `h3-omni-hybrid-v1`。能力接口的 `default_resolutions` 只列出实测档位覆盖的约 480p 尺寸。
+MCP 的 `video_capabilities` 与上述通用 HTTP 能力接口返回相同数据。`default_resolutions` 只列出实测档位覆盖的约 480p 尺寸。启用重拍时可从 `retake_profiles` 读取各尺寸的帧数范围。
+
+MCP 的 `video_submit` 在路由前移除空参考数组。只提供引导帧时 Omni 走 `h3-omni-hybrid-v1`，DWD 走 `h3-dwd-fl2va-v1`。直接使用原生 HTTP 时请按指定工作流的输入表组装字段，DWD 仅传首尾引导素材，Omni 普通视频省略 `generate_audio`。
 
 ### 音视频参考
 

@@ -133,6 +133,8 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(depth_instruction, pose_property['description'])
                 self.assertIn('Other workflows and reference counts ignore the flag.', pose_property['description'])
             submit_schema = tools['image_submit'].input_schema
+            self.assertNotIn('H3', json.dumps(submit_schema))
+            self.assertIn('divisible by 32', submit_schema['properties']['size']['description'])
             self.assertNotIn('n', submit_schema['properties'])
             self.assertEqual(submit_schema['properties']['model']['enum'], list(self.jobs.models))
             self.assertEqual(submit_schema['properties']['model']['default'], 'chatr-omni')
@@ -185,6 +187,10 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
                 result = await client.call_tool('image_submit', arguments | bad)
                 self.assertTrue(result.is_error)
                 self.assertEqual(result.structured_content['error_code'], 'invalid_request')
+                self.assertEqual(result.structured_content['details']['field'], next(iter(bad)))
+            invalid = await client.call_tool('image_submit', arguments | {'seed': 42, 'images': ['private-media']})
+            self.assertEqual(invalid.structured_content['details']['example'], '42')
+            self.assertNotIn('private-media', invalid.content[0].text)
             self.jobs.error = ImageJobError('backend_unavailable', 'ComfyUI is unavailable')
             result = await client.call_tool('image_submit', arguments)
             self.assertTrue(result.is_error)
@@ -301,6 +307,9 @@ class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
                 rejected = await client.call_tool('image_submit', text | {'preset': 'chatr'})
                 self.assertTrue(rejected.is_error)
                 self.assertEqual(rejected.structured_content['error_code'], 'invalid_request')
+                size = await client.call_tool('image_submit', text | {'size': '700x700'})
+                self.assertEqual(size.structured_content['details']['field'], 'size')
+                self.assertIn('divisible by 32', size.structured_content['message'])
                 for submitted, seed in ((text, 71), (edit, 72)):
                     task_id = submitted['request_id']
                     executions = len(backend.posts) + 1

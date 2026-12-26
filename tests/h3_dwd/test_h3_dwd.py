@@ -17,6 +17,8 @@ from mcp.client.streamable_http import streamable_http_client
 
 from comfy_workflow_api.gateway.app import create_app
 from comfy_workflow_api.gateway.native.jobs import JobError, request_fingerprint
+from comfy_workflow_api.gateway.protocols.mcp_status import VideoStatus
+from comfy_workflow_api.gateway.protocols.mcp_video import submission_schema
 from comfy_workflow_api.shared.queues import native_queue
 from comfy_workflow_api.storage import read_json
 from comfy_workflow_api.workflows.h3_dwd import compiler
@@ -216,8 +218,33 @@ class DwdTests(unittest.TestCase):
             images.store.accept(task_id, 'digest', '{}', [], 8, context={'kind': 'image'})
         self.assertEqual(images.status(task_id)['status_detail']['queue'], {'scope': 'bridge_gpu', 'ahead': 1})
 
+    def test_video_tool_fields_follow_enabled_modes(self):
+        def schema():
+            return submission_schema(native_queue(self.api, None).video_models.capabilities())
+
+        dwd = schema()
+        self.assertIn('model', dwd['required'])
+        common = {'request_id', 'prompt', 'model', 'first_frame', 'last_frame', 'resolution'}
+        self.assertEqual(set(dwd['properties']), common | {'aspect_ratio', 'generate_audio'})
+        self.api.settings['h3_dwd']['enabled'] = False
+        omni = self.api.settings['omni']
+        omni.update(enabled=True, multiref_enabled=False)
+        self.assertEqual(set(schema()['properties']), common)
+        omni['multiref_enabled'] = True
+        self.assertEqual(set(schema()['properties']), common | {'reference_images'})
+        with patch('comfy_workflow_api.workflows.h3_omni.multiref.host.supports_av', True):
+            omni['av_references_enabled'] = True
+            media = {'reference_images', 'reference_videos', 'reference_audios'}
+            self.assertEqual(set(schema()['properties']), common | media)
+            omni.update(multiref_enabled=False, retake_profiles=[{'resolution': '768x448', 'min_frames': 96, 'max_frames': 124}])
+            retake = schema()['properties']
+            self.assertEqual(set(retake), common | media | {'mode', 'target_frames'})
+            self.assertEqual(retake['reference_images']['anyOf'][0]['maxItems'], 1)
+
     def test_native_and_mcp_share_owner_model_idempotency_and_result(self):
-        self.api.settings['omni'].update(enabled=True, multiref_enabled=True)
+        self.api.settings['omni'].update(enabled=True, multiref_enabled=True, image_resource_limits=[
+            {'resolution': '864x486', 'prepared_pixels': 1_000_000, 'conditioning_pixels': 1_000_000, 'seconds': 172},
+        ])
         native = native_queue(self.api, None, retake=False)
         clients = {'first': 'example-owner', 'second': 'example-other'}
         app = create_app(FakeImageJobs(), host='127.0.0.1', port=8787, native_jobs=native, clients=clients)
@@ -248,17 +275,34 @@ class DwdTests(unittest.TestCase):
                     async with mcp() as client:
                         denied = await client.call_tool('video_submit', self.payload | {'request_id': 'example'})
                         self.assertEqual(denied.structured_content['error_code'], 'unauthorized')
+                        denied = await client.call_tool('video_capabilities', {})
+                        self.assertEqual(denied.structured_content['error_code'], 'unauthorized')
                     async with mcp(tokens['first']) as client:
                         self.assertIn('video_submit, video_status and video_result', client.instructions or '')
+                        discovery = await client.call_tool('video_capabilities', {})
+                        self.assertEqual(discovery.structured_content, capabilities)
                         tools = {tool.name: tool for tool in (await client.list_tools()).tools}
-                        model = tools['video_submit'].input_schema['properties']['model']
+                        self.assertIn('status_detail', tools['video_status'].output_schema['required'])
+                        fields = tools['video_submit'].input_schema['properties']
+                        self.assertFalse({'mode', 'target_frames', 'reference_videos', 'reference_audios'} & fields.keys())
+                        self.assertNotIn('default', fields['generate_audio'])
+                        model = fields['model']
                         self.assertEqual(model['enum'], ['minimax-h3-omni', 'minimax-h3-dwd'])
-                        default = await client.call_tool('video_submit', {key: value for key, value in self.payload.items() if key != 'resolution'} | {'request_id': 'omni'})
+                        guided = {'first_frame': self.payload['first_frame'], 'prompt': self.payload['prompt'],
+                                  'request_id': 'omni', 'aspect_ratio': '16:9'}
+                        default = await client.call_tool('video_submit', guided)
                         replay_omni = await client.call_tool('video_submit', {
-                            'first_frame': self.payload['first_frame'], 'prompt': self.payload['prompt'], 'request_id': 'omni',
+                            **guided, 'generate_audio': True,
                             'reference_images': [], 'reference_videos': [], 'reference_audios': [],
                         })
                         self.assertEqual(replay_omni.structured_content, default.structured_content)
+                        for bad in ({'generate_audio': False}, {'generateAudio': True}, {'target_frames': 124},
+                                    {'model': 'h3-dwd'}, {'reference_audios': ['bad']}, {'reference_videos': ['bad']}):
+                            rejected = await client.call_tool('video_submit', guided | bad)
+                            self.assertTrue(rejected.is_error)
+                            self.assertEqual(rejected.structured_content['details']['field'], next(iter(bad)))
+                            if 'generateAudio' in bad:
+                                self.assertEqual(rejected.structured_content['details']['suggested_field'], 'generate_audio')
                         invalid_mcp = await client.call_tool('video_submit', invalid | {
                             'model': 'minimax-h3-dwd', 'request_id': 'bad',
                         })
@@ -267,6 +311,14 @@ class DwdTests(unittest.TestCase):
                         dwd_args = custom | {'model': 'minimax-h3-dwd', 'request_id': 'dwd'}
                         dwd = await client.call_tool('video_submit', dwd_args)
                         self.assertFalse(dwd.is_error, dwd)
+                        empty = {'reference_images': [], 'reference_videos': [], 'reference_audios': []}
+                        replay_dwd = await client.call_tool('video_submit', dwd_args | empty)
+                        self.assertEqual(replay_dwd.structured_content, dwd.structured_content)
+                        for key in empty:
+                            rejected = await client.call_tool('video_submit', dwd_args | {key: [self.payload['first_frame']]})
+                            self.assertEqual(rejected.structured_content['details']['field'], key)
+                        large = await client.call_tool('video_submit', dwd_args | {'request_id': 'large', 'resolution': '1024x1024'})
+                        self.assertEqual(large.structured_content['details']['suggested_resolution'], '958x958')
                         self.assertTrue(dwd.structured_content['generate_audio'])
                         self.assertEqual(dwd.structured_content['actual_resolution'], '576x1024')
                         task = dwd.structured_content['task_id']
@@ -282,6 +334,7 @@ class DwdTests(unittest.TestCase):
                         path.write_bytes(clip)
                         native._update(task, 'completed', result={'bytes': len(clip), 'sha256': sha256(clip).hexdigest()})
                         status = await client.call_tool('video_status', {'task_id': task})
+                        VideoStatus.model_validate(status.structured_content, strict=True)
                         self.assertEqual(status.structured_content['workflow'], compiler.workflow_id)
                         result = await client.call_tool('video_result', {'task_id': task})
                         download = result.structured_content['download_path']

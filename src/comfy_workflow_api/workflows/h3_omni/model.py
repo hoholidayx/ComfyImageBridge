@@ -3,6 +3,8 @@ from ...backend import WorkflowRejected
 from ..video import OMNI_MODEL
 from .compiler import default_resolution, frame_count
 
+REFERENCE_FIELDS = ('reference_images', 'reference_videos', 'reference_audios')
+
 
 class OmniModel:
     model = OMNI_MODEL
@@ -17,8 +19,7 @@ class OmniModel:
             if self.retake is None:
                 raise WorkflowRejected('input_mode_unavailable', 'H3 Omni retake is disabled on this Bridge')
             return self.retake.workflow
-        reference_fields = ('reference_images', 'reference_videos', 'reference_audios')
-        if any(key in payload for key in reference_fields):
+        if any(key in payload for key in REFERENCE_FIELDS):
             if self.multiref is None:
                 raise WorkflowRejected('input_mode_unavailable', 'H3 Omni independent reference inputs are disabled')
             return self.multiref.workflow
@@ -28,14 +29,17 @@ class OmniModel:
         modes = dict.fromkeys(('first_frame', 'last_frame', 'first_and_last'), self.guided.workflow)
         if self.multiref:
             modes.update(references=self.multiref.workflow, mixed=self.multiref.workflow)
-        if self.retake:
-            modes['retake'] = self.retake.workflow
         profile = self.guided.resource_profile
         audio = 'generated' if self.guided.requires_audio({}) else 'generated_when_available'
         result = {'modes': modes, 'frames': frame_count, 'fps': 24, 'steps': 8, 'output_audio': audio,
                   'reference_audio_video': bool(self.multiref and self.multiref.av_references_enabled)}
+        if self.retake:
+            modes['retake'] = self.retake.workflow
+            result['retake_profiles'] = self.retake.profiles
         if profile is not None:
             result.update(profile.capabilities())
+            if not self.multiref:
+                result.update(max_reference_images=0, max_total_images=2)
         else:
             result.update(default_resolution=default_resolution,
                           presets=sorted('{}x{}'.format(*size) for size in self.guided.image_capacities),

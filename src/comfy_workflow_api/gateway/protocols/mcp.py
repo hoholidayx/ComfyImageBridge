@@ -1,4 +1,4 @@
-"""MCP tools for persistent image jobs, shared by HTTP and stdio."""
+"""Shared MCP image and speech tools, plus authenticated HTTP video tools."""
 import asyncio
 import base64
 import json
@@ -14,14 +14,14 @@ from ...backend import ExternalGpuBusy
 from ...workflows import h3_image
 from ...workflows.image_contract import FAST, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, MAX_PROMPT_LENGTH, QUALITY, ImagePreset
 from ...workflows.image_jobs import ACTIVE
-from ...workflows.image_jobs.request import ImageJobError, MAX_IMAGE_BYTES, MAX_IMAGE_TOTAL_BYTES
+from ...workflows.image_jobs.request import ImageJobError, MAX_IMAGE_BYTES, MAX_IMAGE_TOTAL_BYTES, SIZE_HINT
 from ...workflows.qwen_uni.contract import CHATR, DEFAULT_MODEL, DEFAULT_PRESETS, MAX_REFERENCES, QWEN, SAMPLING
 from ...media_input import decode_pngs
 from ...workflows.tts.store import TTSError
 from ...version import VERSION
 from ..native.jobs import JobError
 from .mcp_slots import CallSlots
-from .mcp_status import ImageStatus, SpeechStatus
+from .mcp_status import ImageStatus, SpeechStatus, VideoStatus
 
 
 MCP_PATH = '/mcp'
@@ -37,7 +37,7 @@ SERVER_INSTRUCTIONS = (
     'Use image_generate to submit and wait for one image (ChatR Omni or original Qwen UNI) or edit in a single call. '
     'Use image_submit, image_status and image_result for background work or to resume after a wait timeout. '
     f'{POSE_CONTROL_INSTRUCTION} '
-    'Keep the host-generated request_id for submission retries. It is also the task_id. '
+    'For images the host-generated request_id is also the task_id. Retry with the same ID and inputs. '
     'Status tools include status_detail with measured phase progress, separate phase and result-ready ETA ranges, '
     'observation freshness and a recommended next action. Use relevant facts when a user asks for progress.'
 )
@@ -53,21 +53,23 @@ def _describe_preset(model, preset, default):
 
 
 class _SubmitArguments(_Arguments):
-    request_id: str = Field(pattern=UUID_PATTERN, description='Stable UUID assigned by the host.')
+    request_id: str = Field(pattern=UUID_PATTERN, description='Host-generated lowercase UUID. Also the image task_id.')
     prompt: str = Field(min_length=1, max_length=MAX_PROMPT_LENGTH)
     model: str = Field(default=DEFAULT_MODEL, description=f'Choose {CHATR} for ChatR Omni or {QWEN} for original UNI.')
     preset: ImagePreset = DEFAULT_PRESETS[DEFAULT_MODEL]
-    size: str = Field(default='auto', max_length=16, description='auto, WxH or a supported aspect ratio.')
-    seed: str | None = Field(default=None, pattern=r'^[0-9]{1,20}$', description='Optional uint64 decimal text. Qwen edits select a fresh seed. H3 uses the supplied seed or selects one per task.')
+    size: str = Field(default='auto', max_length=16, description=SIZE_HINT)
+    seed: str | None = Field(default=None, pattern=r'^[0-9]{1,20}$', examples=['42'],
+                             description='Optional uint64 decimal string. Qwen edits select a fresh seed.')
     images: list[str] = Field(default_factory=list, max_length=h3_image.MAX_REFERENCES, description=(
         'Ordered base64 PNGs supplied by the host. Ordinary edits can use any reference count allowed by the model. '
         'When explicitly requesting depth-guided PoseStudio, supply a known pose depth map and a character reference. '
         'Identify their roles in the prompt using <image1> and <image2>.'
     ))
-    pose_control: bool = Field(default=False, description=(
+    pose_control: bool = Field(default=False, examples=[True], description=(
         f'{POSE_CONTROL_INSTRUCTION} PoseStudio V3 runs only for ChatR Omni v0.2 edits with exactly two references '
         'in fast or quality. Other workflows and reference counts ignore the flag. '
-        'Omit or use false for regular edits. Keep the original value when retrying the same request ID.'
+        'Omit or use false for regular edits. Keep the original value when retrying the same request ID. '
+        'Check pose_control_applied on completion.'
     ))
 
 
@@ -89,11 +91,39 @@ def _structured(data, *, error=False):
     )
 
 
-def _error(code, message, *, job=None):
+def _error(code, message, *, job=None, details=None):
     data = {'error_code': code, 'message': message}
+    if details is not None:
+        data['details'] = details
     if job is not None:
         data.update(task_id=job['task_id'], state=job['state'])
     return _structured(data, error=True)
+
+
+def _validation_error(exc, schema):
+    # Never send Pydantic's input (which can contain the entire media request) to the agent.
+    issue = exc.errors(include_input=False, include_url=False, include_context=False)[0]
+    location = issue['loc']
+    field = '.'.join(map(str, location)) or 'arguments'
+    properties = schema['properties']
+    message = f"{field}: {issue['msg']}."
+    details = {'field': field, 'reason': issue['type']}
+    if issue['type'] == 'extra_forbidden':
+        # Suggest the published spelling without silently renaming client arguments.
+        match = next((key for key in properties if key.replace('_', '').lower() == field.lower()), None)
+        if match:
+            details['suggested_field'] = match
+            message += f' Use {match}. ' + properties[match].get('description', '')
+        elif properties:
+            message += ' Allowed fields: ' + ', '.join(properties) + '.'
+    elif location:
+        spec = properties.get(location[0], {})
+        if spec.get('description'):
+            message += ' ' + spec['description']
+        if spec.get('examples'):
+            details['example'] = spec['examples'][0]
+            message += ' Example: ' + json.dumps(details['example'])
+    return _error('invalid_request', message, details=details)
 
 
 def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None, native=None, clients=None):
@@ -106,7 +136,7 @@ def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None, nat
             images = decode_pngs(request.images, max_image_bytes=MAX_IMAGE_BYTES, max_total_bytes=MAX_IMAGE_TOTAL_BYTES,
                                  max_side=MAX_IMAGE_SIDE, max_pixels=MAX_IMAGE_PIXELS)
         except ValueError as exc:
-            raise ImageJobError('invalid_request', str(exc)) from exc
+            raise ImageJobError('invalid_request', str(exc), field='images') from exc
         return jobs.submit(request.request_id, request.prompt,
                            request.preset if 'preset' in request.model_fields_set else None,
                            request.size, request.seed, images,
@@ -174,13 +204,14 @@ def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None, nat
     chatr_default = jobs.default_preset(CHATR)
     uni_default = jobs.default_preset(QWEN)
     submit_description = (
-        f'Submit one image. Default model is {models[0]}. Use ordered reference PNGs to edit. {POSE_CONTROL_INSTRUCTION}'
+        f'Submit one image. Default model is {models[0]}. Use up to {MAX_REFERENCES} ordered PNGs for Qwen edits. '
+        f'{POSE_CONTROL_INSTRUCTION}'
         ' PoseStudio V3 is available on ChatR Omni v0.2 with exactly two references in either preset.'
     )
     instructions = SERVER_INSTRUCTIONS
     if h3_image.MODEL in models:
         limit = jobs.api.settings['h3_image']['max_images']
-        submit_description += (f' Qwen UNI accepts up to {MAX_REFERENCES} references. MiniMax H3 Image accepts up to {limit}, '
+        submit_description += (f' MiniMax H3 Image accepts up to {limit} references, '
                                'subject to the encoded pixel budget. It uses 6 steps for both presets '
                                'and <Picture 1>, <Picture 2> for edits.')
         instructions += ' Select minimax-h3-image for MiniMax H3 still images.'
@@ -193,9 +224,14 @@ def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None, nat
         preset['description'] = (
             f'ChatR {_describe_preset(CHATR, FAST, chatr_default)} steps, {_describe_preset(CHATR, QUALITY, chatr_default)}. '
             f'Original UNI {_describe_preset(QWEN, FAST, uni_default)}, {_describe_preset(QWEN, QUALITY, uni_default)}. '
-            f'H3 defaults to {h3_image.DEFAULT_PRESET}. Retry with the same model and preset.'
+            'Retry with the same model and preset.'
         )
-        schema['properties']['model'].update(enum=list(models), default=models[0])
+        model = schema['properties']['model']
+        model.update(enum=list(models), default=models[0])
+        if h3_image.MODEL in models:
+            model['description'] += f' Choose {h3_image.MODEL} for MiniMax H3 still images.'
+            preset['description'] += f' H3 defaults to {h3_image.DEFAULT_PRESET}.'
+            schema['properties']['seed']['description'] += ' H3 uses the supplied seed or selects one per task.'
         schema['properties']['images']['maxItems'] = jobs.max_images
         return schema
 
@@ -217,10 +253,12 @@ def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None, nat
     if native is not None and native.video_models is not None and clients:
         from .mcp_video import tools_for as video_tools
         tools.update(video_tools(native, clients, worker_ready, _structured))
-        instructions += ' For video, use video_submit, video_status and video_result with a native Bearer credential.'
+        instructions += (' For video, use video_submit, video_status and video_result with the same native Bearer credential. '
+                         'Check video_capabilities for enabled modes. Reuse request_id only for identical retries. '
+                         'Save the separate task_id returned by video_submit for status and download.')
 
     async def list_tools(_, params):
-        outputs = {'image_status': ImageStatus, 'tts_status': SpeechStatus}
+        outputs = {'image_status': ImageStatus, 'tts_status': SpeechStatus, 'video_status': VideoStatus}
         return types.ListToolsResult(tools=[
             types.Tool(name=name, description=description, input_schema=schema,
                        output_schema=outputs[name].model_json_schema() if name in outputs else None)
@@ -238,15 +276,14 @@ def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None, nat
         handler = tools[params.name][0]
         try:
             return await handler(ctx, params.arguments or {})
-        except (ImageJobError, TTSError) as exc:
+        except ImageJobError as exc:
+            return _error(exc.code, str(exc), details={'field': exc.field} if exc.field else None)
+        except TTSError as exc:
             return _error(exc.code, str(exc))
         except JobError as exc:
-            data = {'error_code': exc.code, 'message': str(exc)}
-            if exc.details is not None:
-                data['details'] = exc.details
-            return _structured(data, error=True)
-        except ValidationError:
-            return _error('invalid_request', 'Arguments do not match the tool schema')
+            return _error(exc.code, str(exc), details=exc.details)
+        except ValidationError as exc:
+            return _validation_error(exc, input_schema(params.name))
 
     return Server(name, version=VERSION, instructions=instructions,
                   on_list_tools=list_tools, on_call_tool=call_tool, get_tool_input_schema=input_schema)

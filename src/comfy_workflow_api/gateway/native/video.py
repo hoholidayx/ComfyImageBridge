@@ -17,11 +17,12 @@ class VideoModels:
 
     def workflow(self, model, payload):
         selected = model if model is not None else self.default
-        if selected is None:
-            raise JobError(400, 'model_required', 'Select an enabled video model explicitly')
         adapter = self.adapters.get(selected)
         if adapter is None:
-            raise JobError(400, 'model_unavailable', self.disabled.get(selected, 'Unknown video model'))
+            code = 'model_required' if selected is None else 'model_unavailable'
+            message = self.disabled.get(selected, 'Select an enabled video model')
+            raise JobError(400, code, f'{message}. Available models: {", ".join(self.adapters)}.',
+                           details={'field': 'model', 'allowed': list(self.adapters)})
         try:
             return adapter.select(payload)
         except WorkflowRejected as exc:

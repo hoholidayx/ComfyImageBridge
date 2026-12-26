@@ -12,9 +12,16 @@ POSE_WEIGHT = 'VNCCS_QI2_PoseStudioV3.safetensors'
 POSE_REFERENCE_COUNT = 2
 
 
+def bypass_reason(workflow, model, backend, reference_count):
+    if model != CHATR or backend != CHATR_V02:
+        return 'requires_chatr_v02'
+    if workflow != EDIT_WORKFLOW or reference_count != POSE_REFERENCE_COUNT:
+        return 'requires_exactly_two_references'
+    return None
+
+
 def supports_pose_control(workflow, model, backend, reference_count):
-    return (workflow == EDIT_WORKFLOW and model == CHATR and backend == CHATR_V02
-            and reference_count == POSE_REFERENCE_COUNT)
+    return bypass_reason(workflow, model, backend, reference_count) is None
 
 
 def check_loader(client):
