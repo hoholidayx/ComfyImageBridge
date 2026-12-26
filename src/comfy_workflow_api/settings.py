@@ -136,7 +136,7 @@ def load_settings(root):
     if host.requires_pci and omni['enabled'] and not _PCI_ADDRESS.fullmatch(str(omni.get('gpu_pci', ''))):
         raise ValueError('omni.gpu_pci must be a PCI address such as 0000:03:00.0')
     environment = settings.setdefault('environment_monitor', {})
-    if not isinstance(environment, dict) or type(environment.setdefault('auto_start', False)) is not bool:
+    if not isinstance(environment, dict) or type(environment.setdefault('auto_start', host.default_auto_start)) is not bool:
         raise ValueError('environment_monitor.auto_start must be a boolean')
     pci = environment.get('gpu_pci')
     if pci is not None and (not isinstance(pci, str) or not _PCI_ADDRESS.fullmatch(pci)):

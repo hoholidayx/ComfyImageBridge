@@ -19,7 +19,7 @@ Windows 原生最小部署放在 E 盘，复用同一套工作流并连接现有
 
 内网客户端连接 `http://<Bridge 内网地址>:<端口>/mcp`。Ubuntu 上的宿主也可用 `comfy-image-mcp --transport stdio --root <部署目录>` 启动原生 stdio。两种传输共用后台 worker 和任务 ID。MCP 的 `image_generate` 默认最多等 180 秒取回 PNG。长任务可用 `image_submit` 提交，再用 `image_status` 和 `image_result` 续查。两种方式均支持文生图和有序参考图编辑。ChatR 和原版 UNI 均支持最多 10 张参考图。启用 `minimax-h3-image` 后可显式选择，参考图数量和编码像素受实例配置限制。用 MCP `tools/list` 查看提交工具的 `model` 枚举和默认值。
 
-框架保存完整附件和任务记录，按需向模型提供简短回执或附件引用。Linux 共享 worker 的 Monitor 管理 ComfyUI 派发前检查、任务温控和按需启动，人工启停和睡眠恢复沿用同一运维逻辑。按需启动默认关闭。[环境监控与按需启动](ubuntu/README.md#共享-worker-环境监控与按需启动)
+框架保存完整附件和任务记录，按需向模型提供简短回执或附件引用。Linux 共享 worker 的 Monitor 管理 ComfyUI 派发前检查、任务温控和按需启动，人工启停和睡眠恢复沿用同一运维逻辑。Linux 按需启动默认关闭，Windows 默认开启。[环境监控与按需启动](ubuntu/README.md#共享-worker-环境监控与按需启动)
 
 - `pose_control: true` 由调用方显式请求 PoseStudio。Bridge 不识别深度图。恰好两张图是 ChatR Omni v0.2 的 PoseStudio 启用条件之一，普通 UNI 编辑仍可传 1–10 张参考图。[MCP 工具与客户端示例](docs/mcp.md) · [客户端 Skill](skills/comfy-image-mcp/SKILL.md)
 - Ubuntu 可选配 [Breeze 2 Q8 CPU 配音](docs/tts.md)，默认关闭，调用方式见 [Ubuntu 配音 Skill](skills/comfy-tts-mcp/SKILL.md)。Windows Bridge 不提供 TTS。Mac Studio 直连方案见 [TTS 审查与 Pi 插件迁移设计](docs/pi-tts-migration.md)。

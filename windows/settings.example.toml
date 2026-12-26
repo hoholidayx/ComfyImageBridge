@@ -10,18 +10,18 @@ host = "lan"
 port = 8787
 
 [service]
-# Point at the existing ComfyUI. Opt in to startup separately below.
+# Point at the existing ComfyUI. Startup on demand is enabled by default.
 comfy_dir = "E:/ComfyUI/runtime/ComfyUI_windows_portable/ComfyUI"
 # Existing absolute launcher (.cmd, .bat or .ps1). Preserve GPU settings there.
 run_script = "E:/ComfyUI/Start-ComfyUI.cmd"
-# Set this if the Python interpreter lives outside the ComfyUI portable tree.
+# With run_script, use the listener executable (for CPython venv, check sys._base_executable).
 windows_python = "E:/ComfyUI/runtime/python-rocm102/python.exe"
 # For a direct launch, set windows_args to the complete, verified 1 GiB command's
 # arguments, starting with its Python switches and main.py. Keep its GPU and output options.
 # startup_timeout_seconds = 180
 
 [environment_monitor]
-auto_start = false
+auto_start = true
 
 [omni]
 enabled = true

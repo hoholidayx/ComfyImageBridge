@@ -1,5 +1,9 @@
 # 变更记录
 
+## 0.31.1 · Windows 按需启动
+
+- Windows 默认由生成请求拉起离线的 ComfyUI，已有健康实例直接复用。显式设置 `environment_monitor.auto_start = false` 可关闭。Ubuntu 默认值保持不变。
+
 ## 0.31.0 · H3 普通视频时长
 
 - Windows Omni 和 DWD 支持 `duration` 或 `frames`，默认 124 帧。最多请求 10 秒或 240 帧，按 H3 原生帧格交付最多 243 帧。

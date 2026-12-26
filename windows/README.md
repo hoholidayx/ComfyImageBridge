@@ -1,6 +1,6 @@
 # Windows 原生最小接入
 
-Bridge 用自己的 CPython 3.12 环境连接本机 ComfyUI，默认复用现有后端，也可在收到生成任务时按需启动。不需要 WSL、管理员、Torch 或第二套模型。新装默认监听 Windows 的局域网 IPv4 的 8787 端口，ComfyUI 后端仍是 `127.0.0.1:8188`。不修改 ComfyUI、GPU 驱动、防火墙、开机自启或 Pi/Orca 客户端。
+Bridge 用自己的 CPython 3.12 环境连接本机 ComfyUI，复用现有后端，离线时默认由生成请求触发启动。不需要 WSL、管理员、Torch 或第二套模型。新装默认监听 Windows 的局域网 IPv4 的 8787 端口，ComfyUI 后端仍是 `127.0.0.1:8188`。不修改 ComfyUI、GPU 驱动、防火墙、开机自启或 Pi/Orca 客户端。
 
 ## 目录与分工
 
@@ -14,7 +14,7 @@ Bridge 用自己的 CPython 3.12 环境连接本机 ComfyUI，默认复用现有
 保持现有自启策略。后端监听 `127.0.0.1:8188`，已有的 LAN 转发单独保留。确认两套 Bridge 队列及 ComfyUI 队列均为空，停止 Bridge，核对回环监听 PID、创建时间和命令再停后端。备份原任务 XML、启动脚本、YAML 和 TOML。同盘改名为 `E:\ComfyUI`，不移动其他盘内容或重装模型。
 
 - 将原脚本改名为 `Start-ComfyUI.cmd`，ROOT 指向 `E:\ComfyUI`。使用 `runtime\python-rocm102\python.exe`、`--vram-headroom 1` 和 `--output-directory "%ROOT%\output"`。保留 MIOPEN_FIND_MODE=2 并清除全局 COMFYUI_ENABLE_MIOPEN。
-- `runtime\ComfyUI_windows_portable\ComfyUI\extra_model_paths.yaml` 使用 `base_path: E:/ComfyUI/models`。Bridge 的 service 三个路径见 settings.example.toml，不同时配置 windows_args。auto_start 默认关闭。
+- `runtime\ComfyUI_windows_portable\ComfyUI\extra_model_paths.yaml` 使用 `base_path: E:/ComfyUI/models`。Bridge 的 service 三个路径见 settings.example.toml，不同时配置 windows_args。auto_start 默认开启。
 - 原任务迁为 `ComfyUI-Local`，沿用主体、触发条件和设置，只保留一个可用入口。工作目录为 `E:\ComfyUI`，cmd.exe 参数为 `/d /c E:\ComfyUI\Start-ComfyUI.cmd 1>E:\ComfyUI\stage\comfy-task.log 2>&1`。用 Start-ScheduledTask 启动，核对回环进程路径、/system_stats 中 0.48.0、2.15.0+rocm10.2.0 和实际 argv，再启动 Bridge。
 - 目录回滚需再次排空并停机，停用新任务，反向改名并恢复四份备份。单独回滚 Bridge 只换 app，保留现配置与数据。
 
@@ -36,9 +36,9 @@ E:\ComfyBridge\.venv\Scripts\python.exe -B -m unittest discover -s . -p "test_*.
 
 安装脚本按 Windows 默认路由选择局域网 IPv4 并写入首次生成的 `windows.toml`。也可以传 `-ListenHost <IPv4>` 指定网卡地址，或传 `-ListenHost 127.0.0.1` 主动改为仅本机。重复安装不会覆盖现有配置。已有安装或 DHCP 地址变更后，改对应配置的 `[mcp].host` 并重启 Bridge。直接复制样例而不走安装脚本时，也要把 `lan` 换成目标 IPv4。
 
-### 可选：按需启动 ComfyUI
+### 按需启动 ComfyUI
 
-在本机 `config\windows.toml` 将 `[environment_monitor]` 的 `auto_start` 改为 `true`。`[service]` 填绝对 `comfy_dir` 与已验证的 `run_script`（`.cmd`、`.bat` 或 `.ps1`），让原脚本继续管理 vram headroom 等参数。解释器不在 ComfyUI 便携目录旁时，另填绝对 `windows_python`，应与启动脚本实际调用的 `python.exe` 相同。若不使用脚本，可改填 `windows_args`，含 `main.py` 与原有参数，端口必须匹配 `base_url`。两种启动方式二选一。可配置 `startup_timeout_seconds`，默认 180 秒。
+在本机 `config\windows.toml` 中省略 `[environment_monitor].auto_start` 即默认开启。如需仅复用现有实例，显式设置 `auto_start = false`。`[service]` 填绝对 `comfy_dir` 与已验证的 `run_script`（`.cmd`、`.bat` 或 `.ps1`），让原脚本继续管理 vram headroom 等参数。解释器不在 ComfyUI 便携目录旁时，另填绝对 `windows_python`，应与实际监听进程的可执行文件一致。使用 CPython venv 启动脚本时，可在该环境运行 `python -c "import sys; print(sys._base_executable)"` 核对基础解释器路径，脚本仍使用原 venv。若不使用脚本，可改填 `windows_args`，含 `main.py` 与原有参数，端口必须匹配 `base_url`。两种启动方式二选一。可配置 `startup_timeout_seconds`，默认 180 秒。
 
 已有健康实例会直接复用；没有实例时并发生成请求共享一次启动，等监听进程身份、`/system_stats` 和 `/prompt` 校验通过后才把任务提交给 ComfyUI。占用端口且归属不符、启动失败或超时会报错，不杀进程或自动重启。日志在 `data\windows-comfyui\startup.log`。关闭该选项并重启 Bridge 即恢复只复用模式，不会终止已启动的 ComfyUI。
 

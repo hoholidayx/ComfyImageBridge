@@ -1,5 +1,6 @@
 """Native Bridge host hooks. Keep Windows process APIs out of workflow code."""
 requires_pci = False
+default_auto_start = True
 supports_dwd = True
 supports_av = False
 edit_encoder = 'ComfyBridgeTextEncodeQwenImage21MIOpen'

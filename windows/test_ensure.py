@@ -268,13 +268,16 @@ class EnsureTests(unittest.TestCase):
         config.write_text(f'base_url = "{self.backend.client.base_url}"\n'
                           f'data_dir = {json.dumps(str(self.backend.data))}\n'
                           'request_timeout = 3\npoll_interval = 0\nwait_timeout = 30\n'
-                          '[environment_monitor]\nauto_start = true\n[service]\n'
+                          '[service]\n'
                           f'comfy_dir = {json.dumps(str(self.comfy.comfy))}\n'
                           f'windows_args = {json.dumps(self.comfy.service["windows_args"])}\n'
                           '[retention]\nauto_cleanup = false\n')
         self.enterContext(patch.dict(os.environ, {'COMFY_BRIDGE_CONFIG': str(config)}))
         self.enterContext(patch('comfy_workflow_api.platforms.windows.listener_identity',
                                 side_effect=lambda _: self.listener.return_value.identity if self.listener.return_value else None))
+        from comfy_workflow_api.platforms import windows_host
+        from comfy_workflow_api.settings import load_settings
+        self.enterContext(patch('comfy_workflow_api.settings.host', windows_host))
         fixture = (ROOT / 'examples' / 'robot.png').read_bytes()
         prompts = []
         def respond(path, method='GET', body=None, **kwargs):
@@ -307,6 +310,10 @@ class EnsureTests(unittest.TestCase):
         self.assertEqual(metadata['task_id'], task)
         self.assertEqual(len(prompts), 1)
         self.spawn.assert_called_once()
+
+        with config.open('a') as f:
+            f.write('[environment_monitor]\nauto_start = false\n')
+        self.assertFalse(load_settings(ROOT)['environment_monitor']['auto_start'])
 
 
 def isolated_ensure(root, port, name, script):
