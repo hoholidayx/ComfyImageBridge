@@ -316,7 +316,7 @@ class EnsureTests(unittest.TestCase):
         self.assertFalse(load_settings(ROOT)['environment_monitor']['auto_start'])
 
 
-def isolated_ensure(root, port, name, script):
+def isolated_runtime(root, port, name, script):
     context = backend(root, port)
     context.data = root / name
     service = context.settings['service']
@@ -326,7 +326,11 @@ def isolated_ensure(root, port, name, script):
         service['run_script'] = str(root / 'portable' / 'existing launcher.cmd')
     # Exercise native process creation with the test interpreter and a synthetic main.py.
     service['windows_python'] = str(Path(sys._base_executable).resolve())
-    return WindowsGenerationRuntime(context).comfy.ensure()
+    return WindowsGenerationRuntime(context)
+
+
+def isolated_ensure(root, port, name, script):
+    return isolated_runtime(root, port, name, script).comfy.ensure()
 
 
 @unittest.skipUnless(os.name == 'nt', 'Requires Windows TCP ownership and CreateProcess')
@@ -346,6 +350,8 @@ class NativeEnsureTests(unittest.TestCase):
                 class Handler(BaseHTTPRequestHandler):
                     def do_GET(self):
                         payload = {'/system_stats': {'system': {'comfyui_version': 'fixture'}},
+                                   '/history?max_items=1': {},
+                                   '/queue': {'queue_running': [], 'queue_pending': []},
                                    '/prompt': {'exec_info': {'queue_remaining': 0}}}
                         if self.path not in payload:
                             self.send_error(404)
@@ -387,6 +393,20 @@ class NativeEnsureTests(unittest.TestCase):
                 self.assertEqual(len(records), 1)
                 self.assertEqual(read_json(records[0])['listener_instance'], a)
                 self.assertIn('GET /system_stats', records[0].with_name('startup.log').read_text())
+                # Only the data directory that launched the listener can retire it.
+                from comfy_workflow_api.workflows.image_jobs.store import ImageJobStore
+                data = records[0].parents[1]
+                (data / 'image-jobs').mkdir()
+                ImageJobStore(data / 'image-jobs')
+                runtime = isolated_runtime(root, port, data.name, script)
+                runtime.idle.seconds = 1
+                runtime.idle.poll(native=False)
+                time.sleep(1.1)
+                runtime.idle.poll(native=False)
+                self.assertEqual(read_json(records[0])['phase'], 'idle_stopped')
+                self.assertIsNone(listener_identity(port))
+                self.assertNotEqual(demand(data.name), a)
+                self.assertEqual(len((comfy / 'launches').read_text().splitlines()), 2)
             finally:
                 (comfy / 'stop').touch()
                 # Only the temporary listener understands this marker. Wait for log handles too.

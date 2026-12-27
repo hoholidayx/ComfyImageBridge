@@ -29,21 +29,37 @@ def _databases(data, *, native=True, reserve=False):
         yield stores
 
 
+def _gpu_busy(stores):
+    images = stores.get('image-jobs')
+    if images is not None and images.execute(
+        """SELECT 1 FROM jobs WHERE next_check IS NOT NULL AND state IN
+           ('pending','submitting','queued','running','submission_uncertain') LIMIT 1"""
+    ).fetchone():
+        return True
+    native = stores.get('gateway')
+    if native is not None and native.execute(
+        """SELECT 1 FROM jobs WHERE state IN
+           ('queued','dispatching','submitted','running','collecting') LIMIT 1"""
+    ).fetchone():
+        return True
+    return False
+
+
+@contextmanager
+def gpu_queues_busy(data, *, native, reserve=False):
+    """Require all configured databases and optionally exclude new writers until stop."""
+    with _databases(data, native=native, reserve=reserve) as stores:
+        if 'image-jobs' not in stores or (native and 'gateway' not in stores):
+            raise OSError('Missing Bridge queue database')
+        yield _gpu_busy(stores) or bool(native and stores['gateway'].execute(
+            "SELECT 1 FROM jobs WHERE state='unknown' LIMIT 1").fetchone())
+
+
 def protects_work(data):
     """Work before, during or immediately after backend handoff protects idle sleep."""
     try:
         with _databases(data) as stores:
-            images = stores.get('image-jobs')
-            if images is not None and images.execute(
-                """SELECT 1 FROM jobs WHERE next_check IS NOT NULL AND state IN
-                   ('pending','submitting','queued','running','submission_uncertain') LIMIT 1"""
-            ).fetchone():
-                return True
-            native = stores.get('gateway')
-            if native is not None and native.execute(
-                """SELECT 1 FROM jobs WHERE state IN
-                   ('queued','dispatching','submitted','running','collecting') LIMIT 1"""
-            ).fetchone():
+            if _gpu_busy(stores):
                 return True
         # Written before CPU acceptance commits; removed after the last terminal
         # commit. Do not query an optional speech database from the GPU monitor.

@@ -1,4 +1,4 @@
-"""Read-only Windows process and loopback listener inspection."""
+"""Windows process and loopback listener management."""
 from contextlib import contextmanager
 import ctypes
 from ctypes import wintypes
@@ -143,3 +143,40 @@ exit 0
     if result.returncode not in (0, 10):
         raise OSError(f'Windows process inventory failed (PowerShell exit {result.returncode})')
     return result.returncode == 10
+
+
+def launched_server(owner, launcher):
+    """Check main.py and the live parent chain (cmd -> venv redirector -> Python)."""
+    if launcher == owner:
+        return True  # Direct Python argv was checked before CreateProcess.
+    script = r"""
+$ErrorActionPreference = 'Stop'
+$current = [uint32]$env:BRIDGE_LISTENER
+for ($i = 0; $i -lt 8; $i++) {
+    $p = Get-CimInstance Win32_Process -Filter "ProcessId = $current"
+    if (!$p) { exit 11 }
+    if ($i -eq 0 -and $p.CommandLine -notmatch '(?i)(?:^|[\\"/\s])main\.py(?:$|["\s])') { exit 11 }
+    $current = $p.ParentProcessId
+    if ($current -eq [uint32]$env:BRIDGE_LAUNCHER) { exit 0 }
+}
+exit 11
+"""
+    result = subprocess.run(
+        [system_exe('WindowsPowerShell/v1.0/powershell.exe'), '-NoProfile', '-NonInteractive', '-Command', script],
+        env={**os.environ, 'BRIDGE_LISTENER': str(owner.pid), 'BRIDGE_LAUNCHER': str(launcher.pid)},
+        timeout=5, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return result.returncode == 0 and process_info(launcher.pid) == launcher
+
+
+def stop_listener(owner, port):
+    """Pin the process before the last identity check. Never terminate by PID or tree."""
+    import _winapi
+    handle = _winapi.OpenProcess(0x100001, False, owner.pid)  # SYNCHRONIZE | PROCESS_TERMINATE
+    try:
+        if listener_process(port) != owner:
+            raise OSError('ComfyUI listener changed before idle shutdown')
+        _winapi.TerminateProcess(handle, 0)
+        if _winapi.WaitForSingleObject(handle, 5000) != 0 or listener_process(port) is not None:
+            raise OSError('ComfyUI idle shutdown not confirmed')
+    finally:
+        _winapi.CloseHandle(handle)

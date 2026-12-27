@@ -1,5 +1,5 @@
 """Minimal native Windows HTTP/MCP entry point. No service manager or second Comfy."""
-from functools import partial
+import logging
 from urllib.parse import urlsplit
 
 from ..api import WorkflowAPI
@@ -31,8 +31,16 @@ def build(root):
     if native:
         for runner in native.runners.values():
             runner.progress_feed = feed
-    tick = partial(dispatch_tick, images, native)
-    run = partial(images.run, worker_lifespan=feed.running, tick=tick)
+
+    def tick():
+        dispatch_tick(images, native)
+        api.runtime.idle.poll(native=native is not None)
+
+    def run(stop):
+        logging.getLogger('uvicorn.error').info('Windows ComfyUI auto_start=%s idle_stop_seconds=%s',
+                                                api.runtime.comfy.auto, api.runtime.idle.seconds)
+        images.run(stop, worker_lifespan=feed.running, tick=tick)
+
     return create_app(images, host=host, port=port, run_worker=run, native_jobs=native)
 
 

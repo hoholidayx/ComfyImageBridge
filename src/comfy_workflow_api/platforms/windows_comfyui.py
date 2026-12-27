@@ -160,7 +160,7 @@ class WindowsComfyUI:
             prior = read_json(self.state)
         except FileNotFoundError:
             return {}
-        if (not isinstance(prior, dict) or prior.get('phase') not in ('starting', 'failed', 'ready')
+        if (not isinstance(prior, dict) or prior.get('phase') not in ('starting', 'failed', 'ready', 'idle_stopped')
                 or type(prior.get('retry_after')) not in (int, float)):
             raise ValueError(f'Invalid ComfyUI startup record: {self.state}')
         pid = prior.get('pid')
@@ -180,7 +180,7 @@ class WindowsComfyUI:
         recent = prior.get('command') == command and time.time() < prior.get('retry_after', 0)
         if recent and prior['phase'] == 'failed':
             raise BackendUnavailable(prior.get('error') or 'Previous ComfyUI launch failed')
-        if prior.get('pid'):
+        if prior.get('pid') and prior['phase'] != 'idle_stopped':
             previous = process_info(prior['pid'])
             if previous and previous.identity == prior.get('launcher_instance'):
                 return self._wait(deadline)

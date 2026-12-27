@@ -7,7 +7,7 @@ Bridge 用自己的 CPython 3.12 环境连接本机 ComfyUI，复用现有后端
 - 把项目检出/发布到 `E:\ComfyBridge\app`（须含 `src`、`workflows`、`pyproject.toml`、`uv.lock` 和 `windows/`）。
 - `config\windows.toml` 是本机配置；`data\` 保存队列、回执和用于取件的结果。服务日志在 `logs\bridge.log`。图片、视频烟测的导出目录可单独指定为 `E:\tmp\comfybridge-smoke`。
 - Linux 与 Windows 都调用同一个 Python 包的 `shared.queues`、工作流编译器、版本化快照、SQLite 任务队列、HTTP/MCP 协议和结果验证。从仓库根运行 `git archive --format=zip -o bridge.zip HEAD src workflows examples tests/support pyproject.toml uv.lock windows`，解压到 app。Windows 发布包不含 Linux 部署目录。
-- Linux 运维脚本独立保留。Windows 不提供自动停止或重启 Comfy、热保护、硬件统计、休眠恢复、Breeze CPU TTS、原生 stdio、Omni 音视频参考或 retake。Windows 仍受系统和驱动本身的硬件保护。结果不会因请求中途失联而自动重新提交。
+- Linux 运维脚本独立保留。Windows 不提供故障自动重启、热保护、硬件统计、休眠恢复、Breeze CPU TTS、原生 stdio、Omni 音视频参考或 retake。Windows 仍受系统和驱动本身的硬件保护。结果不会因请求中途失联而自动重新提交。
 
 ## 后端目录与迁移
 
@@ -43,6 +43,15 @@ E:\ComfyBridge\.venv\Scripts\python.exe -B -m unittest discover -s . -p "test_*.
 已有健康实例会直接复用；没有实例时并发生成请求共享一次启动，等监听进程身份、`/system_stats` 和 `/prompt` 校验通过后才把任务提交给 ComfyUI。占用端口且归属不符、启动失败或超时会报错，不杀进程或自动重启。日志在 `data\windows-comfyui\startup.log`。关闭该选项并重启 Bridge 即恢复只复用模式，不会终止已启动的 ComfyUI。
 
 `startup.json` 与日志同目录，记录启动命令、工作目录、启动器和监听进程的 PID 与创建时间。启动失败时，同一命令的重试间隔从该次启动算起，取 `wait_timeout` 和 `startup_timeout_seconds` 中的较大值。期间探测到健康实例即可继续派发，下次掉线可重新启动。端口或权限被拒时，具体原因见 `logs\bridge.log`。Bridge 沿用当前 ComfyUI 启动脚本中的 GPU 设置。
+
+### 空闲释放显存
+
+Windows Bridge 的派发线程默认每 15 秒检查一次。启用按需启动时，连续空闲 1 小时后只结束由本数据目录启动且能验证归属的 ComfyUI 监听进程，释放它的内存与显存。Bridge、Windows、其他 GPU 工作负载与系统转发保持原状。下次通过 Bridge 生成会按原配置冷启动。直接访问 8188 不会触发启动。
+
+- 在 `[service]` 设置 `idle_stop_seconds = 3600`，省略时同值，填 `0` 只关闭空闲停止。设置 `auto_start = false` 同时关闭按需启动和空闲停止。配置变更在重启 Bridge 后生效，空闲时间重新计算。
+- 受理、提交、取件和未完成的图片或视频任务保护后端。检查 ComfyUI 的 `/prompt` 和最近一项历史 ID，运行、排队或历史变化会重置计时。健康查询不续期。探测失败或任务库不可用时放弃本轮，重新确认空闲。
+- 到期时在启动互斥锁内复核启动记录、命令、解释器、PID 与创建时间。脚本方式还要求能从运行中的 main.py 回溯至原启动器。手动启动、启动器已退出无法追溯或换过监听进程的实例只复用。临停前锁定两库写入，复查 `/queue` 两个列表和端口，按进程句柄结束监听者，不结束进程树。
+- 确认监听释放后，`data\windows-comfyui\startup.json` 写入 `phase=idle_stopped` 和 `idle_stopped_at`。另查 `logs\bridge.log`。直接向 ComfyUI 提交的请求不受 Bridge 锁保护，最后一次查队列和结束进程之间存在短暂竞态。需要持续使用 Web UI 或绕过 Bridge 并发提交时，设置 `idle_stop_seconds = 0`。
 
 | 调用方 | 接口 |
 | --- | --- |
@@ -172,7 +181,7 @@ Windows 普通视频默认按画幅生成约 480p 样片。Omni 和 DWD 都可�
 
 ## 实机烟测
 
-从待验收 checkout 的 `windows\` 目录运行 `E:\ComfyBridge\.venv\Scripts\python.exe -B .\test_ensure.py NativeEnsureTests -v`，会用临时目录和空闲端口测试冷启动、两个独立调用方并发和退出后复用。这个测试只用 CPU。
+从待验收 checkout 的 `windows\` 目录运行 `E:\ComfyBridge\.venv\Scripts\python.exe -B .\test_ensure.py NativeEnsureTests -v`，会用临时目录和空闲端口测试冷启动、两个独立调用方并发、退出后复用、空闲停止与再次启动。这个测试只用 CPU。
 
 验证真实后端时，先在 Windows 上读取 `(Invoke-RestMethod 'http://127.0.0.1:8188/prompt').exec_info.queue_remaining`。队列为空且宿主可用时执行下面的文生图命令。隔离 Bridge 要显式传入 `--url` 指向候选 Bridge 的回环地址，并把 `--output-dir` 指向本次验收目录。前后比较 `Get-Process -Id (Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 8188 -State Listen).OwningProcess | Select-Object Id,StartTime`，可确认复用同一实例。真实冷启动留到后端原本已停、GPU 空闲且允许生成时执行同一命令，再核对 `startup.json` 的 `listener_instance` 和取回的 PNG。
 

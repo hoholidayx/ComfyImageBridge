@@ -1,5 +1,9 @@
 # 从 Bridge CPU 配音迁移到 Pi 直连语音服务
 
+## 2026-12-27 · 空闲一小时退出
+
+[pi-tts-generation 0.1.2](https://github.com/hoholidayx/pi-tts-generation/tree/929dc85546a19d4c95a492c734a0df1616f486b5) 的 Studio 服务由进程自身计时，最后一个合成响应结束后连续空闲 3600 秒即核验归属并退出，释放 Breeze 内存。Pi 即将提交的预检用 `X-Pi-Speech-Submit: 1` 续期，普通巡检不续期。合成未完成时不退出，缓存命中仍完全在本机处理。下次未命中由现有 `ensureStarted` 路径启动。在运行目录的 `idle-seconds` 中填非负整数秒，`0` 表示常驻，启动时 `TTS_IDLE_SECONDS` 优先。Windows 的 ComfyUI 单独计时，继续关闭 Windows TTS。
+
 ## 2026-12-27 · Studio 按需启动已上线
 
 [pi-tts-generation 0.1.1](https://github.com/hoholidayx/pi-tts-generation/tree/966c06b3d900bf31206bd23cbdda7eca501bde25) 已在 Mini 全局安装，Novia 的 Studio 后端启用 `ensureStarted`。下方早期方案与验收记录按各自日期阅读。Windows Bridge 继续关闭 TTS，本次未部署 Bridge。

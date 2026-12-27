@@ -19,6 +19,8 @@ windows_python = "E:/ComfyUI/runtime/python-rocm102/python.exe"
 # For a direct launch, set windows_args to the complete, verified 1 GiB command's
 # arguments, starting with its Python switches and main.py. Keep its GPU and output options.
 # startup_timeout_seconds = 180
+# Only stop a verified Bridge-launched ComfyUI. Set 0 to keep it running.
+idle_stop_seconds = 3600
 
 [environment_monitor]
 auto_start = true
