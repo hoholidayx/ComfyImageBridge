@@ -1,5 +1,13 @@
 # 从 Bridge CPU 配音迁移到 Pi 直连语音服务
 
+## 2026-12-27 · Studio 按需启动已上线
+
+[pi-tts-generation 0.1.1](https://github.com/hoholidayx/pi-tts-generation/tree/966c06b3d900bf31206bd23cbdda7eca501bde25) 已在 Mini 全局安装，Novia 的 Studio 后端启用 `ensureStarted`。下方早期方案与验收记录按各自日期阅读。Windows Bridge 继续关闭 TTS，本次未部署 Bridge。
+
+- 段缓存未命中时先领取同一服务的执行槽，复查缓存后检查 OpenAPI 的 Speech POST 路由。仅在连接被拒绝时通过非交互 SSH 调用 Studio 现有的 `studio/service.py start`，复用文件锁和进程归属核验。Mini 再次确认健康后才交给 Speech 合成。无登录自启或后台重启策略。
+- 预检或启动失败返回 `failed` 并注明当前段尚未提交。发送后失联仍为 `uncertain`，不自动重发。只读查询与缓存命中都不启动服务。
+- 同一工作目录两个独立 Pi 进程在停服时并发请求，实测只启动一次、合成一次，两份 WAV 字节一致。停服后复用缓存，端口保持关闭。安装版使用正式配置和隔离 Pi 会话再次冷启动，6.64 秒 WAV 全流解码通过。部署和维护要求见[服务管理说明](https://github.com/hoholidayx/pi-tts-generation/blob/966c06b3d900bf31206bd23cbdda7eca501bde25/studio/README.md)。
+
 2026-12-26 · 代码审查与设计稿。基线为 ComfyImageBridge 0.30.0（检出 `22b2683`）、pi-image-generation 0.1.0（`2c2f387`）、pi-video-generation 0.1.3（`21ce56e`）。下文的 Pi 语音工具、配置和输出目录均为提案，尚未发布。
 
 ## 建议决策
