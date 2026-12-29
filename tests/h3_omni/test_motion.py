@@ -138,12 +138,23 @@ class MotionTests(unittest.TestCase):
         raw = item['sampling_frames']
         follow = request['continuation']['action'] == 'extend'
         data = read_json(scope / 'graph.json')
-        self.assertEqual('1100' in data, not follow)
+        self.assertEqual('1100' in data, 'first_frame' in request)
         self.assertEqual('2001' in data, follow)
         self.assertEqual('1101' in data, 'last_frame' in request)
-        if 'last_frame' in request:
+        link = ['1100' if 'first_frame' in request else '136', 0]
+        for anchor in sorted(request.get('keyframes', []), key=lambda x: x['frame']):
+            frame = anchor['frame']
+            node = str(4000 + frame)
+            inputs = data[node]['inputs']
+            self.assertEqual(inputs['positive'], link)
+            self.assertEqual(inputs['frame_idx'], frame - 1 + (22 if follow else 0))
+            self.assertEqual(data[inputs['image'][0]]['class_type'], 'LoadImage')
+            link = [node, 0]
+        if 'last_frame' not in request:
+            self.assertEqual(data['2000']['inputs']['conditioning'], link)
+        else:
             guide = data['1101']['inputs']
-            self.assertEqual(guide['positive'], ['136' if follow else '1100', 0])
+            self.assertEqual(guide['positive'], link)
             self.assertEqual(data['2000']['inputs']['conditioning'], ['1101', 0])
             self.assertEqual(raw + guide['frame_idx'], item['frames'] - 1 + (22 if follow else 0))
             self.assertEqual(payload['reference_count'], len(request.get('reference_images') or [None]))
@@ -202,6 +213,11 @@ class MotionTests(unittest.TestCase):
                 self.assertGreater(frames, 0)
         for extra in (
             {'last_frame': 'broken'},
+            {'keyframes': 'bad'},
+            {'keyframes': [{'image': self.start['first_frame'], 'frame': n} for n in [4, 4]]},
+            {'keyframes': [{'frame': 2, 'image': 'broken'}]},
+            {'keyframes': [{'frame': 124, 'image': self.start['first_frame']}], 'last_frame': self.start['first_frame']},
+            *({'keyframes': [{'frame': n, 'image': self.start['first_frame']}]} for n in (True, 1, 0, 125, 2.5)),
             {'generate_audio': True},
             {'continuation': {'action': 'extend'}},
             {'continuation': {'action': 'start', 'last_clip': True}},
@@ -211,6 +227,26 @@ class MotionTests(unittest.TestCase):
             with self.assertRaises(JobError):
                 self.submit(self.start | extra)
         self.assertIsNone(self.jobs.pending())
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'requires FFmpeg')
+    def test_reference_start_keyframes_and_trim(self):
+        start = self.start.copy()
+        image = start.pop('first_frame')
+        with self.assertRaises(JobError):
+            self.submit(start)
+        a = self.generate(start | dict(reference_images=[image]))
+        keys = [dict(frame=f, image=image) for f in [45, 20]]
+        req = self.extend(a) | dict(keyframes=keys, duration=3, last_frame=image)
+        b = self.generate(req, 'anchors')
+        self.assertEqual(self.submit(req | dict(keyframes=keys[::-1]), 'anchors')['task_id'], b['task_id'])
+        with self.assertRaises(JobError) as conflict:
+            self.submit(req | dict(keyframes=keys[:1]), 'anchors')
+        self.assertEqual(conflict.exception.code, 'request_conflict')
+        with self.assertRaisesRegex(JobError, '1..68'):
+            self.submit(req | dict(keyframes=[dict(frame=69, image=image)]))
+        self.generate(self.extend(b, True) | dict(keyframes=keys))
+        for extra in (dict(last_frame=image), dict(keyframes=keys)):
+            self.generate(start | extra)
 
     @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'requires FFmpeg')
     def test_chain_replay_branch_restart_and_concat(self):
@@ -374,7 +410,7 @@ class MotionTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'requires FFmpeg')
     def test_http_mcp_shared_ids(self):
-        guided = self.start | {'last_frame': self.start['first_frame']}
+        guided = self.start | {'last_frame': self.start['first_frame'], 'keyframes': [dict(frame=44, image=self.start['first_frame'])]}
         a = self.generate(guided, 'origin')
         with self.assertRaises(JobError) as conflict:
             self.submit(self.start, 'origin')
@@ -392,6 +428,7 @@ class MotionTests(unittest.TestCase):
                 ):
                     spec = (await http.get('/api/v1/video/capabilities')).json()
                     self.assertEqual(spec['models']['minimax-h3-omni']['continuation']['workflow'], WORKFLOW)
+                    self.assertIn('keyframes', spec['models']['minimax-h3-omni']['continuation'])
                     self.assertIn('last_frame', spec['models']['minimax-h3-omni']['continuation'])
                     replay = await client.call_tool(
                         'video_submit',

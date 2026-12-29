@@ -12,7 +12,7 @@
 {"workflow":"h3-omni-motion-v1","input":{"continuation":{"action":"finalize","chain_id":"<链 ID>","segment_ids":["<首段 ID>","<末段 ID>"]}}}
 ```
 
-用返回的 `task_id` 按普通任务查询和取片。单段与成片均为静音 MP4。每段的 `frames` 为实际交付帧数，`sampling_frames` 包含上下文。每段可在 `input.last_frame` 传一张 Base64 PNG 引导本段结尾，参考图仍可继承或替换。续段省略首帧。末段须标记 `continuation.last_clip=true`。收尾成功关闭整链，后续可下载但不能继续拍。
+用返回的 `task_id` 按普通任务查询和取片。单段与成片均为静音 MP4。每段的 `frames` 为实际交付帧数，`sampling_frames` 包含上下文。起拍可只给参考图或任意一张帧图。用 `input.keyframes` 传多项 `{"frame":25,"image":"<Base64 PNG>"}`，帧号从本段成片第 1 帧计，含首尾帧在内每帧只给一张。每段可在 `input.last_frame` 传一张 Base64 PNG 引导本段结尾，参考图仍可继承或替换。续段省略首帧。末段须标记 `continuation.last_clip=true`。收尾成功关闭整链，后续可下载但不能继续拍。
 
 ## 可信局域网接入
 

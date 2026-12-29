@@ -3,6 +3,7 @@
 from ....storage import is_job_id
 from ...video.images import decode_pictures, max_source_bytes
 from ...video.timing import delivery_frames, render_frames, frame_start
+from ..compiler import validate_input_path
 from ..inputs import guide_fields, guide_images, output_intent, max_references
 from ..multiref import compile_graph
 from . import CONTEXT, DROP, NAMESPACE
@@ -33,6 +34,7 @@ def normalize(data):
             'continuation',
             *guide_fields,
             'reference_images',
+            'keyframes',
             'resolution',
             'aspect_ratio',
             'duration',
@@ -46,8 +48,8 @@ def normalize(data):
     if action == 'start':
         if c.get('last_clip') is False:
             c = {k: v for k, v in c.items() if k != 'last_clip'}
-        if set(c) != {'action'} or 'first_frame' not in data:
-            raise ValueError('Start with first_frame and continuation.action=start only')
+        if set(c) != {'action'}:
+            raise ValueError('Start with continuation.action=start only')
     elif action == 'extend':
         if (
             set(c) - {'action', 'chain_id', 'parent_segment_id', 'last_clip'}
@@ -66,10 +68,29 @@ def normalize(data):
     if not isinstance(refs, list) or len(refs) > max_references:
         raise ValueError(f'Expected at most {max_references} ordered PNG references')
     photos.update((f'reference_png_{i}', item) for i, item in enumerate(refs))
-    return (
-        {'prompt': data['prompt'].strip(), 'continuation': c, **output_intent(data, True)},
-        decode_pictures(photos, max_source_bytes, max_source_bytes) if photos else {},
-    )
+    intent = {'prompt': data['prompt'].strip(), 'continuation': c, **output_intent(data, True)}
+    keys = data.get('keyframes', [])
+    if not isinstance(keys, list):
+        raise ValueError('keyframes must be an array of {frame, image}')
+    if keys:
+        delivered = lengths(intent)[1]
+        anchors = {}
+        for item in keys:
+            if not isinstance(item, dict) or set(item) != {'frame', 'image'}:
+                raise ValueError('Each keyframe requires frame and image')
+            frame = item['frame']
+            if type(frame) is not int or not 1 <= frame <= delivered:
+                raise ValueError(f'keyframes.frame must be an integer in 1..{delivered} of this delivered segment')
+            if (frame in anchors or (frame == 1 and 'first_png' in photos)
+                    or (frame == delivered and 'last_png' in photos)):
+                raise ValueError(f'Duplicate guide at frame {frame}. Supply one image per delivered frame.')
+            anchors[frame] = item['image']
+        intent['keyframes'] = sorted(anchors)
+        for frame in intent['keyframes']:
+            photos[f'keyframe_png_{frame}'] = anchors[frame]
+    if action == 'start' and not photos:
+        raise ValueError('Start with reference_images, first_frame, last_frame or keyframes')
+    return intent, decode_pictures(photos, max_source_bytes, max_source_bytes) if photos else {}
 
 
 def tail_drop(continuation):
@@ -108,6 +129,21 @@ def compile_motion(job, payload, paths):
     if 'last_png' in paths:
         # AddGuide counts backwards from the raw sample, before MotionTrim removes the tail.
         graph['1101']['inputs']['frame_idx'] = -1 - tail_drop(payload['continuation'])
+    # Insert ordered anchors before the optional tail. MotionTrim removes the held head.
+    target = graph['1101' if 'last_png' in paths else '126']['inputs']
+    link = 'positive' if 'last_png' in paths else 'conditioning'
+    offset = CONTEXT if payload['continuation']['action'] == 'extend' else 0
+    for frame in payload.get('keyframes', []):
+        path = paths[f'keyframe_png_{frame}']
+        validate_input_path(path, '.png')
+        loader, guide = str(3000 + frame), str(4000 + frame)
+        graph[loader] = {'class_type': 'LoadImage', 'inputs': {'image': path}}
+        graph[guide] = {
+            'class_type': 'MiniMaxH3AddGuide',
+            'inputs': dict(positive=target[link], image=[loader, 0], latent=['136', 1],
+                           vae=['119', 0], frame_idx=offset + frame - 1),
+        }
+        target[link] = [guide, 0]
     root = f'{NAMESPACE}/{task}'
     graph['92']['inputs']['filename_prefix'] = f'{root}/clip'
     video = graph['130']['inputs']

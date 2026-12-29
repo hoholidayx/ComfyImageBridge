@@ -75,6 +75,8 @@ Windows Bridge 的派发线程默认每 15 秒检查一次。启用按需启动�
 
 ## H3 Motion Context
 
+0.37.0 支持无首帧起拍和多张中间关键帧。沿用原 Motion 节点与配置。排空图片、视频和 ComfyUI 队列后只重启 Bridge，核对 `continuation.keyframes`、旧任务和结果。回退 0.36.0 前等待新任务结束，并将 Pi 视频插件恢复到 0.6.1。见[实测记录](../docs/h3-motion-context.md)。
+
 0.36.0 支持每段独立的 `last_frame`，包括继承或替换参考图的续段。见[尾帧验收](../docs/h3-motion-context.md#8-0360-windows-尾帧验收)。从 0.35.0 升级沿用节点、配置、原链和维护脚本。排空三队列后只重启 Bridge，确认 `continuation.last_frame` 和已有结果。回退至 0.35.0 前先等带尾帧的任务交付完毕，旧版无法提交该参数。
 
 0.35.0 支持[连续镜头](../docs/h3-motion-context.md)。新装默认关闭。启用后可在同一个 Omni 模型下逐段续写，按父段重试，选择一条路径拼成静音 MP4。普通视频不传 `continuation`。

@@ -69,7 +69,8 @@ class MotionRunner(OmniRunner):
             'timing': 'per segment, before context trim',
             'workflow': self.workflow,
             'node_check': self.verification,
-            'start': 'first_frame plus optional reference_images and last_frame',
+            'start': 'Supply reference_images, first_frame, last_frame or keyframes, alone or combined',
+            'keyframes': 'Array of {frame, image}. One-based positions in the delivered segment, one guide per frame.',
             'last_frame': 'optional on each segment; targets the last delivered frame after trim',
             'extend': 'chain_id and parent_segment_id, inherit size, optionally replace references or add last_frame; omit first_frame',
             'finalize': 'video_finalize with the full ordered path ending in last_clip=true',
@@ -132,7 +133,8 @@ class MotionRunner(OmniRunner):
                     for i, ref in enumerate(files.references(base, parent)):
                         inputs[f'reference_png_{i}'] = ref.read_bytes()
             elif 'reference_png_0' not in inputs:
-                inputs['reference_png_0'] = inputs['first_png']
+                # With no explicit references, reuse the first available guide as Picture 1.
+                inputs['reference_png_0'] = next(iter(inputs.values()))
         except WorkflowRejected:
             raise
         except (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError) as exc:
@@ -154,6 +156,8 @@ class MotionRunner(OmniRunner):
             duration=delivered / fps,
             generate_audio=False,
         )
+        if 'keyframes' in payload:
+            prep['keyframes'] = payload['keyframes']
         if c['action'] == 'extend' and prep['render_resolution'] != parent['preparation']['render_resolution']:
             raise WorkflowRejected('parent_incompatible', 'Internal render sizes differ')
         return {**payload, 'preparation': prep, 'resolution': prepared['resolution']}, inputs

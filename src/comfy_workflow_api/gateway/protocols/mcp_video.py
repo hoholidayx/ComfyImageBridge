@@ -27,9 +27,16 @@ class FinalizeArguments(_Arguments):
     segment_ids: list[str] = Field(min_length=2, description='Full ordered path from the first segment through last_clip.')
 
 
+class Keyframe(_Arguments):
+    frame: int = Field(strict=True, ge=1, description='Frame in the delivered segment, starting at 1.')
+    image: str = Field(min_length=1, description='Raw base64 PNG.')
+
+
 class SubmitArguments(_Arguments):
+    keyframes: list[Keyframe] | None = Field(default=None, description=(
+        'Omni Motion only. Anchor images at distinct delivered frames of this segment. Do not repeat a first or last guide.'))
     continuation: Continuation | None = Field(default=None, description=(
-        'Omni silent sequence only. Start with first_frame. Extend with chain_id and parent_segment_id, omit first_frame. '
+        'Omni silent sequence only. Start with references or any frame guide. Extend with chain_id and parent_segment_id, omit first_frame. '
         'Optional last_frame targets this segment’s last delivered frame. Omit for ordinary video.'))
     request_id: str = Field(pattern=f'^{request_key_pattern.pattern}$',
                             description='Unique key per clip across this Bridge. Prefer a UUID. Reuse only with identical inputs. Save the returned task_id separately.')
@@ -88,7 +95,7 @@ def submission_schema(capabilities):
 
     motion = omni.get('continuation', {}).get('enabled')
     if not motion:
-        del fields['continuation']
+        del fields['continuation'], fields['keyframes']
         schema.pop('$defs', None)
     else:
         fields['duration']['description'] = 'Seconds per request, up to 10. Ordinary clips round up. Motion clips report trimmed duration.'
@@ -132,6 +139,10 @@ def submission_payload(request, capabilities):
     def reject(field, message, code='invalid_request'):
         raise JobError(400, code, message, details={'field': field, 'model': model, 'submitted': False})
 
+    if payload.get('keyframes') == []:
+        del payload['keyframes']
+    if 'keyframes' in payload and 'continuation' not in payload:
+        reject('keyframes', 'Use keyframes only with Omni continuation.')
     if 'continuation' in payload:
         if model != OMNI_MODEL or not spec.get('continuation', {}).get('enabled'):
             reject('continuation', 'Motion requires an enabled Omni continuation workflow.', 'input_mode_unavailable')

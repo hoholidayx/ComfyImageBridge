@@ -15,7 +15,7 @@ guide_slots = ('first_png', 'last_png')
 def conditioning_pixels(sizes, render):
     area = prod(render)
     references = [size for slot, size in sizes.items() if slot.startswith('reference_png_')]
-    guides = [sizes[slot] for slot in guide_slots if slot in sizes]
+    guides = [size for slot, size in sizes.items() if slot in guide_slots or slot.startswith('keyframe_png_')]
     if not references:
         # The frame-guide workflow separately encodes its first available guide as Picture 1.
         references = guides[:1]

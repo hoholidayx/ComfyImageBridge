@@ -20,7 +20,7 @@ guide_fields = {'first_frame': 'first_png', 'last_frame': 'last_png'}
 def validate_omni_pngs(inputs, pixel_budget):
     """Count request slots before fully decoding any of their PNGs."""
     pictures = [data for role, data in inputs.items()
-                if role in ('first_png', 'last_png') or role.startswith('reference_png_')]
+                if role in ('first_png', 'last_png') or role.startswith(('reference_png_', 'keyframe_png_'))]
     if pixel_budget is not None:
         pixels = sum(width * height for width, height in map(png_size, pictures))
         if pixels > pixel_budget:
