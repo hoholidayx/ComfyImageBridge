@@ -114,7 +114,7 @@ stdio 输入每行是一条 UTF-8 JSON-RPC 消息，最大 48 MiB。超限会关
 - `pose_control` 是布尔开关，默认 `false`。传 `"pose_control": true` 表示调用方显式请求 PoseStudio V3。Bridge 不识别或校验哪张图是深度图，也不会根据图片张数开启开关。当前仅在 ChatR Omni v0.2 收到恰好两张参考图时生效，`fast` 和 `quality` 均可用。其他 ChatR 和原版 UNI 请求会忽略 `true`。H3 Image 明确拒绝 `true`，返回 `invalid_request` 和 `details.field=pose_control`，同 ID 重放也适用。用同一任务 ID 重试须保留原开关值，沿用受理时的后端。缺少节点或权重时，任务返回 `pose_control_unavailable`。[调用示例](#用姿态参考深度图编辑)
 - `seed` 和 `seed_used` 使用无符号 64 位整数的十进制字符串。H3 文生图和编辑都采用显式 seed，省略时在受理新任务时随机一次，重试或重连沿用已保存值。Qwen 文生图保留显式 seed，省略时默认 `0`。每个新 UNI 编辑由公共运行时强制选择随机 seed；合法显式 seed 仍会校验，但不会用于执行。MCP 继续通过 SHA-256 来源索引排除参考图的已知生成 seed。原请求 ID 的重放、状态和结果查询不会重抽 seed，`seed_used` 始终是实际执行值。
 
-任务状态为 `pending`、`submitting`、`queued`、`running`、`completed`、`failed`、`submission_uncertain` 或 `expired`。`completed` 时取图。提交应答丢失或已提交任务的后端状态无法查证时，进入 `submission_uncertain`，框架使用原任务 ID 续查。服务在 `wait_timeout` 窗口内自动查证，超时后保留待诊断状态并释放队列名额，框架可停止轮询。已结束任务按 `retention.max_tasks` 保留，过期任务的请求 ID 仍用于防止重提。
+任务状态为 `pending`、`submitting`、`queued`、`running`、`completed`、`failed`、`submission_uncertain` 或 `expired`。`completed` 时取图。提交应答丢失或已提交任务的后端状态无法查证时，进入 `submission_uncertain`，框架使用原任务 ID 续查。服务在 `wait_timeout` 窗口内自动查证，超时后保留待诊断状态并释放队列名额，框架可停止轮询。已启用[七天清理](media-retention.md)的 Windows 实例从任务完成时起保留图片、视频 7 天。长期使用请另存。其他实例的图片保留数量由 `retention.max_tasks` 控制。过期任务的请求 ID 仍用于防止重提。
 
 工具业务错误携带 `error_code`。`worker_unavailable` 时检查 Bridge worker，`backend_unavailable` 时单独检查 ComfyUI 的渲染就绪。`h3_image_unavailable` 时从 worker 日志查出失败的加载器或输入项，再核对模型文件、文本编码器的 `minimax` 类型及参考图槽位。`queue_full` 可稍后沿用原请求 ID 重试。遇到 `invalid_request` 或 `request_conflict` 时核对参数及原请求，取图时按 `task_not_found`、`result_not_ready` 或 `result_expired` 处理。
 

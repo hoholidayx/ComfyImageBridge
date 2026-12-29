@@ -4,6 +4,8 @@
 
 正式服务读取独立 `config/windows.toml`。安装、启动和后端路径见 [Windows 部署](../windows/README.md)。模型映射见[模型和档位](#uni-模型和档位)。
 
+使用[七天保留策略](media-retention.md)的 Windows 实例由系统任务回收结果。0.34.1 中关闭内置维护后图片队列仍会按数量淘汰，部署时须同步调整 `retention.max_tasks`。下表的 100 条为未接入该策略时的默认值。
+
 Windows 的 [H3 Image 九图配置](../windows/h3-image.toml)单独启用 `minimax-h3-image`，允许最多 9 张参考图，单条编码路径上限 4,194,304，画布与全部编码合计上限 21,692,416 像素。通用配置仍默认关闭，未设置上限时沿用下表的双图预算。按[部署说明](../windows/README.md#minimax-h3-image-九图配置)合并并验收，保留原 `qwen_image` 设置。
 
 ## Ubuntu

@@ -46,7 +46,7 @@ chatr_backend = "90k"
 scoped_edit_miopen = false
 
 [retention]
-# Existing host owns output cleanup. Bridge's result DB is bounded by max_tasks.
+# Count limit for hosts without the scheduled seven-day sweep. See docs/media-retention.md.
 auto_cleanup = false
 max_tasks = 100
 

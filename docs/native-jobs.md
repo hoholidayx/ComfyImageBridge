@@ -1,5 +1,7 @@
 # ComfyBridge 原生任务接口
 
+启用[七天清理](media-retention.md)的 Windows 实例从任务完成时起保留视频 7 天。需要长期使用时请另存成片。过期后状态为 `expired`，错误码为 `result_expired`，用原幂等键重试不会重新生成。新版直接取片也返回 HTTP 409 和 `result_expired`。0.34.1 的旧取片入口会返回 `result_not_ready`，遇到此响应请先查询原任务状态，已过期时停止等待。
+
 原生服务和 `/mcp` 共用 Bridge 监听端口。H3 Omni 和 H3 DWD 共用原生任务队列、GPU 派发和结果验证。调用前核对目标实例的工作流开关和已放行尺寸。Qwen UNI 生图见 [MCP 接入](mcp.md)。
 
 ## 可信局域网接入

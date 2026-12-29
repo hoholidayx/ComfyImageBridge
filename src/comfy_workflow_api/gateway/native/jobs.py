@@ -173,6 +173,8 @@ class Jobs:
     def result_info(self, task_id):
         with self.store.transaction() as db:
             row = self._task(db, task_id)
+            if row['state'] == 'expired':
+                raise JobError(409, 'result_expired', 'Video result has expired')
             if row['state'] != 'completed':
                 raise JobError(409, 'result_not_ready', 'The task result is not ready')
             runner = self.runners.get(row['workflow'])

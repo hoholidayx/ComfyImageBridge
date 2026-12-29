@@ -428,6 +428,15 @@ class DwdTests(unittest.TestCase):
                     async with mcp() as client:
                         missing = await client.call_tool('video_result', {'task_id': task})
                         self.assertEqual(missing.structured_content['error_code'], 'result_unavailable')
+                        with native.store.transaction() as db:
+                            db.execute("UPDATE jobs SET state='expired',error_code='result_expired',"
+                                       "result=NULL WHERE task_id=?", (task,))
+                        self.assertEqual((await http.get(download)).json()['error']['code'], 'result_expired')
+                        expired = await client.call_tool('video_result', {'task_id': task})
+                        self.assertEqual(expired.structured_content['error_code'], 'result_expired')
+                        replay = await client.call_tool('video_submit', dwd_args)
+                        self.assertEqual(replay.structured_content['state'], 'expired')
+                        self.assertEqual(replay.structured_content['task_id'], task)
 
         asyncio.run(check())
 
