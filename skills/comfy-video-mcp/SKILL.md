@@ -22,6 +22,14 @@ Windows 默认生成 32 kHz 立体声。只需图片即可生成声音。普通�
 
 Windows 普通视频默认按画幅生成约 480p 样片。Omni 和 DWD 都可自定义宽高，成片每帧最多 921,600 像素，例如 720×1280、960×960 或 1536×600。预设只作建议。只指定画幅传 `aspect_ratio`，否则依次按首帧、尾帧、第一张独立参考图推断。显式 `resolution` 优先。Bridge 保留原图、槽位和顺序。单张超过 921,600 像素、预计超过 600 秒或缺少耗时实测时只提示，继续受理。转述 `source_over_pixels`、`source_below_hd`、`estimated_over_budget` 或 `timing_unverified`，已受理任务沿用原任务号。
 
+## 逐段续写同一镜头
+
+只在用户要连续镜头且 Omni 的 `continuation.enabled` 为真时使用。连续镜头只交付静音 MP4。普通视频省略 `continuation`。
+
+1. 用 `video_submit` 传新 `request_id`、提示词、`first_frame` 和 `continuation: {"action":"start"}`。保存 `chain_id`、`segment_id`、`task_id`。
+2. 用 `video_status` 和 `video_result` 取片审看。续写时换新请求号和提示词，传 `continuation: {"action":"extend","chain_id":"…","parent_segment_id":"…"}`。不再传首尾帧。画幅与参考图默认继承。要换候选就从同一父段另开新请求。断线重查原任务。
+3. 拍末段时在 `continuation` 里加 `last_clip: true`。确认选段后用 `video_finalize` 传新 `request_id`、`chain_id` 和从首段到末段的有序 `segment_ids`。成功后整链不能续写。用返回的任务号取成片，按实际帧数和时长汇报。
+
 ## 提交示例
 
 宿主为每条新片生成并保存全实例唯一的 `request_id`，建议使用 UUID，用纯 Base64 PNG 替换占位内容。省略未使用的可选字段。以下三例各调用一次 `video_submit`。

@@ -1,5 +1,6 @@
 """Asynchronous task routes. Rendering stays in the shared worker."""
 import asyncio
+from contextlib import nullcontext
 import json
 import re
 
@@ -10,6 +11,12 @@ from ...storage import is_job_id
 from ..native.jobs import JobError, request_key_pattern
 
 max_body = 48 * 1024**2
+
+
+class Download(FileResponse):
+    async def __call__(self, scope, receive, send):
+        with self.pin:
+            await super().__call__(scope, receive, send)
 
 
 def routes(jobs, worker_ready):
@@ -65,9 +72,12 @@ def routes(jobs, worker_ready):
                 data = await asyncio.to_thread(jobs.list, int(limit), int(cursor), key)
             elif request.url.path.endswith('/result'):
                 path, result = await asyncio.to_thread(jobs.result, task_id)
-                return FileResponse(path, media_type='video/mp4', headers={
+                response = Download(path, media_type='video/mp4', headers={
                     'Cache-Control': 'no-store', 'X-Content-SHA256': result['sha256'],
                 })
+                response.pin = (await asyncio.to_thread(jobs.download_pin, task_id)
+                                if 'chain_id' in result else nullcontext())
+                return response
             elif request.method == 'POST':
                 data = await asyncio.to_thread(jobs.cancel, task_id)
             else:

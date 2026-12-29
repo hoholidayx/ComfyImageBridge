@@ -72,6 +72,14 @@ class ImageStatus(JobStatus):
 
 
 class VideoStatus(JobStatus):
+    chain_id: str | None = None
+    segment_id: str | None = None
+    segment_ids: list[str] | None = None
+    parent_segment_id: str | None = None
+    last_clip: bool | None = None
+    sampling_frames: int | None = None
+    chain_state: str | None = None
+    continuation_expires_at: float | None = None
     workflow: str
     version: str
     created: float

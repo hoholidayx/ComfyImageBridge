@@ -1,5 +1,11 @@
 # 变更记录
 
+## 0.35.0 · H3 Omni 连续镜头（2026-12-29）
+
+- Windows 可显式启用 [Motion Context](docs/h3-motion-context.md)。在 `video_submit` 用 `continuation` 逐段拍摄和重试，用 `video_finalize` 无重编码拼接选定路径。连续镜头为静音 MP4，普通 Omni 和 DWD 保留原有音轨与时长规则。
+- 独立持久化每个候选的 AV latent、身份参考和单片。升级 Windows 维护脚本后，按链保护依赖，成功收尾或空闲到期才回收续写文件。片段和成片分别保留至少 7 天。
+- 包含 0.34.1 以后已合入的取片过期处理。HTTP 和 MCP 在结果过期时均返回 `result_expired`。
+
 ## 0.34.0 · MiniMax H3 Image（2026-12-29）
 
 - 显式选择 `minimax-h3-image` 时，MCP 公布当前实例的张数和编码预算。SDK、批量提交及 MCP 在提交前拒绝 H3 的 `pose_control: true`。ChatR 默认路由不变。

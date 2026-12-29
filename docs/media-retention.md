@@ -1,6 +1,6 @@
 # 媒体留存与日志轮转
 
-2026-12-29 · 适用于 Windows Bridge 0.34.1、Mac mini 上的 Pi 图片 0.4.2、视频 0.5.1、语音 0.4.2。Mac mini 和 Windows 各运行一项本机维护任务，Mac Studio 单独运行同一脚本的语音日志轮转模式。需要长期保留的原件由消费端在到期前另存到自有目录。
+2026-12-29 · 适用于 Windows Bridge 0.35.0、Mac mini 上的 Pi 图片 0.4.2、视频 0.5.1、语音 0.4.2。Mac mini 和 Windows 各运行一项本机维护任务，Mac Studio 单独运行同一脚本的语音日志轮转模式。需要长期保留的原件由消费端在到期前另存到自有目录。
 
 ## 审查结论
 
@@ -19,6 +19,8 @@
 | TTS 分段缓存 | 全库无未释放计划、无执行者，且所有任务都已结束 | 取得 SQLite 写锁后复查，再清空可再生成的缓存。仍有试听、恢复或执行依赖时整批保留 |
 
 服务端与 Pi 分别计时，下载和查询不续期。Bridge 到期先提交 expired、result_expired 并清空结果字段，再回收文件。中途退出后可再次巡检。保留任务号和幂等记录。Pi 保留任务历史，旧回执仍可能显示原路径，到期后无法从该路径取回原件。
+
+**H3 Motion Context 从 0.35.0 起可用。** 维护脚本对 `h3-omni-motion-v1` 使用[独立的按链回收规则](h3-motion-context.md#motion-专用回收机制首版必做)。终态执行副本下轮回收，链内 latent 和身份参考保留至成功收尾或整链空闲过期（默认 7 天）。排队、恢复、待核实、拼接及在途取片受保护。每个 MP4 需同时满足解除链依赖和完成后满 7 天。原下载期不会因收尾而重置。启用前先更新 Windows 维护脚本并预览，复用现有周期。只处理账本登记的专用目录，不清理 Motion 实验文件。
 
 - 仅按账本中的任务 ID、后端 ID、输出路径及预期文件名清理。跳过活动、待交付、待核实、待恢复任务和带 `.result-pinned` 的服务端目录。失败或取消只回收符合终态条件的副本。
 - Mac 只处理配置中 Bot 的 `scratch/image`、`scratch/video`、`scratch/tts` 及两类已登记的历史交付路径。用户另存件、未知文件、符号链接、目录联接和多硬链接媒体不清理。Windows 不递归清空 ComfyUI 公共目录。
@@ -61,7 +63,7 @@ Copy-Item scripts\media_retention.py, windows\media-retention.ps1 -Destination $
 & "$tools\media-retention.ps1" status
 ```
 
-任务名为 `ComfyBridge-MediaRetention`。摘要覆盖写入 `E:\ComfyBridge\logs\media-retention.json`。确认首轮成功后，启用七天策略的 0.34.1 主机应在独立配置的 `[retention]` 中保持 `auto_cleanup = false`，将 `max_tasks` 提高到 `2147483647`。现有代码要求此值为正整数，该值仅用于避免 100 条提前淘汰，时间判断全部由定时任务执行。修改运行配置需在获准且队列空闲后只重启 Bridge，检查健康与结果查询。不可单独调高数量后停用定时清理。
+任务名为 `ComfyBridge-MediaRetention`。摘要覆盖写入 `E:\ComfyBridge\logs\media-retention.json`。确认首轮成功后，启用七天策略的 Windows 主机应在独立配置的 `[retention]` 中保持 `auto_cleanup = false`，将 `max_tasks` 提高到 `2147483647`。现有代码要求此值为正整数，该值仅用于避免 100 条提前淘汰，时间判断全部由定时任务执行。修改运行配置需在获准且队列空闲后只重启 Bridge，检查健康与结果查询。不可单独调高数量后停用定时清理。
 
 各平台管理器均提供 install、status、run、stop、start 和 restart。run 异步触发，稍后查看 status，确认最近退出码为 0、摘要时间 at 更新、before 为 null、errors 为空。若长时间没有更新，检查主机是否休眠、Mac 用户是否登录、Python 路径和任务状态。cache_busy 表示有任务依赖，缺失结果或持续报错需按账本排查，不自动重发。
 

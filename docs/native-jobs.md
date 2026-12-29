@@ -4,6 +4,16 @@
 
 原生服务和 `/mcp` 共用 Bridge 监听端口。H3 Omni 和 H3 DWD 共用原生任务队列、GPU 派发和结果验证。调用前核对目标实例的工作流开关和已放行尺寸。Qwen UNI 生图见 [MCP 接入](mcp.md)。
 
+## H3 Motion Context
+
+仅在 `GET /api/v1/video/capabilities` 的 `models["minimax-h3-omni"].continuation.enabled` 为真时使用。向 `POST /api/v1/jobs` 提交 `workflow: "h3-omni-motion-v1"`，`input` 使用[首段和续段示例](h3-motion-context.md#发现与提交)去掉 `request_id`、`model` 后的字段。幂等键放在 `Idempotency-Key`，与 MCP 共用。收尾也走同一地址和工作流，替换示意 ID 后传下列请求。
+
+```json
+{"workflow":"h3-omni-motion-v1","input":{"continuation":{"action":"finalize","chain_id":"<链 ID>","segment_ids":["<首段 ID>","<末段 ID>"]}}}
+```
+
+用返回的 `task_id` 按普通任务查询和取片。单段与成片均为静音 MP4。每段的 `frames` 为实际交付帧数，`sampling_frames` 包含上下文。末段须标记 `last_clip=true`。收尾成功关闭整链，后续可下载但不能继续拍。
+
 ## 可信局域网接入
 
 能访问 Bridge 的客户端都可直接查询能力、提交任务、列出视频历史、下载已完成的 MP4，也可以取消等待派发的任务。旧 `Authorization` 头会被忽略。图片用 `image_result` 取 PNG，视频用 `GET /api/v1/jobs/{task_id}/result` 取 MP4。

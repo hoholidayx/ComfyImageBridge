@@ -32,6 +32,13 @@ av_references_enabled = false
 ffprobe_path = "E:/Apps/FFmepg/bin/ffprobe.exe"
 # 默认约 480p。按 Windows 部署文档登记本机耗时样本 [[omni.image_resource_limits]]。
 
+# 可选的静音连续镜头。先核对节点、FFmpeg、实测资源表与独立安装的维护脚本。
+# [omni.motion]
+# enabled = false
+# output_dir = "E:/ComfyUI/output"
+# models_dir = "E:/ComfyUI/models"
+# idle_seconds = 604800
+
 [h3_dwd]
 enabled = false
 # 按目标机实测填写 [[h3_dwd.resource_limits]] 的内部网格 resolution、seconds 和实际 frames（默认 124），用于估时，不限制成片尺寸。

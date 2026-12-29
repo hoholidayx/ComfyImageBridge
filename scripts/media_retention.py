@@ -88,6 +88,8 @@ class Sweep:
         if self.apply:
             path.unlink()
         self.count[kind] += 1
+        if kind.startswith('motion_'):
+            self.count[kind + '_bytes'] += info.st_size
         self.count['bytes'] += info.st_size
 
     def files(self, folder, pattern, kind):
@@ -268,6 +270,108 @@ class Sweep:
                 self.attempt('video' if video else 'image', self.bridge_job, db, row, video)
             if self.apply and db.execute('PRAGMA auto_vacuum').fetchone()[0] == 2:
                 db.execute('PRAGMA incremental_vacuum(512)').fetchall()
+
+            if video and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='motion_chains'").fetchone():
+                # Older sweepers skip the distinct Motion workflow ID. Old stock cutoffs never close an open chain.
+                remaining = entries([self.data / 'motion-chains'])
+                staged = entries([self.inputs / 'comfy-bridge-motion', self.outputs / 'video/comfy-bridge-motion'])
+                query = """SELECT chain_id FROM motion_chains WHERE state='open'
+                    OR chain_id IN (SELECT value FROM json_each(?))
+                    OR chain_id IN (SELECT chain_id FROM motion_members WHERE task_id IN
+                        (SELECT value FROM json_each(?) UNION SELECT value FROM json_each(?)))"""
+                for row in db.execute(query, (json.dumps(sorted(remaining)), json.dumps(sorted(staged)), outstanding)).fetchall():
+                    self.attempt('motion', self.motion_chain, db, row['chain_id'])
+
+    def motion_chain(self, db, chain):
+        if not valid_id(chain):
+            raise ValueError('invalid motion chain')
+        root = self.data / 'motion-chains' / chain
+        if not safe(root):
+            raise ValueError('linked motion chain')
+        # The writer transaction races neither admission/bind nor creation of a download pin.
+        with db:
+            db.execute('BEGIN IMMEDIATE' if self.apply else 'BEGIN')
+            record = db.execute('SELECT * FROM motion_chains WHERE chain_id=?', (chain,)).fetchone()
+            rows = db.execute("""SELECT m.task_id,m.action,j.workflow,j.state,o.ended FROM motion_members m
+                LEFT JOIN jobs j USING(task_id) LEFT JOIN task_observations o USING(task_id)
+                WHERE chain_id=?""", (chain,)).fetchall()
+            if (not rows or chain in self.protect or any(r['task_id'] in self.protect for r in rows)
+                    or record['state'] not in ('open','closed','expired')):
+                return
+            busy = any(row['state'] not in ('completed','failed','cancelled','expired') for row in rows)
+            release = not busy and (record['state'] != 'open' or
+                                    record['activity'] + record['idle_seconds'] <= self.now)
+            plans = []
+            for row in rows:
+                task = row['task_id']
+                if not valid_id(task) or row['workflow'] != 'h3-omni-motion-v1':
+                    raise ValueError('motion task mismatch')
+                final = row['action'] == 'finalize'
+                base = root / ('finals' if final else 'segments') / task
+                scope = self.data / 'omni-runs' / task
+                if not safe(base) or not safe(scope):
+                    raise ValueError('linked motion directory')
+                if ((scope / '.result-pinned').exists() or (base / '.result-pinned').exists()
+                        or any(base.glob('.download-*'))):
+                    self.count['motion_pinned'] += 1
+                    return
+                state = row['state']
+                if state not in ('completed','failed','cancelled','expired'):
+                    continue
+                receipt = scope / 'receipt.json'
+                if receipt.exists() and (not safe(receipt) or json.loads(receipt.read_bytes())['task_id'] != task):
+                    raise ValueError('mismatched motion receipt')
+                manifest = base / 'manifest.json'
+                if manifest.exists():
+                    if not safe(manifest):
+                        raise ValueError('linked motion manifest')
+                    doc = json.loads(manifest.read_bytes())
+                    if doc['chain_id'] != chain or doc['task_id'] != task or doc['workflow'] != row['workflow']:
+                        raise ValueError('mismatched motion manifest')
+                elif state == 'completed':
+                    raise ValueError('missing motion manifest')
+                if state == 'completed':
+                    clip = base / ('result.mp4' if final else 'clip.mp4')
+                    if not safe(clip) or clip.stat().st_size != doc['result']['bytes']:
+                        raise ValueError('missing motion video')
+                    if not final and not release and not (base / 'av.safetensors').is_file():
+                        raise ValueError('missing active motion latent')
+                expired = state in ('failed','cancelled','expired')
+                if release and state == 'completed' and row['ended'] and row['ended'] <= self.expiry:
+                    expired = True
+                plans.append((task, final, base, scope, expired, state))
+            if release and record['state'] == 'open':
+                self.count['motion_expired_chains'] += 1
+                if self.apply:
+                    db.execute("UPDATE motion_chains SET state='expired' WHERE chain_id=?", (chain,))
+            if not release:
+                self.count['motion_protected_chains'] += 1
+            for task, _, _, _, expired, state in plans:
+                if expired and state == 'completed':
+                    self.count['motion_expired_results'] += 1
+                    if self.apply:
+                        db.execute("""UPDATE jobs SET state='expired',error_code='result_expired',result=NULL
+                                      WHERE task_id=? AND state='completed'""", (task,))
+
+        # Committed states + fixed filenames form the retry list after interruption.
+        for task, final, base, scope, expired, state in plans:
+            if not final:
+                out = self.outputs / 'video/comfy-bridge-motion' / task
+                self.files(self.inputs / 'comfy-bridge-motion' / task, r'[0-9a-f]{64}\.png', 'motion_staging')
+                for folder in ('parent','latent'):
+                    self.files(out / folder, r'clip_00001\.safetensors(?:\.tmp|\.part)?', 'motion_staging')
+                self.files(out, r'clip_[\w-]+\.mp4', 'motion_staging')
+                self.files(scope, r'[0-9a-f]{64}\.png|graph\.json|result\.mp4|receipt\.json|worker\.lock|resources\.json',
+                           'motion_staging')
+                if release or state in ('failed','cancelled'):
+                    self.files(base, r'av\.safetensors(?:\.part)?|ref-\d+\.png(?:\.part)?', 'motion_latent')
+            if expired:
+                self.files(base, r'(?:result|clip|joining)\.mp4(?:\.part)?|concat\.txt|manifest\.json',
+                           'motion_final' if final else 'motion_segment')
+        if self.apply and release:
+            for folder in (root / 'segments', root / 'finals', root):
+                if safe(folder) and folder.is_dir() and not any(folder.iterdir()):
+                    folder.rmdir()
 
     def bridge_job(self, db, row, video):
         task, state = row['task_id'], row['state']

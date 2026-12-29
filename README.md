@@ -33,6 +33,7 @@ H3 Image 支持文生图和有序多图编辑，适合快速生成 2K 大图，�
 ## 开发
 
 - [MiniMax H3 Image 独立接入与 Windows 九图验收](docs/h3-image-integration.md)
+- [H3 Omni Motion Context 连续镜头与分支选片（Windows 可选）](docs/h3-motion-context.md)
 - [Agent 直连 ComfyBridge 与 Pi 视频插件重构方案（设计稿）](docs/agent-media-refactor.md)
 - [二级目录与离线验证](docs/development.md)
 - [协议、工作流和主机运维的依赖关系](docs/architecture.md)

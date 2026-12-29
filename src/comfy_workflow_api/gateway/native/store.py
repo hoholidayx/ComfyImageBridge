@@ -100,11 +100,12 @@ class NativeJobStore:
         with self.transaction() as db:
             return db.execute("SELECT max(created) FROM jobs WHERE state='queued'").fetchone()[0]
 
-    def observing(self):
+    def observing(self, skip_local=False):
         with self.transaction() as db:
             return db.execute(
                 "SELECT * FROM jobs WHERE state IN ('dispatching','submitted','running','collecting','unknown') "
-                "AND next_check<=? ORDER BY next_check, created, task_id LIMIT 1", (time.time(),)).fetchone()
+                "AND next_check<=? AND (?=0 OR json_extract(payload,'$.continuation.action') IS NOT 'finalize') "
+                "ORDER BY next_check, created, task_id LIMIT 1", (time.time(), int(skip_local))).fetchone()
 
     def claim(self, task_id):
         with self.transaction(immediate=True) as db:

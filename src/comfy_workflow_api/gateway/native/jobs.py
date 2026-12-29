@@ -1,15 +1,18 @@
 """Admission, dispatch and recovery for registered native workflow runners."""
 from contextlib import nullcontext
 from hashlib import file_digest, sha256
+import errno
 import json
 import re
 import secrets
 import stat
 import time
+from tempfile import NamedTemporaryFile
 import uuid
 
 from ...backend import BackendUnavailable, ExternalGpuBusy, ThermalPaused, WorkflowRejected
 from .store import NativeJobStore
+from ...workflows.h3_omni.motion import WORKFLOW as MOTION, chains, files
 from ...task_status import TERMINAL
 from ...task_status.view import status_detail
 from ...workflows.video import RUN_DIRECTORY, slow_seconds
@@ -44,6 +47,10 @@ class Jobs:
         self.environment_timeout = environment_timeout
         self.thermal_timeout = thermal_timeout
         self.store = NativeJobStore(self.home)
+        self.motion = self.runners.get(MOTION)
+        if self.motion:
+            self.motion.store = self.store
+            chains.install(self.store)
 
     @staticmethod
     def _public(row):
@@ -52,7 +59,16 @@ class Jobs:
             item['error_code'] = row['error_code']
         if row['result'] is not None:
             item['result'] = json.loads(row['result'])
-        preparation = json.loads(row['payload']).get('preparation')
+        payload = json.loads(row['payload'])
+        if row['workflow'] == MOTION:
+            c = payload['continuation']
+            item['chain_id'] = c['chain_id']
+            if c['action'] == 'finalize':
+                item['segment_ids'] = c['segment_ids']
+            else:
+                item.update(segment_id=row['task_id'], parent_segment_id=c.get('parent_segment_id'),
+                            last_clip=c.get('last_clip', False))
+        preparation = payload.get('preparation')
         if preparation is not None:
             item.update({key: preparation[key] for key in ('requested_resolution', 'actual_resolution', 'warnings')})
             if preparation.get('resource_policy'):
@@ -95,13 +111,14 @@ class Jobs:
             return self._replay(row, fingerprint, runner, normalized, image_hashes)
 
         # Media inspection can run a subprocess. Allow other submissions and observations to use SQLite meanwhile.
+        local = workflow == MOTION and normalized['continuation']['action'] == 'finalize'
         task_id = str(uuid.uuid4())
         try:
-            with self.accepting(task_id):
+            with nullcontext() if local else self.accepting(task_id):
                 normalized, inputs = runner.prepare_submission(normalized, inputs)
                 runner.check_admission(normalized)
                 runner.validate_submission(normalized, inputs)
-                if self.environment is not None:
+                if not local and self.environment is not None:
                     self.environment.require_gpu_available()
                 with self.store.transaction(immediate=True) as db:
                     row = self._by_key(db, request_key)
@@ -113,8 +130,16 @@ class Jobs:
                     context.update(runner.status_context(normalized))
                     self.store.insert(db, task_id, request_key, fingerprint, workflow, runner.version,
                                       normalized, secrets.randbelow(2**31), inputs, context)
+                    if workflow == MOTION:
+                        chains.bind(db, task_id, normalized, runner.idle_seconds)
                     return self._public(self._task(db, task_id))
         except WorkflowRejected as exc:
+            if workflow == MOTION:
+                # A simultaneous replay may have closed the chain during preparation.
+                with self.store.transaction() as db:
+                    row = self._by_key(db, request_key)
+                if row:
+                    return self._replay(row, fingerprint, runner, normalized, image_hashes)
             raise JobError(400, exc.code, str(exc), details=exc.details) from exc
         except JobError:
             raise
@@ -138,6 +163,8 @@ class Jobs:
             db.execute('BEGIN')
             row = self._task(db, task_id)
             result = self._public(row)
+            if row['workflow'] == MOTION:
+                result.update(chains.info(db, result['chain_id']))
             snapshot = None
             if self.environment is not None and row['state'] not in TERMINAL:
                 snapshot = getattr(self.environment, 'status_snapshot', lambda: None)()
@@ -170,6 +197,20 @@ class Jobs:
             self.store.cancel(db, task_id)
             return self._public(self._task(db, task_id))
 
+    def download_pin(self, task_id):
+        # The Windows delete-on-close marker also disappears on process exit.
+        with self.store.transaction(immediate=True) as db:
+            row = self._task(db, task_id)
+            if row['state'] == 'expired':
+                raise JobError(409, 'result_expired', 'Video result has expired')
+            if row['workflow'] != MOTION or row['state'] != 'completed':
+                raise JobError(409, 'result_not_ready', 'The motion result is not ready')
+            path = files.output(self.home.parent, task_id, json.loads(row['payload'])['continuation'])
+            try:
+                return NamedTemporaryFile(dir=path.parent, prefix='.download-')
+            except OSError as exc:
+                raise JobError(409, 'result_unavailable', 'The motion result is unavailable') from exc
+
     def result_info(self, task_id):
         with self.store.transaction() as db:
             row = self._task(db, task_id)
@@ -178,8 +219,11 @@ class Jobs:
             if row['state'] != 'completed':
                 raise JobError(409, 'result_not_ready', 'The task result is not ready')
             runner = self.runners.get(row['workflow'])
-            path = (runner.result_path(task_id) if runner is not None
-                    else self.home.parent / RUN_DIRECTORY / task_id / 'result.mp4')
+            if row['workflow'] == MOTION:
+                path = files.output(self.home.parent, task_id, json.loads(row['payload'])['continuation'])
+            else:
+                path = (runner.result_path(task_id) if runner is not None
+                        else self.home.parent / RUN_DIRECTORY / task_id / 'result.mp4')
             metadata = json.loads(row['result'])
         try:
             info = path.lstat()
@@ -254,8 +298,9 @@ class Jobs:
                 result = runner.result(task_id, receipt)
             except ValueError:
                 self._update(task_id, 'failed', 'result_invalid')
-            except (OSError, RuntimeError, KeyError, TypeError):
-                self._update(task_id, 'collecting', 'output_unavailable', delay=5)
+            except (OSError, RuntimeError, KeyError, TypeError) as exc:
+                full = row['workflow'] == MOTION and isinstance(exc, OSError) and exc.errno == errno.ENOSPC
+                self._update(task_id, 'collecting', 'motion_storage_full' if full else 'output_unavailable', delay=5)
             else:
                 preparation = json.loads(row['payload']).get('preparation', {})
                 if preparation.get('resource_policy'):
@@ -270,6 +315,14 @@ class Jobs:
                          confirmed=receipt.get('observed_at'))
 
     def observe_next(self):
-        row = self.store.observing()
-        if row is not None:
-            self._observe(row)
+        local = self.motion and self.motion.local
+        row = self.store.observing(skip_local=bool(local and local.is_alive()))
+        if row is None:
+            return
+        if row['workflow'] == MOTION and json.loads(row['payload'])['continuation']['action'] == 'finalize':
+            if self.motion and row['version'] == self.motion.version:
+                self.motion.collect_final(row)
+            else:
+                self._update(row['task_id'], 'unknown', 'workflow_unavailable', delay=5)
+            return
+        self._observe(row)

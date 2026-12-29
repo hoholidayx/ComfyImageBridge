@@ -4,7 +4,7 @@
 
 正式服务读取独立 `config/windows.toml`。安装、启动和后端路径见 [Windows 部署](../windows/README.md)。模型映射见[模型和档位](#uni-模型和档位)。
 
-使用[七天保留策略](media-retention.md)的 Windows 实例由系统任务回收结果。0.34.1 中关闭内置维护后图片队列仍会按数量淘汰，部署时须同步调整 `retention.max_tasks`。下表的 100 条为未接入该策略时的默认值。
+使用[七天保留策略](media-retention.md)的 Windows 实例由系统任务回收结果。关闭内置维护后图片队列仍会按数量淘汰，部署时须同步调整 `retention.max_tasks`。下表的 100 条为未接入该策略时的默认值。
 
 Windows 的 [H3 Image 九图配置](../windows/h3-image.toml)单独启用 `minimax-h3-image`，允许最多 9 张参考图，单条编码路径上限 4,194,304，画布与全部编码合计上限 21,692,416 像素。通用配置仍默认关闭，未设置上限时沿用下表的双图预算。按[部署说明](../windows/README.md#minimax-h3-image-九图配置)合并并验收，保留原 `qwen_image` 设置。
 
@@ -89,6 +89,20 @@ chatr_backend = "90k"
 
 启用时，`LoraLoaderModelOnly` 用强度 `1.0` 加载 `VNCCS_QI2_PoseStudioV3.safetensors`，接在 fast 的 Turbo LoRA 或 quality 的主模型之后，再进入 `QwenImage21Cache`。Bridge 在提交前核对 ComfyUI 的 LoRA 选项，缺少文件或加载节点时抛出带 `pose_control_unavailable` 错误码的 SDK 异常。临时连接故障在直连 SDK 和 CLI 中按后端不可用报告。MCP 的队列任务会按原 ID 在派发等待时限内重试。[MCP 参数示例](mcp.md#用姿态参考深度图编辑)
 
+
+## H3 Motion Context
+
+Windows 可选的[连续镜头](h3-motion-context.md)，默认关闭。依赖 `omni.enabled = true`、`[[omni.image_resource_limits]]`、Motion Context v1.2.0 和可执行的 FFmpeg、ffprobe。下列两个绝对目录必须与本机 ComfyUI 和维护脚本使用的根目录一致。
+
+```toml
+[omni.motion]
+enabled = false
+output_dir = "E:/ComfyUI/output"
+models_dir = "E:/ComfyUI/models"
+idle_seconds = 604800
+```
+
+`idle_seconds` 为正整数，按新链创建时的配置生效。ffprobe 优先取 `video.ffprobe_path`，再取 `omni.ffprobe_path` 或 PATH。FFmpeg 默认与其同目录，也可填 `omni.motion.ffmpeg_path`。开关只影响可选续写入口，普通 Omni 及 DWD 配置不变。
 
 ## H3 普通视频帧数
 

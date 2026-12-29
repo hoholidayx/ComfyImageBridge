@@ -14,7 +14,23 @@ from .mcp import UUID_PATTERN, _Arguments
 from .mcp_slots import CallSlots
 
 
+class Continuation(_Arguments):
+    action: Literal['start', 'extend']
+    chain_id: str | None = Field(default=None, pattern=UUID_PATTERN)
+    parent_segment_id: str | None = Field(default=None, pattern=UUID_PATTERN)
+    last_clip: bool = Field(default=False, description='Extend only. Set true for the final candidate.')
+
+
+class FinalizeArguments(_Arguments):
+    request_id: str = Field(pattern=f'^{request_key_pattern.pattern}$')
+    chain_id: str = Field(pattern=UUID_PATTERN)
+    segment_ids: list[str] = Field(min_length=2, description='Full ordered path from the first segment through last_clip.')
+
+
 class SubmitArguments(_Arguments):
+    continuation: Continuation | None = Field(default=None, description=(
+        'Omni silent sequence only. Start with first_frame. Extend with chain_id and parent_segment_id, no frame guide. '
+        'Read actual frames after trimming. Omit for ordinary video.'))
     request_id: str = Field(pattern=f'^{request_key_pattern.pattern}$',
                             description='Unique key per clip across this Bridge. Prefer a UUID. Reuse only with identical inputs. Save the returned task_id separately.')
     model: str | None = None
@@ -70,11 +86,18 @@ def submission_schema(capabilities):
     else:
         fields['model']['default'] = capabilities['default_model']
 
+    motion = omni.get('continuation', {}).get('enabled')
+    if not motion:
+        del fields['continuation']
+        schema.pop('$defs', None)
+    else:
+        fields['duration']['description'] = 'Seconds per request, up to 10. Ordinary clips round up. Motion clips report trimmed duration.'
+        fields['frames']['description'] = 'Requested frames. For Motion check sampling_frames and trimmed frames.'
     if not any('max_frames' in model for model in models.values()):
         del fields['duration'], fields['frames']
     if not retake:
         del fields['mode'], fields['target_frames']
-    if 'references' not in modes:
+    if 'references' not in modes and not motion:
         if retake:
             fields['reference_images']['anyOf'][0]['maxItems'] = 1
             fields['reference_images']['description'] = 'Omni retake only. One base64 PNG subject or midpoint reference.'
@@ -109,6 +132,12 @@ def submission_payload(request, capabilities):
     def reject(field, message, code='invalid_request'):
         raise JobError(400, code, message, details={'field': field, 'model': model, 'submitted': False})
 
+    if 'continuation' in payload:
+        if model != OMNI_MODEL or not spec.get('continuation', {}).get('enabled'):
+            reject('continuation', 'Motion requires an enabled Omni continuation workflow.', 'input_mode_unavailable')
+        if 'generate_audio' in payload:
+            reject('generate_audio', 'Motion is silent. Omit generate_audio.')
+        return payload
     retake = 'mode' in payload or 'target_frames' in payload
     if retake and 'retake' not in spec['modes']:
         field = 'mode' if 'mode' in payload else 'target_frames'
@@ -163,6 +192,15 @@ def tools_for(jobs, worker_ready, structured):
         return structured({'task_id': task.task_id, **metadata, 'mime_type': 'video/mp4',
                            'download_path': f'/api/v1/jobs/{task.task_id}/result'})
 
+    async def finalize(_ctx, args):
+        request = FinalizeArguments.model_validate(args)
+        payload = {'continuation': {'action': 'finalize', 'chain_id': request.chain_id,
+                                    'segment_ids': request.segment_ids}}
+        if not worker_ready():
+            raise JobError(503, 'worker_unavailable', 'The Bridge worker is unavailable')
+        return structured(await asyncio.to_thread(jobs.submit, request.request_id,
+                                                    models.workflow(OMNI_MODEL, payload), payload))
+
     task_schema = TaskArguments.model_json_schema()
     ordinary = next(iter(capabilities['models'].values()))
     description = ('Submit one video. '
@@ -172,7 +210,7 @@ def tools_for(jobs, worker_ready, structured):
         description += ' On measured image routes omit resolution for ~480p. Custom sizes up to 921600 pixels per frame are allowed. Sources are retained. Per-image pixel and 600 s runtime warnings are advisory.'
     if all(spec['output_audio'] == 'generated' for spec in capabilities['models'].values()):
         description += ' Ordinary clips default to generated 32 kHz stereo audio.'
-    return {
+    tools = {
         'video_capabilities': (discover, 'Read enabled video models, defaults, input modes, sizes, timing estimates and audio policies.',
                                _Arguments.model_json_schema()),
         'video_submit': (submit, description, schema),
@@ -180,3 +218,9 @@ def tools_for(jobs, worker_ready, structured):
                                  'When completed call video_result.', task_schema),
         'video_result': (result, 'Return MP4 metadata and download_path. GET it directly from the Bridge base URL.', task_schema),
     }
+
+    if 'continuation' in schema['properties']:
+        tools['video_finalize'] = (finalize, 'Join a reviewed Motion path without rendering. '
+                                   'Success closes the chain. Use video_status and video_result.',
+                                   FinalizeArguments.model_json_schema())
+    return tools

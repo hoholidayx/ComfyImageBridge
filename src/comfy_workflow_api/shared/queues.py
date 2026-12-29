@@ -31,7 +31,12 @@ def native_queue(api, environment, *, retake=True):
             from ..workflows.h3_omni.retake import RetakeRunner
             retake_runner = RetakeRunner(api)
             runners.append(retake_runner)
-        models.append(OmniModel(guided, multiref, retake_runner))
+        motion = None
+        if api.settings['omni'].get('motion', {}).get('enabled'):
+            from ..workflows.h3_omni.motion.runner import MotionRunner
+            motion = MotionRunner(api)
+            runners.append(motion)
+        models.append(OmniModel(guided, multiref, retake_runner, motion))
     else:
         disabled[OMNI_MODEL] = 'H3 Omni is disabled in this deployment'
     if api.settings.get('h3_dwd', {}).get('enabled'):

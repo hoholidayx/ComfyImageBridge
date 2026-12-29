@@ -9,12 +9,17 @@ REFERENCE_FIELDS = ('reference_images', 'reference_videos', 'reference_audios')
 class OmniModel:
     model = OMNI_MODEL
 
-    def __init__(self, guided, multiref, retake):
+    def __init__(self, guided, multiref, retake, motion=None):
+        self.motion = motion
         self.guided = guided
         self.multiref = multiref if multiref is not None and multiref.enabled else None
         self.retake = retake if retake is not None and retake.profiles else None
 
     def select(self, payload):
+        if 'continuation' in payload:
+            if self.motion is None:
+                raise WorkflowRejected('input_mode_unavailable', 'Motion Context is not enabled')
+            return self.motion.workflow
         if 'mode' in payload or 'target_frames' in payload:
             if self.retake is None:
                 raise WorkflowRejected('input_mode_unavailable', 'H3 Omni retake is disabled on this Bridge')
@@ -33,6 +38,8 @@ class OmniModel:
         audio = 'generated' if self.guided.requires_audio({}) else 'generated_when_available'
         result = {'modes': modes, 'frames': frame_count, 'fps': 24, 'steps': 8, 'output_audio': audio,
                   'reference_audio_video': bool(self.multiref and self.multiref.av_references_enabled)}
+        result['continuation'] = (self.motion.capabilities() if self.motion else
+                                  {'enabled': False, 'reason': 'Motion Context is not configured'})
         if self.retake:
             modes['retake'] = self.retake.workflow
             result['retake_profiles'] = self.retake.profiles

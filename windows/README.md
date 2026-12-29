@@ -73,6 +73,14 @@ Windows Bridge 的派发线程默认每 15 秒检查一次。启用按需启动�
 
 可信局域网内只需 Bridge 地址。安装不再创建视频令牌。新版本忽略旧的 `[gateway.client_tokens]` 配置，回滚前请保留原配置和密钥文件。所有能访问 Bridge 的客户端共享视频任务列表、下载和排队取消权限。按 `GET /api/v1/video/capabilities` 查询目标机当前开放的模型和实测规格。
 
+## H3 Motion Context
+
+0.35.0 支持[连续镜头](../docs/h3-motion-context.md)。新装默认关闭。启用后可在同一个 Omni 模型下逐段续写，按父段重试，选择一条路径拼成静音 MP4。普通视频不传 `continuation`。
+
+启用前核对节点 v1.2.0 固定提交、与 Omni 共用的权重、输出目录、FFmpeg 与 ffprobe。先更新[单独安装的维护脚本](../docs/media-retention.md)并预览，再按[配置说明](../docs/configuration.md#h3-motion-context)在获准的空闲窗口启用。用 `video_capabilities` 和 `tools/list` 检查 `continuation`、`video_finalize`。节点检查在实际派发时执行，查询能力不会启动 ComfyUI。
+
+回滚先停止新续写，等候选和拼接任务结束，保存需继续的链、对应版本及配置。优先关闭 `omni.motion.enabled`，保留兼容任务库和维护脚本。旧程序不能恢复新链或按新路径取片。不要手工清空 `data/motion-chains`。
+
 ## H3 Omni 普通视频
 
 ### 0.32.0 自定义成片尺寸与高清渲染（本地候选，尚未上线）

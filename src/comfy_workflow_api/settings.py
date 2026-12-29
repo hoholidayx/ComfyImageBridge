@@ -94,6 +94,19 @@ def load_settings(root):
                                           or 'image_profiles' in omni or 'output_dimensions' in omni):
         raise ValueError('omni.image_resource_limits applies to Windows ordinary image-guided video')
     from .workflows.video.graph import max_output_side, parse_resolution
+    motion = omni.get('motion', {})
+    if not isinstance(motion, dict) or type(motion.get('enabled', False)) is not bool:
+        raise ValueError('omni.motion.enabled must be a boolean')
+    if motion.get('enabled'):
+        if host.requires_pci or not omni['enabled'] or not omni.get('image_resource_limits'):
+            raise ValueError('Motion requires Windows Omni with image_resource_limits')
+        for field in ('output_dir', 'models_dir'):
+            if not isinstance(motion.get(field), str) or not Path(motion[field]).is_absolute():
+                raise ValueError(f'omni.motion.{field} must be an absolute directory')
+        if 'ffmpeg_path' in motion and not isinstance(motion['ffmpeg_path'], str):
+            raise ValueError('omni.motion.ffmpeg_path must be a path')
+        if 'idle_seconds' in motion and (type(motion['idle_seconds']) is not int or motion['idle_seconds'] <= 0):
+            raise ValueError('omni.motion.idle_seconds must be a positive integer')
     image_profiles = omni.get('image_profiles', [])
     if not isinstance(image_profiles, list):
         raise ValueError('omni.image_profiles must be a list of verified resolutions and image counts')
