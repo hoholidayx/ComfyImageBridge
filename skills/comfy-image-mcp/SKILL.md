@@ -18,7 +18,7 @@ description: 用 ComfyImageBridge MCP 的 ChatR Omni、原版 Qwen Image 2.1 UNI
 | ChatR Omni 或未指定模型 | `chatr-omni`，未指定时可跟随服务端默认值。见[采样和参考图说明](references/qwen-uni.md)。 |
 | 明确要用深度图控制姿态 | 部署须使用 ChatR Omni v0.2，恰好两张参考图。由调用方显式传 `model: "chatr-omni"` 和 `pose_control: true`。[姿态深度图用法](references/qwen-uni.md#姿态参考深度图) |
 | 原版 Qwen UNI | `qwen-image-2.1`。见[采样和参考图说明](references/qwen-uni.md)。 |
-| 指定 MiniMax H3，或尝试复杂肢体关系和空间构图 | 显式传 `minimax-h3-image`。见 [H3 Image 的参考图预算、2K 画布与实测速度](references/h3-image.md)。 |
+| 指定 MiniMax H3、快速生成 2K 大图或尝试与 ChatR 不同的画风 | 显式传 `minimax-h3-image`。见 [H3 Image 的参考图预算、2K 画布与实测速度](references/h3-image.md)。 |
 
 ## 选择档位
 

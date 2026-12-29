@@ -16,7 +16,7 @@ Windows 原生最小部署放在 E 盘，复用同一套工作流并连接现有
 | `qwen-image-2.1`（原版 UNI） | Pruna 6 步 | 40 步，CFG 1（默认） |
 | `minimax-h3-image`（按实例启用） | 原生 6 步 | 同一套原生 6 步，建议省略档位 |
 
-H3 Image 支持文生图和有序多图编辑，可用于尝试复杂动作和空间构图。提示词按原图顺序引用 `<Picture 1>`、`<Picture 2>` 等。H3 拒绝 `pose_control: true`。模型启用状态和张数以实例工具说明为准。[Windows 九图配置](windows/h3-image.toml)已在 RX 7900 XTX 上验证。九图编辑优先用 `image_submit` 后台提交。
+H3 Image 支持文生图和有序多图编辑，适合快速生成 2K 大图，也可用于尝试与 ChatR 不同的画风。当前单边最多 2048 像素，4K 交付需另行放大。提示词按原图顺序引用 `<Picture 1>`、`<Picture 2>` 等。H3 拒绝 `pose_control: true`。模型启用状态和张数以实例工具说明为准。[Windows 九图配置](windows/h3-image.toml)已在 RX 7900 XTX 上验证。九图编辑优先用 `image_submit` 后台提交。
 
 ## 接入
 
