@@ -9,6 +9,12 @@ Bridge 用自己的 CPython 3.12 环境连接本机 ComfyUI，复用现有后端
 - Linux 与 Windows 都调用同一个 Python 包的 `shared.queues`、工作流编译器、版本化快照、SQLite 任务队列、HTTP/MCP 协议和结果验证。从仓库根运行 `git archive --format=zip -o bridge.zip HEAD src workflows examples tests/support pyproject.toml uv.lock windows`，解压到 app。Windows 发布包不含 Linux 部署目录。
 - Linux 运维脚本独立保留。Windows 不提供故障自动重启、热保护、硬件统计、休眠恢复、Breeze CPU TTS、原生 stdio、Omni 音视频参考或 retake。Windows 仍受系统和驱动本身的硬件保护。结果不会因请求中途失联而自动重新提交。
 
+## MiniMax H3 Image 九图配置
+
+0.34.0 已在 Windows 实测文生图和 1、2、4、8、9 图编辑。新装时按需启用。核对[三份现有权重和节点](../docs/h3-image-integration.md#3-权重与执行图)后，将 [h3-image.toml](h3-image.toml) 中的 `[h3_image]` 合入私有配置。已有同名节时替换该节，保留 `[qwen_image]` 及其 ChatR 版本。移除已停用的实验转发键 `route_chatr` 和 `pony_temp.route_chatr_t2i`。回滚时一起恢复原正式包及匹配的私有配置，保留任务库和结果。
+
+该配置允许 0–9 张有序 PNG，每张单路编码上限 4,194,304，所有视觉、VAE 编码和输出画布合计上限 21,692,416 像素。先核对 `tools/list`。仅在获准实机验收后，使用下方烟测命令的 `--model minimax-h3-image`，默认 1024×1024。省略 `--edit` 跑文生图，编辑时按顺序在 `--edit` 后列出 PNG 路径。用 `--size 1376x2048` 验证九张 256×256 小方图的预算边界。脚本核对实际模型、采样、种子、PNG 尺寸和摘要。见[实机矩阵](../docs/h3-image-integration.md#7-开发验收与回滚)中的显存、耗时、参考图顺序和混排记录。
+
 ## 后端目录与迁移
 
 保持现有自启策略。后端监听 `127.0.0.1:8188`，已有的 LAN 转发单独保留。确认两套 Bridge 队列及 ComfyUI 队列均为空，停止 Bridge，核对回环监听 PID、创建时间和命令再停后端。备份原任务 XML、启动脚本、YAML 和 TOML。同盘改名为 `E:\ComfyUI`，不移动其他盘内容或重装模型。

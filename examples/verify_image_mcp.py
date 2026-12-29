@@ -125,11 +125,15 @@ async def verify_job(connection, directory, request, *, label, size, wait_second
         require(image.size == dimensions, "Decoded PNG dimensions differ from the receipt")
         require(size is None or image.size == size, "Decoded PNG dimensions differ from the requested size")
         require(any(low != high for low, high in image.convert("RGB").getextrema()), "Decoded PNG is a solid color")
-    if request.get("images") and "seed" in request:
-        if request.get("model") == "minimax-h3-image":
-            require(metadata.get("seed_used") == request["seed"], "H3 edit changed the explicit seed")
-        else:
-            require(metadata.get("seed_used") not in (None, request["seed"]), "Edit reused the reference seed")
+    if request.get("model") == "minimax-h3-image":
+        require(metadata.get("model") == request["model"], "H3 Image returned a different model")
+        sampling = metadata.get("sampling_config", {})
+        require(sampling.get("preset") == "native" and sampling.get("steps") == 6
+                and sampling.get("seed") == metadata["seed_used"], "Unexpected H3 Image sampling receipt")
+        if "seed" in request:
+            require(metadata["seed_used"] == request["seed"], "H3 Image changed the explicit seed")
+    elif request.get("images") and "seed" in request:
+        require(metadata.get("seed_used") not in (None, request["seed"]), "Edit reused the reference seed")
     emit(case=label, task_id=task_id, sha256=metadata["sha256"], width=dimensions[0], height=dimensions[1],
          seconds=round(time.monotonic() - started, 2),
          reconnect=True, request_conflict=True, deduplicated_attachment=True)

@@ -18,11 +18,12 @@ description: 用 ComfyImageBridge MCP 的 ChatR Omni、原版 Qwen Image 2.1 UNI
 | ChatR Omni 或未指定模型 | `chatr-omni`，未指定时可跟随服务端默认值。见[采样和参考图说明](references/qwen-uni.md)。 |
 | 明确要用深度图控制姿态 | 部署须使用 ChatR Omni v0.2，恰好两张参考图。由调用方显式传 `model: "chatr-omni"` 和 `pose_control: true`。[姿态深度图用法](references/qwen-uni.md#姿态参考深度图) |
 | 原版 Qwen UNI | `qwen-image-2.1`。见[采样和参考图说明](references/qwen-uni.md)。 |
-| 用 MiniMax H3 生成或编辑静态图片 | 显式传 `minimax-h3-image`。见 [H3 Image 的参考图预算、2K 画布与实测速度](references/h3-image.md)。 |
+| 指定 MiniMax H3，或尝试复杂肢体关系和空间构图 | 显式传 `minimax-h3-image`。见 [H3 Image 的参考图预算、2K 画布与实测速度](references/h3-image.md)。 |
 
 ## 选择档位
 
-- ChatR 的 `fast` 为 8 步 Turbo，`quality` 为 35 步非加速。原版 UNI 的 `fast` 为 6 步，`quality` 为 40 步。省略档位时 ChatR 走 `fast`，H3 Image 走 `quality`。原版 UNI 的默认档位以当前部署的 `tools/list` 说明为准。
+- ChatR 的 `fast` 为 8 步 Turbo，`quality` 为 35 步非加速。原版 UNI 的 `fast` 为 6 步，`quality` 为 40 步。省略档位时 ChatR 走 `fast`。原版 UNI 的默认档位以当前部署的 `tools/list` 说明为准。
+- H3 Image 省略档位即可。两档都执行原生 6 步。查工具的 `images` 说明获取 H3 张数及像素预算，按原顺序使用 `<Picture 1>`、`<Picture 2>` 等。完成后看 `model` 和 `sampling_config`。
 - 重试保留原 ID、模型、参数和附件顺序。省略模型或档位均按服务默认值解析。改模型或改档位需要新任务。
 
 ## 准备与提交
@@ -35,7 +36,8 @@ description: 用 ComfyImageBridge MCP 的 ChatR Omni、原版 Qwen Image 2.1 UNI
 需要用已知深度图控制姿态时，先用 `tools/list` 确认工具公开了 `pose_control`，再显式传 `"pose_control": true`。Bridge 不识别深度图，普通编辑即使有两张或更多图也可以省略开关。
 
 - ChatR Omni v0.2 恰好两张参考图时，`fast` 和 `quality` 均支持 PoseStudio。深度图可放第 1 或第 2 张，按实际顺序在提示词中指明姿态和人物各取自哪张图。换序时同步更新编号并使用新任务 ID。
-- 三张或更多参考图会依序参与普通编辑，`pose_control: true` 会被忽略。即使深度图在第 2 或第 3 张，也按普通编辑说明结果。用户明确需要 PoseStudio 且提供了额外参考图时，说明当前只支持两张。
+- H3 Image 不支持 PoseStudio，传 `true` 会被拒绝。需要姿态控制时先确认 ChatR v0.2 双图条件，用户指定 H3 时不要擅自切换。
+- ChatR 和原版 UNI 的三张或更多参考图会依序参与普通编辑，`pose_control: true` 会被忽略。即使深度图在第 2 或第 3 张，也按普通编辑说明结果。用户明确需要 PoseStudio 且提供了额外参考图时，说明当前只支持两张。
 - 受理时看 `pose_control_supported`。完成后从 `image_status` 或 PNG 回执的 `structuredContent.pose_control_applied` 确认实际执行。为 `false` 时按 `pose_control_reason` 说明旁路原因。缺少执行字段时只能说明已请求，不能确认已启用。
 
 [图片编号示例与实测结论](references/qwen-uni.md#姿态参考深度图)

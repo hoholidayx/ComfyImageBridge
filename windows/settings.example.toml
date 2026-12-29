@@ -37,6 +37,7 @@ enabled = false
 # 按目标机实测填写 [[h3_dwd.resource_limits]] 的内部网格 resolution、seconds 和实际 frames（默认 124），用于估时，不限制成片尺寸。
 # [video] 下可选 ffprobe_path。省略时沿用已有的 omni.ffprobe_path。
 
+# 可选的 MiniMax H3 Image 九图配置见同目录 h3-image.toml。
 [qwen_image]
 default_model = "chatr-omni"
 # Internal workflow for chatr-omni only. Choose "90k" or "v0.2".

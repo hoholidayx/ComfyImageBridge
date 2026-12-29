@@ -107,11 +107,11 @@ stdio 输入每行是一条 UTF-8 JSON-RPC 消息，最大 48 MiB。超限会关
 | `image_result` | `task_id` | 一张 PNG 的 MCP `ImageContent`，结构化字段包括 `task_id`、`width`、`height`、`sha256` 和 `seed_used`。ChatR 和原版 UNI 任务还包括 `model` 和 `preset` |
 
 - `request_id` 是框架在调用前生成并保存的标准小写 UUID，同时也是返回的 `task_id`。重试须提交相同的模型和档位。省略参数始终按默认值解析。显式改模型、改档、修改提示词或改变参考图顺序会返回 `request_conflict`。
-- `image_submit` 和 `image_generate` 的 `model` 枚举列出已启用的模型，`default` 给出部署默认值。默认 `chatr-omni`，对应 ChatR Omni。指定 `qwen-image-2.1` 固定使用原版 UNI。`minimax-h3-image` 仍需单独启用并显式指定，默认 `quality`，两个档位均为 6 步。
+- `image_submit` 和 `image_generate` 的 `model` 枚举列出已启用的模型，`default` 给出部署默认值。默认 `chatr-omni`，对应 ChatR Omni。指定 `qwen-image-2.1` 固定使用原版 UNI。`minimax-h3-image` 仍需单独启用并显式指定，建议省略档位。兼容值 `quality`（缺省）和 `fast` 均运行原生 6 步。
 - `prompt` 最多 8000 字符。`preset` 只接受 `fast`、`quality`。ChatR 为 8 步 Turbo（默认）和 35 步无加速 CFG 5。原版为 6 步 Pruna 和 40 步无加速 CFG 1，省略档位时跟随部署的 `uni_default_preset`，缺省为 `quality`。`tools/list` 的 `preset` 说明显示当前默认档位。新任务可从 `status_detail.context` 和图片结果回执确认实际模型和档位。[模型和档位](configuration.md#uni-模型和档位)
 - `size=auto` 时，文生图使用 1024×1024，ChatR 编辑按首图比例生成约 1 MP、32 对齐的画布，原版 Qwen 编辑跟随首图经编码后的尺寸。H3 编辑跟随首图，长边上限 2048，宽高按 32 对齐。也支持 `宽x高`，每边为 64 至 2048 且为 32 的倍数，以及比例 `1:1`、`2:3`、`3:2`、`3:4`、`4:3`、`9:16`、`16:9`、`21:9`。
 - 省略 `images` 或传空数组即文生图。编辑接收有序的 PNG Base64 字符串。Qwen 上限 10 张。H3 默认上限 2 张，部署可按实测设至 16 张，实际张数和编码像素预算均须满足。每张最多 20 MiB、每边最多 8192 像素、面积最多 3200 万像素。Base64 解码后的 PNG 文件合计最多 32 MiB，HTTP 请求体上限 48 MiB。参考图由框架发送原始字节。Qwen 用 `<image1>`、`<image2>`，H3 用 `<Picture 1>`、`<Picture 2>` 指代相应位置。[H3 编码预算](#h3-image-参考图预算)
-- `pose_control` 是布尔开关，默认 `false`。传 `"pose_control": true` 表示调用方显式请求 PoseStudio V3。Bridge 不识别或校验哪张图是深度图，也不会根据图片张数开启开关。当前仅在 ChatR Omni v0.2 收到恰好两张参考图时生效，`fast` 和 `quality` 均可用。其他工作流或参考图数量会忽略 `true`，按普通工作流执行。用同一任务 ID 重试须保留原开关值，沿用受理时的后端。缺少节点或权重时，任务返回 `pose_control_unavailable`。[调用示例](#用姿态参考深度图编辑)
+- `pose_control` 是布尔开关，默认 `false`。传 `"pose_control": true` 表示调用方显式请求 PoseStudio V3。Bridge 不识别或校验哪张图是深度图，也不会根据图片张数开启开关。当前仅在 ChatR Omni v0.2 收到恰好两张参考图时生效，`fast` 和 `quality` 均可用。其他 ChatR 和原版 UNI 请求会忽略 `true`。H3 Image 明确拒绝 `true`，返回 `invalid_request` 和 `details.field=pose_control`，同 ID 重放也适用。用同一任务 ID 重试须保留原开关值，沿用受理时的后端。缺少节点或权重时，任务返回 `pose_control_unavailable`。[调用示例](#用姿态参考深度图编辑)
 - `seed` 和 `seed_used` 使用无符号 64 位整数的十进制字符串。H3 文生图和编辑都采用显式 seed，省略时在受理新任务时随机一次，重试或重连沿用已保存值。Qwen 文生图保留显式 seed，省略时默认 `0`。每个新 UNI 编辑由公共运行时强制选择随机 seed；合法显式 seed 仍会校验，但不会用于执行。MCP 继续通过 SHA-256 来源索引排除参考图的已知生成 seed。原请求 ID 的重放、状态和结果查询不会重抽 seed，`seed_used` 始终是实际执行值。
 
 任务状态为 `pending`、`submitting`、`queued`、`running`、`completed`、`failed`、`submission_uncertain` 或 `expired`。`completed` 时取图。提交应答丢失或已提交任务的后端状态无法查证时，进入 `submission_uncertain`，框架使用原任务 ID 续查。服务在 `wait_timeout` 窗口内自动查证，超时后保留待诊断状态并释放队列名额，框架可停止轮询。已结束任务按 `retention.max_tasks` 保留，过期任务的请求 ID 仍用于防止重提。
@@ -152,6 +152,14 @@ ComfyUI 已完成但取图暂时失败时，服务在 `wait_timeout` 内重试�
 换序时更新提示词中的图片编号并使用新的 `request_id`。如果要对比顺序的影响，可以显式指定相同的画布尺寸，避免 `size=auto` 随首图宽高比变化。编辑在公开入口会随机选 seed，实机验收通过重放 ComfyUI 执行图固定 seed，观察到主要姿态相近而画面细节有差异。[SDK 与 CLI 请求格式](configuration.md#posestudio-双参考编辑) · [位置实测](../windows/README.md#0240-posestudio-参考图位置实测)
 
 ### H3 Image 参考图预算
+
+显式指定 `model: "minimax-h3-image"`。两个提交工具的 `images.description` 给出实例张数、单路径和总预算。`images.maxItems` 是共用数组的上限。例如 Windows [九图配置](../windows/h3-image.toml)中该字段为 10，ChatR 和原版 UNI 可接收 10 张，H3 最多 9 张。九张 256×256 参考图配 1024×1024 实测 313.31 秒，配 1376×2048 实测 323.77 秒。按上传顺序从 `<Picture 1>` 编到 `<Picture 9>`，重复图也占槽。多图优先异步提交。[双图请求示例](h3-image-integration.md#沿用四个图片工具)
+
+`image_status.status_detail.context.preset` 记录请求档位。H3 的 `image_generate` 和 `image_result` 在 PNG 之外返回相同的结构化结果。核对 `model`、`width`、`height`、`sha256`、`task_id` 和 `seed_used`。新结果的 `sampling_config` 来自派发执行图，例如下方对象。`seed` 与 `seed_used` 都用十进制字符串，旧结果缺项时不补写。
+
+```json
+{"preset":"native","sampler_class":"KSampler","sampler_name":"euler","scheduler":"simple","steps":6,"cfg":1,"denoise":1,"use_lora":false,"seed":"42"}
+```
 
 每个槽位分别计算视觉和 VAE 编码尺寸。视觉将短边缩放到 1024，VAE 将短边限制在 1024–2048，两者均保持比例并将宽高按 32 对齐。即使上传一张 256×256 的 PNG，它仍占两份 1024×1024 的编码面积。原图很窄或多次上传同一文件也会消耗预算。超过张数、单路径或总像素上限时，服务在 GPU 派发前返回 `invalid_request`，错误信息列出超限项和配置值。
 

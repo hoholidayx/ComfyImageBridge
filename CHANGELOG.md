@@ -1,5 +1,11 @@
 # 变更记录
 
+## 0.34.0 · MiniMax H3 Image（2026-12-29）
+
+- 显式选择 `minimax-h3-image` 时，MCP 公布当前实例的张数和编码预算。SDK、批量提交及 MCP 在提交前拒绝 H3 的 `pose_control: true`。ChatR 默认路由不变。
+- 新 H3 结果在 `image_generate` 和 `image_result` 中返回执行图的 `sampling_config`，两个兼容档位共用原生 6 步。旧回执保持原样。
+- 增加 [Windows 九图配置](windows/h3-image.toml)和显式 H3 验收入口。九图 1024² 与 1376×2048 均通过 [Windows 实机验收](docs/h3-image-integration.md#7-开发验收与回滚)。
+
 ## 0.32.0 · Windows H3 自定义成片像素上限（候选）
 
 - Windows 普通视频默认按画幅生成约 480p 样片。Omni 和 DWD 都可自定义宽高，成片每帧最多 921,600 像素，例如 720×1280、960×960 或 1536×600。预设只作建议。成片短边达到 720 时，内部画布向上对齐 32 像素。

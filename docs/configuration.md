@@ -4,6 +4,8 @@
 
 正式服务读取独立 `config/windows.toml`。安装、启动和后端路径见 [Windows 部署](../windows/README.md)。模型映射见[模型和档位](#uni-模型和档位)。
 
+Windows 的 [H3 Image 九图配置](../windows/h3-image.toml)单独启用 `minimax-h3-image`，允许最多 9 张参考图，单条编码路径上限 4,194,304，画布与全部编码合计上限 21,692,416 像素。通用配置仍默认关闭，未设置上限时沿用下表的双图预算。按[部署说明](../windows/README.md#minimax-h3-image-九图配置)合并并验收，保留原 `qwen_image` 设置。
+
 ## Ubuntu
 
 Linux 部署保留完整仓库目录结构，包括配置、脚本、工作流和示例；推荐部署为 `~/workspace/comfy-workflow-api`。本项目当前面向源码 checkout + `uv sync --locked` 的运行方式；不要只复制 wheel 后丢弃配套文件。
@@ -52,7 +54,7 @@ ComfyUI 的 uv 环境与本模块 `.venv` 相互独立。管理脚本会检查�
 | `qwen-image-2.1` | `fast` | Pruna | 6 | 1 |
 | `qwen-image-2.1` | `quality` 或省略 | 关闭 | 40 | 1 |
 
-四种组合均使用原生 KSampler、simple、denoise 1，负向提示词固定为空。编辑接受 1–10 张有序 PNG。文生图保留 seed，编辑每次新任务独立抽取。SDK、CLI 和 MCP 均不接受自定义步数、CFG、加速 LoRA 开关或负向提示词。H3 Image 仍默认 quality，两档均为 6 步。
+四种组合均使用原生 KSampler、simple、denoise 1，负向提示词固定为空。编辑接受 1–10 张有序 PNG。文生图保留 seed，编辑每次新任务独立抽取。SDK、CLI 和 MCP 均不接受自定义步数、CFG、加速 LoRA 开关或负向提示词。H3 Image 单独选择，建议省略档位。请求层默认 `quality`，与 `fast` 共用原生 6 步。
 
 ### ChatR 后端切换
 
@@ -81,7 +83,7 @@ chatr_backend = "90k"
 
 调用方需要用已知的姿态深度图控制姿态时，在 SDK `qwen-image-2.1-edit` 的请求对象或 CLI `--request` JSON 中显式传 `"pose_control": true`。这个值表示请求启用 PoseStudio。Bridge 不识别图片是不是深度图，也不会根据图片张数开启开关。
 
-当前仅在 `v0.2` 的 `chatr-omni` 恰好收到两张参考图时启用，`fast` 和 `quality` 均可。在 `images` 中提供深度图和人物参考图的 PNG 路径，深度图可放第 1 或第 2 张。换序时更新提示词的图片编号。使用自动画布时，首图宽高比可能影响输出尺寸。普通 UNI 编辑可传 1–10 张参考图，省略开关或传 `false`。其他工作流或参考图数量会忽略 `true`，参考图仍按原顺序参与普通编辑。
+当前仅在 `v0.2` 的 `chatr-omni` 恰好收到两张参考图时启用，`fast` 和 `quality` 均可。在 `images` 中提供深度图和人物参考图的 PNG 路径，深度图可放第 1 或第 2 张。换序时更新提示词的图片编号。使用自动画布时，首图宽高比可能影响输出尺寸。普通 UNI 编辑可传 1–10 张参考图，省略开关或传 `false`。其他 ChatR 和原版 UNI 请求会忽略 `true`。H3 Image 收到 `true` 会在入队或上传前拒绝，返回 `invalid_request`。
 
 启用时，`LoraLoaderModelOnly` 用强度 `1.0` 加载 `VNCCS_QI2_PoseStudioV3.safetensors`，接在 fast 的 Turbo LoRA 或 quality 的主模型之后，再进入 `QwenImage21Cache`。Bridge 在提交前核对 ComfyUI 的 LoRA 选项，缺少文件或加载节点时抛出带 `pose_control_unavailable` 错误码的 SDK 异常。临时连接故障在直连 SDK 和 CLI 中按后端不可用报告。MCP 的队列任务会按原 ID 在派发等待时限内重试。[MCP 参数示例](mcp.md#用姿态参考深度图编辑)
 

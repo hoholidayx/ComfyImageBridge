@@ -1,4 +1,5 @@
 """Public image model IDs and sampling implementations shared by both protocols."""
+from ..backend import WorkflowRejected
 from ..platforms import host
 from . import h3_image
 from .h3_image import backend as h3
@@ -22,11 +23,18 @@ def seed_policy(workflow):
     return 'provided_or_random' if workflow == h3_image.MODEL else qwen_seeds.seed_policy(workflow)
 
 
+def validate_pose_control(workflow, pose_control):
+    if type(pose_control) is not bool:
+        raise WorkflowRejected('invalid_request', 'pose_control must be a boolean')
+    if pose_control and workflow == h3_image.MODEL:
+        raise WorkflowRejected('invalid_request', f'{workflow} does not support pose_control=true (PoseStudio).',
+                               details={'field': 'pose_control', 'model': workflow})
+
+
 def prepare_request(workflow, request, settings, *, choose_seed=True, exclusions=(), chatr_backend=None):
     request = request.copy()
     pose_control = request.pop('pose_control', False)
-    if type(pose_control) is not bool:
-        raise ValueError('pose_control must be a boolean')
+    validate_pose_control(workflow, pose_control)
     if workflow == h3_image.MODEL:
         return h3.prepare(request, settings['h3_image'], choose_seed=choose_seed)
     request = {'model': contract.default_model(settings), **request}

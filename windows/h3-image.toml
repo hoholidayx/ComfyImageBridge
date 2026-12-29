@@ -1,0 +1,6 @@
+# Windows 九图配置。部署时合并到私有配置，已有同名节时替换该节。
+[h3_image]
+enabled = true
+max_images = 9
+max_reference_pixels = 4194304
+max_total_pixels = 21692416

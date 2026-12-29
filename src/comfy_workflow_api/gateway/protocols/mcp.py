@@ -34,7 +34,7 @@ POSE_CONTROL_INSTRUCTION = (
     'Bridge does not detect depth maps or infer pose intent from the number of references.'
 )
 SERVER_INSTRUCTIONS = (
-    'Use image_generate to submit and wait for one image (ChatR Omni or original Qwen UNI) or edit in a single call. '
+    'Use image_generate to create or edit one image. Select ChatR Omni or original Qwen UNI with model. '
     'Use image_submit, image_status and image_result for background work or to resume after a wait timeout. '
     f'{POSE_CONTROL_INSTRUCTION} '
     'For images the host-generated request_id is also the task_id. Retry with the same ID and inputs. '
@@ -67,7 +67,7 @@ class _SubmitArguments(_Arguments):
     ))
     pose_control: bool = Field(default=False, examples=[True], description=(
         f'{POSE_CONTROL_INSTRUCTION} PoseStudio V3 runs only for ChatR Omni v0.2 edits with exactly two references '
-        'in fast or quality. Other workflows and reference counts ignore the flag. '
+        'in fast or quality. Other ChatR and Qwen requests ignore the flag. '
         'Omit or use false for regular edits. Keep the original value when retrying the same request ID. '
         'Check pose_control_applied on completion.'
     ))
@@ -209,12 +209,15 @@ def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None, nat
         ' PoseStudio V3 is available on ChatR Omni v0.2 with exactly two references in either preset.'
     )
     instructions = SERVER_INSTRUCTIONS
+    result_description = 'Retrieve the verified PNG for a completed image task.'
     if h3_image.MODEL in models:
-        limit = jobs.api.settings['h3_image']['max_images']
-        submit_description += (f' MiniMax H3 Image accepts up to {limit} references, '
-                               'subject to the encoded pixel budget. It uses 6 steps for both presets '
-                               'and <Picture 1>, <Picture 2> for edits.')
-        instructions += ' Select minimax-h3-image for MiniMax H3 still images.'
+        h3 = jobs.api.settings['h3_image']
+        limit = h3['max_images']
+        h3_pose = f' {h3_image.MODEL} rejects pose_control=true.'
+        submit_description += (f' MiniMax H3 Image accepts up to {limit} ordered references subject to its pixel budget. '
+                               'Use <Picture 1> for the first PNG. Both presets run 6 steps.' + h3_pose)
+        instructions += f' Select {h3_image.MODEL} explicitly for MiniMax H3 still images.' + h3_pose
+        result_description += ' H3 Image reports model, seed_used and the executed sampling_config.'
 
     def model_schema(arguments):
         schema = arguments.model_json_schema()
@@ -230,7 +233,13 @@ def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None, nat
         model.update(enum=list(models), default=models[0])
         if h3_image.MODEL in models:
             model['description'] += f' Choose {h3_image.MODEL} for MiniMax H3 still images.'
-            preset['description'] += f' H3 defaults to {h3_image.DEFAULT_PRESET}.'
+            preset['description'] += (' Omit for H3 Image. Both values run native Euler/simple, 6 steps, CFG 1, '
+                                      'denoise 1, no LoRA. The result reports sampling_config.')
+            schema['properties']['images']['description'] += (
+                f' H3 Image accepts 0–{limit} PNGs. Use <Picture N> in upload order, starting at 1. '
+                f'Each vision or VAE encoding may use up to {h3["max_reference_pixels"]} pixels. '
+                f'All encodings plus output must fit {h3["max_total_pixels"]} pixels.')
+            schema['properties']['pose_control']['description'] += h3_pose
             schema['properties']['seed']['description'] += ' H3 uses the supplied seed or selects one per task.'
         schema['properties']['images']['maxItems'] = jobs.max_images
         return schema
@@ -239,7 +248,7 @@ def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None, nat
         'image_submit': (submit, submit_description, model_schema(_SubmitArguments)),
         'image_status': (status, 'Read image phase, scoped queue/step counts, elapsed time, ETA ranges and next action.',
                          _TaskArguments.model_json_schema()),
-        'image_result': (result, 'Retrieve the verified PNG for a completed image task.',
+        'image_result': (result, result_description,
                          _TaskArguments.model_json_schema()),
         'image_generate': (generate, submit_description + ' Wait for the verified PNG or resume with the same task ID.',
                            model_schema(_GenerateArguments)),

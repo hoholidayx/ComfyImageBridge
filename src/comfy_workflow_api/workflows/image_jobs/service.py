@@ -21,7 +21,7 @@ from ...task_status.view import status_detail
 from .. import h3_image
 from ..h3_image.backend import H3ImageUnavailable
 from ..image_contract import SEED_BITS
-from ..image_models import enabled_models
+from ..image_models import enabled_models, validate_pose_control
 from ..qwen_uni import pose
 from ..qwen_uni.contract import CHATR, MAX_REFERENCES, chatr_backend, default_model, default_preset
 from .request import ImageJobError, canonical_task_id, normalize_request
@@ -116,12 +116,14 @@ class ImageJobs:
     def submit(self, request_id, prompt, preset=None, size='auto', seed=None, images=(), *, model=None, pose_control=False,
                idempotency_context=None):
         task_id = canonical_task_id(request_id)
-        if type(pose_control) is not bool:
-            raise ImageJobError('invalid_request', 'pose_control must be a boolean')
         images = tuple(images)
         if model is None:
             model = default_model(self.api.settings)
         payload = normalize_request(prompt, preset, size, seed, images, model, settings=self.api.settings)
+        try:
+            validate_pose_control(payload['workflow'], pose_control)
+        except WorkflowRejected as exc:
+            raise ImageJobError(exc.code, str(exc), field='pose_control') from exc
         fingerprint = _fingerprint(payload, idempotency_context)
         pose_fingerprint = (_fingerprint({**payload, 'pose_control': True}, idempotency_context)
                             if pose_control else fingerprint)
@@ -344,6 +346,9 @@ class ImageJobs:
                 if (image['width'], image['height']) != (canvas['width'], canvas['height']):
                     raise ValueError('H3 Image returned an unexpected PNG canvas')
                 result['model'] = h3_image.MODEL
+                # Use the dispatched graph, even when collecting after a restart or upgrade.
+                if sampling := receipt.get('sampling_config'):
+                    result['sampling_config'] = {**sampling, 'seed': str(sampling['seed'])}
             else:
                 result.update(model=receipt['request_used']['model'], preset=receipt['request_used']['preset'])
             feedback = _pose_feedback(job)

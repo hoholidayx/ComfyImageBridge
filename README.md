@@ -8,12 +8,15 @@ Bridge 使用独立 Python 3.12 环境和根目录 `uv.lock`。MCP 是可选依�
 
 Windows 原生最小部署放在 E 盘，复用同一套工作流并连接现有 ComfyUI；不安装第二套 GPU 环境。见 [Windows 安装、接口及实测](windows/README.md)。
 
-用 `model` 选权重，用 `preset` 选档位。文生图与编辑都支持下面四种组合。省略两项时默认使用 ChatR Omni 快速档。[模型和档位](docs/configuration.md#uni-模型和档位)
+用 `model` 选择图片模型。省略模型和档位时默认使用 ChatR Omni 快速档。ChatR 与原版 UNI 用 `preset` 选档位。[模型和档位](docs/configuration.md#uni-模型和档位)
 
 | 模型 | `fast` | `quality` |
 | --- | --- | --- |
 | `chatr-omni` | Turbo 8 步（默认） | 35 步，CFG 5 |
 | `qwen-image-2.1`（原版 UNI） | Pruna 6 步 | 40 步，CFG 1（默认） |
+| `minimax-h3-image`（按实例启用） | 原生 6 步 | 同一套原生 6 步，建议省略档位 |
+
+H3 Image 支持文生图和有序多图编辑，可用于尝试复杂动作和空间构图。提示词按原图顺序引用 `<Picture 1>`、`<Picture 2>` 等。H3 拒绝 `pose_control: true`。模型启用状态和张数以实例工具说明为准。[Windows 九图配置](windows/h3-image.toml)已在 RX 7900 XTX 上验证。九图编辑优先用 `image_submit` 后台提交。
 
 ## 接入
 
@@ -29,6 +32,7 @@ Windows 原生最小部署放在 E 盘，复用同一套工作流并连接现有
 
 ## 开发
 
+- [MiniMax H3 Image 独立接入与 Windows 九图验收](docs/h3-image-integration.md)
 - [Agent 直连 ComfyBridge 与 Pi 视频插件重构方案（设计稿）](docs/agent-media-refactor.md)
 - [二级目录与离线验证](docs/development.md)
 - [协议、工作流和主机运维的依赖关系](docs/architecture.md)

@@ -11,6 +11,7 @@ from pathlib import Path
 from support.fixtures import FakeComfyUI, PALETTE, ROBOT, ROOT, grayscale_png
 import shutil
 import tempfile
+import tomllib
 from threading import Event, current_thread
 import unittest
 from unittest.mock import Mock, patch
@@ -131,7 +132,7 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIs(pose_property['default'], False)
                 self.assertIn(pose_instruction, pose_property['description'])
                 self.assertIn(depth_instruction, pose_property['description'])
-                self.assertIn('Other workflows and reference counts ignore the flag.', pose_property['description'])
+                self.assertIn('Other ChatR and Qwen requests ignore the flag.', pose_property['description'])
             submit_schema = tools['image_submit'].input_schema
             self.assertNotIn('H3', json.dumps(submit_schema))
             self.assertIn('divisible by 32', submit_schema['properties']['size']['description'])
@@ -290,7 +291,7 @@ class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
         random.randbits.side_effect = (71, 72, 73)
 
         api = WorkflowAPI(root, client=backend)
-        api.settings['h3_image']['enabled'] = True
+        api.settings.update(tomllib.loads((ROOT / 'windows/h3-image.toml').read_text()))
         api.settings['poll_interval'] = 0
         api.settings['retention']['max_tasks'] = 1
         jobs = ImageJobs(api, readiness=lambda: True)
@@ -299,10 +300,31 @@ class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
         base = 'http://127.0.0.1:8787'
         common = {'model': H3_IMAGE, 'prompt': 'Draw a blue circle', 'size': '64x96'}
         text = {**common, 'preset': 'fast', 'request_id': str(uuid4())}
+        references = [grayscale_png(n, n) for n in range(32, 41)]
         edit = {**common, 'preset': 'fast', 'request_id': str(uuid4()),
-                'images': [base64.b64encode(png).decode('ascii') for png in (ROBOT, PALETTE)]}
+                'images': [base64.b64encode(png).decode('ascii') for png in references]}
         async with app.router.lifespan_context(app), AsyncClient(transport=ASGITransport(app), base_url=base) as http:
             async with Client(streamable_http_client(f'{base}/mcp', http_client=http)) as client:
+                tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+                self.assertIn(H3_IMAGE, client.instructions)
+                for name in ('image_submit', 'image_generate'):
+                    props = tools[name].input_schema['properties']
+                    self.assertEqual(props['model']['enum'], ['chatr-omni', 'qwen-image-2.1', H3_IMAGE])
+                    self.assertEqual(props['model']['default'], 'chatr-omni')
+                    self.assertEqual(props['images']['maxItems'], 10)
+                    self.assertIn('up to 9', tools[name].description)
+                    for detail in ('<Picture N>', '4194304', '21692416'):
+                        self.assertIn(detail, props['images']['description'])
+                    self.assertIn('6 steps', props['preset']['description'])
+                    self.assertIn('rejects pose_control=true', props['pose_control']['description'])
+                    pose = await client.call_tool(name, edit | {'pose_control': True})
+                    self.assertTrue(pose.is_error)
+                    self.assertEqual(pose.structured_content['error_code'], 'invalid_request')
+                    self.assertEqual(pose.structured_content['details']['field'], 'pose_control')
+                    self.assertIn(H3_IMAGE, pose.structured_content['message'])
+                excess = await client.call_tool('image_submit', edit | {'images': edit['images'] + edit['images'][:1]})
+                self.assertIn('10 references, limit 9', excess.structured_content['message'])
+                self.assertIsNone(jobs.store.find(edit['request_id']))
                 rejected = await client.call_tool('image_submit', text | {'preset': 'chatr'})
                 self.assertTrue(rejected.is_error)
                 self.assertEqual(rejected.structured_content['error_code'], 'invalid_request')
@@ -315,6 +337,10 @@ class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
                     expected = {'task_id': task_id, 'state': 'pending'}
                     initial = await client.call_tool('image_submit', submitted)
                     self.assertEqual(initial.structured_content, expected)
+                    status = await client.call_tool('image_status', {'task_id': task_id})
+                    context = status.structured_content['status_detail']['context']
+                    self.assertEqual(context['model'], H3_IMAGE)
+                    self.assertEqual(context['reference_count'], len(submitted.get('images', [])))
                     replay = await client.call_tool('image_submit', submitted)
                     self.assertEqual(replay.structured_content, expected)
 
@@ -337,6 +363,13 @@ class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(generated.is_error, generated.structured_content)
                     self.assertEqual(generated.structured_content['task_id'], task_id)
                     self.assertEqual(generated.structured_content['seed_used'], str(seed))
+                    self.assertEqual(generated.structured_content['model'], H3_IMAGE)
+                    self.assertEqual(generated.structured_content['sampling_config'], {
+                        'preset': 'native', 'sampler_class': 'KSampler', 'sampler_name': 'euler',
+                        'scheduler': 'simple', 'steps': 6, 'cfg': 1, 'denoise': 1, 'use_lora': False,
+                        'seed': str(seed)})
+                    fetched = await client.call_tool('image_result', {'task_id': task_id})
+                    self.assertEqual(fetched.structured_content, generated.structured_content)
                     self.assertEqual(base64.b64decode(generated.content[0].data), response_png)
                     self.assertFalse(jobs.dispatch_next())
                     self.assertEqual(len(backend.posts), executions)
@@ -354,7 +387,7 @@ class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(fresh.structured_content['state'], 'pending')
                 saved = json.loads(jobs.store.next_job(pending=True)['request'])
                 self.assertEqual((saved['preset'], saved['seed']), ('quality', '73'))
-                self.assertEqual(backend.uploads, [ROBOT, PALETTE])
+                self.assertEqual(backend.uploads, references)
                 self.assertEqual(len(backend.posts), 2)
 
     async def test_qwen_models_dispatch_both_tiers_for_text_and_reference_images(self):

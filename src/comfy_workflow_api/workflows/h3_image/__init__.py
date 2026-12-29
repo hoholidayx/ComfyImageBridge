@@ -65,7 +65,8 @@ def check_budget(config, size, references):
     reference_pixels = 0
     for index, (w, h) in enumerate(references, 1):
         if not (0 < w <= MAX_IMAGE_SIDE and 0 < h <= MAX_IMAGE_SIDE and w * h <= MAX_IMAGE_PIXELS):
-            raise ValueError(f'H3 Image reference {index} exceeds the input dimensions limit')
+            raise ValueError(f'H3 Image reference {index} exceeds the input dimensions limit: {w}x{h}, '
+                             f'maximum side {MAX_IMAGE_SIDE}, maximum pixels {MAX_IMAGE_PIXELS}')
         vision = encoded_area(w, h, 1024)
         vae = encoded_area(w, h, 2048)
         if max(vision, vae) > config['max_reference_pixels']:
@@ -74,5 +75,6 @@ def check_budget(config, size, references):
     width, height = canvas(size, references)
     total = width * height + reference_pixels
     if total > config['max_total_pixels']:
-        raise ValueError(f"H3 Image canvas and encoded references total {total} pixels, limit {config['max_total_pixels']}")
+        raise ValueError(f"H3 Image canvas {width}x{height} and encoded references total {total} pixels, "
+                         f"limit {config['max_total_pixels']}")
     return {'mode': 'explicit', 'width': width, 'height': height}
