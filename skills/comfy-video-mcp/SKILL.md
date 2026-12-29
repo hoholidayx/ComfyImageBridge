@@ -1,6 +1,6 @@
 ---
 name: comfy-video-mcp
-description: 直接调用 ComfyBridge HTTP MCP，用 H3 Omni 或 DWD 将首帧、尾帧或参考图生成视频，选择时长、帧数、画幅、尺寸或静音，查询任务、恢复断线并下载 MP4。
+description: 通过 ComfyBridge HTTP MCP 用 H3 Omni 或 DWD 生成视频，选择参考图和引导帧，分段续拍、合片、查询任务或下载 MP4。
 ---
 
 # 直接生成 H3 视频
@@ -8,6 +8,10 @@ description: 直接调用 ComfyBridge HTTP MCP，用 H3 Omni 或 DWD 将首帧�
 局域网直连只需 Bridge 地址，无需密钥。宿主负责读文件、编码素材和下载成片。调用 `tools/list`，用 `video_capabilities` 传 `{}` 查询当前实例。旧版缺少此工具时由宿主调用同一 Bridge 的 `GET /api/v1/video/capabilities`。按返回的 `models`、`default_model` 和各模型 `modes` 选择。
 
 ## 选模型和素材
+
+日常有声短片优先用普通 Omni。只用首帧、尾帧或两者时，可选 DWD 快速试动作或生成静音单片。需要沿用同一镜头分段续拍或指定中间画面时，选下方的静音连续镜头。切换场景或机位时另起一镜。用户明确指定的模型和素材优先。
+
+“让这张图动起来”用 `first_frame` 保留开场构图。“用这个角色另拍”用 `reference_images`，让模型安排开场。只要求结尾姿势时可用 `last_frame`，若希望明显位移，建议再给不同的起始画面。
 
 | 用户意图 | `video_submit` 参数 |
 | --- | --- |
@@ -24,9 +28,11 @@ Windows 普通视频默认按画幅生成约 480p 样片。Omni 和 DWD 都可�
 
 ## 逐段续写同一镜头
 
-只在用户要连续镜头且 Omni 的 `continuation.enabled` 为真时使用。连续镜头只交付静音 MP4。普通视频省略 `continuation`。
+用户要分段续拍或用图片引导中间画面时，先确认 Omni 的 `continuation.enabled` 为真。连续镜头只交付静音 MP4。普通视频省略 `continuation`。
 
-1. 用 `video_submit` 传新 `request_id`、提示词、参考图或帧图和 `continuation: {"action":"start"}`。0.37.0 起无需首帧。能力表有 `continuation.keyframes` 时，可在每段顶层传 `keyframes: [{"frame":25,"image":"<Base64 PNG>"}]`。本段成片从第 1 帧计，每帧一张。保存 `chain_id`、`segment_id`、`task_id`。
+优先在动作转折点设关键帧。关键帧会引导主体的位置、大小和构图。固定机位只让主体横移时，保持背景不变、主体占画面的比例一致。要表现镜头推近或拉远，可让主体在相邻关键帧中逐渐变大或变小。审片时核对落点、大小和接缝。
+
+1. 用 `video_submit` 传新 `request_id`、提示词、参考图或帧图和 `continuation: {"action":"start"}`。0.37.0 起无需首帧。能力表有 `continuation.keyframes` 时，可在每段顶层传 `keyframes: [{"frame":25,"image":"<Base64 PNG>"}]`。本段成片从第 1 帧计，第 25 帧对应 1 秒。每帧一张，位置只在本段生效。保存 `chain_id`、`segment_id`、`task_id`。
 2. 用 `video_status` 和 `video_result` 取片审看。续写时换新请求号和提示词，传 `continuation: {"action":"extend","chain_id":"…","parent_segment_id":"…"}`。续拍省略首帧，画幅与参考图默认继承。若能力表有 `continuation.last_frame`，每段都可在顶层传 `last_frame` 引导本段结尾，能和参考图同用。要换候选就从同一父段另开新请求。断线重查原任务。
 3. 拍末段时在 `continuation` 里加 `last_clip: true`。确认选段后用 `video_finalize` 传新 `request_id`、`chain_id` 和从首段到末段的有序 `segment_ids`。成功后整链不能续写。用返回的任务号取成片，按实际帧数和时长汇报。
 
