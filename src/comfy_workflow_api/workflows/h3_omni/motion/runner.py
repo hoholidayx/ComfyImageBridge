@@ -69,8 +69,9 @@ class MotionRunner(OmniRunner):
             'timing': 'per segment, before context trim',
             'workflow': self.workflow,
             'node_check': self.verification,
-            'start': 'first_frame plus optional reference_images',
-            'extend': 'chain_id and parent_segment_id, inherited size and references, no frame guide',
+            'start': 'first_frame plus optional reference_images and last_frame',
+            'last_frame': 'optional on each segment; targets the last delivered frame after trim',
+            'extend': 'chain_id and parent_segment_id, inherit size, optionally replace references or add last_frame; omit first_frame',
             'finalize': 'video_finalize with the full ordered path ending in last_clip=true',
             'context_frames': CONTEXT,
             'geiru_drop_frames': DROP,
@@ -127,10 +128,10 @@ class MotionRunner(OmniRunner):
             if c['action'] == 'extend':
                 base, parent = self.parent(payload)
                 payload['resolution'] = parent['actual_resolution']
-                if not inputs:
+                if 'reference_png_0' not in inputs:
                     for i, ref in enumerate(files.references(base, parent)):
                         inputs[f'reference_png_{i}'] = ref.read_bytes()
-            elif len(inputs) == 1:
+            elif 'reference_png_0' not in inputs:
                 inputs['reference_png_0'] = inputs['first_png']
         except WorkflowRejected:
             raise
@@ -138,7 +139,7 @@ class MotionRunner(OmniRunner):
             raise WorkflowRejected(
                 'motion_dependency_invalid', 'Missing or invalid weights, segment or AV latent'
             ) from exc
-        count = len(inputs) - int('first_png' in inputs)
+        count = sum(slot.startswith('reference_png_') for slot in inputs)
         validate_references(payload['prompt'], count)
         payload['reference_count'] = count
         raw, delivered = graph.lengths(payload)

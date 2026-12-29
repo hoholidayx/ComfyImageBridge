@@ -238,7 +238,7 @@ uv run --project . --locked --extra mcp python examples/verify_image_mcp.py \
 
 ## 视频工具
 
-仅当 Omni 的 `continuation.enabled` 为真时可用[静音连续镜头](h3-motion-context.md#发现与提交)。用 `video_submit` 开始或续写，逐段审片。用 `video_finalize` 传新 `request_id`、`chain_id` 和从首段到末段的有序 `segment_ids`。成功后整链关闭。普通片省略 `continuation`。
+仅当 Omni 的 `continuation.enabled` 为真时可用[静音连续镜头](h3-motion-context.md#发现与提交)。用 `video_submit` 开始或续写，逐段审片。能力表公布 `continuation.last_frame` 时，每段都可在顶层用 `last_frame` 指定结束画面，可与参考图同用。续段省略首帧，只有末段设 `continuation.last_clip=true`。用 `video_finalize` 传新 `request_id`、`chain_id` 和从首段到末段的有序 `segment_ids`。成功后整链关闭。普通片省略 `continuation`。
 
 视频工具使用 HTTP MCP。下载时将 `download_path` 拼到服务根地址，例如 `http://<Bridge-IP>:8787/api/v1/jobs/<task_id>/result`。Ubuntu stdio 继续提供图片和配音，视频可走原生 HTTP。
 

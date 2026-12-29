@@ -27,7 +27,7 @@ Windows 普通视频默认按画幅生成约 480p 样片。Omni 和 DWD 都可�
 只在用户要连续镜头且 Omni 的 `continuation.enabled` 为真时使用。连续镜头只交付静音 MP4。普通视频省略 `continuation`。
 
 1. 用 `video_submit` 传新 `request_id`、提示词、`first_frame` 和 `continuation: {"action":"start"}`。保存 `chain_id`、`segment_id`、`task_id`。
-2. 用 `video_status` 和 `video_result` 取片审看。续写时换新请求号和提示词，传 `continuation: {"action":"extend","chain_id":"…","parent_segment_id":"…"}`。不再传首尾帧。画幅与参考图默认继承。要换候选就从同一父段另开新请求。断线重查原任务。
+2. 用 `video_status` 和 `video_result` 取片审看。续写时换新请求号和提示词，传 `continuation: {"action":"extend","chain_id":"…","parent_segment_id":"…"}`。续拍省略首帧，画幅与参考图默认继承。若能力表有 `continuation.last_frame`，每段都可在顶层传 `last_frame` 引导本段结尾，能和参考图同用。要换候选就从同一父段另开新请求。断线重查原任务。
 3. 拍末段时在 `continuation` 里加 `last_clip: true`。确认选段后用 `video_finalize` 传新 `request_id`、`chain_id` 和从首段到末段的有序 `segment_ids`。成功后整链不能续写。用返回的任务号取成片，按实际帧数和时长汇报。
 
 ## 提交示例

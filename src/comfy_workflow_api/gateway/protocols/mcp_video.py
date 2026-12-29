@@ -29,8 +29,8 @@ class FinalizeArguments(_Arguments):
 
 class SubmitArguments(_Arguments):
     continuation: Continuation | None = Field(default=None, description=(
-        'Omni silent sequence only. Start with first_frame. Extend with chain_id and parent_segment_id, no frame guide. '
-        'Read actual frames after trimming. Omit for ordinary video.'))
+        'Omni silent sequence only. Start with first_frame. Extend with chain_id and parent_segment_id, omit first_frame. '
+        'Optional last_frame targets this segment’s last delivered frame. Omit for ordinary video.'))
     request_id: str = Field(pattern=f'^{request_key_pattern.pattern}$',
                             description='Unique key per clip across this Bridge. Prefer a UUID. Reuse only with identical inputs. Save the returned task_id separately.')
     model: str | None = None

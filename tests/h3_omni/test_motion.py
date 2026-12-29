@@ -140,6 +140,13 @@ class MotionTests(unittest.TestCase):
         data = read_json(scope / 'graph.json')
         self.assertEqual('1100' in data, not follow)
         self.assertEqual('2001' in data, follow)
+        self.assertEqual('1101' in data, 'last_frame' in request)
+        if 'last_frame' in request:
+            guide = data['1101']['inputs']
+            self.assertEqual(guide['positive'], ['136' if follow else '1100', 0])
+            self.assertEqual(data['2000']['inputs']['conditioning'], ['1101', 0])
+            self.assertEqual(raw + guide['frame_idx'], item['frames'] - 1 + (22 if follow else 0))
+            self.assertEqual(payload['reference_count'], len(request.get('reference_images') or [None]))
         self.assertNotIn('121', data)
         self.assertEqual(data['125']['inputs']['latent_image'], ['2000', 2])
         self.assertEqual(data['126']['inputs']['conditioning'], ['2000', 0])
@@ -194,7 +201,7 @@ class MotionTests(unittest.TestCase):
                 self.assertEqual(raw % 17, 5)
                 self.assertGreater(frames, 0)
         for extra in (
-            {'last_frame': self.start['first_frame']},
+            {'last_frame': 'broken'},
             {'generate_audio': True},
             {'continuation': {'action': 'extend'}},
             {'continuation': {'action': 'start', 'last_clip': True}},
@@ -210,10 +217,13 @@ class MotionTests(unittest.TestCase):
         a = self.generate(self.start, 'root')
         self.restart()
         b = self.generate(self.extend(a))
-        b2 = self.generate(self.extend(a) | {'prompt': 'Retry'})
+        b2 = self.generate(self.extend(a) | {'prompt': 'Retry', 'last_frame': self.start['first_frame']})
         self.assertNotEqual(b['segment_id'], b2['segment_id'])
         c = self.generate(self.extend(b2))
-        d = self.generate(self.extend(c, True))
+        d = self.generate(
+            self.extend(c, True)
+            | dict(last_frame=self.start['first_frame'], reference_images=[self.start['first_frame']] * 2)
+        )
         for path in [(a, b, c, d), (a, b2, c), (a, c, d), (b2, c, d), (a, b, b, d)]:
             with self.assertRaises(JobError):
                 self.submit(self.final(*path))
@@ -364,7 +374,11 @@ class MotionTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'requires FFmpeg')
     def test_http_mcp_shared_ids(self):
-        a = self.generate(self.start, 'origin')
+        guided = self.start | {'last_frame': self.start['first_frame']}
+        a = self.generate(guided, 'origin')
+        with self.assertRaises(JobError) as conflict:
+            self.submit(self.start, 'origin')
+        self.assertEqual(conflict.exception.code, 'request_conflict')
         b = self.generate(self.extend(a, True))
         app = create_app(FakeImageJobs(), host='127.0.0.1', port=8787, native_jobs=self.jobs)
         base = 'http://127.0.0.1:8787'
@@ -378,10 +392,11 @@ class MotionTests(unittest.TestCase):
                 ):
                     spec = (await http.get('/api/v1/video/capabilities')).json()
                     self.assertEqual(spec['models']['minimax-h3-omni']['continuation']['workflow'], WORKFLOW)
+                    self.assertIn('last_frame', spec['models']['minimax-h3-omni']['continuation'])
                     replay = await client.call_tool(
                         'video_submit',
                         dict(
-                            self.start, request_id='origin', continuation={'action': 'start', 'last_clip': False}
+                            guided, request_id='origin', continuation={'action': 'start', 'last_clip': False}
                         ),
                     )
                     self.assertEqual(replay.structured_content['segment_id'], a['task_id'])

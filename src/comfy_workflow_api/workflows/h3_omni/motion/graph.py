@@ -3,7 +3,7 @@
 from ....storage import is_job_id
 from ...video.images import decode_pictures, max_source_bytes
 from ...video.timing import delivery_frames, render_frames, frame_start
-from ..inputs import output_intent, max_references
+from ..inputs import guide_fields, guide_images, output_intent, max_references
 from ..multiref import compile_graph
 from . import CONTEXT, DROP, NAMESPACE
 
@@ -31,7 +31,7 @@ def normalize(data):
         - {
             'prompt',
             'continuation',
-            'first_frame',
+            *guide_fields,
             'reference_images',
             'resolution',
             'aspect_ratio',
@@ -41,14 +41,13 @@ def normalize(data):
         or not isinstance(data.get('prompt'), str)
         or not 0 < len(data['prompt'].strip()) <= 8000
     ):
-        raise ValueError('Motion requires a prompt and accepts PNGs only. Omit audio, last_frame and retake.')
-    photos = {}
+        raise ValueError('Motion requires a prompt and accepts PNGs only. Omit audio and retake.')
+    photos = guide_images(data)
     if action == 'start':
         if c.get('last_clip') is False:
             c = {k: v for k, v in c.items() if k != 'last_clip'}
         if set(c) != {'action'} or 'first_frame' not in data:
             raise ValueError('Start with first_frame and continuation.action=start only')
-        photos['first_png'] = data['first_frame']
     elif action == 'extend':
         if (
             set(c) - {'action', 'chain_id', 'parent_segment_id', 'last_clip'}
@@ -73,11 +72,15 @@ def normalize(data):
     )
 
 
+def tail_drop(continuation):
+    return 0 if continuation.get('last_clip') else DROP
+
+
 def lengths(intent):
     c = intent['continuation']
     follow = c['action'] == 'extend'
     head = CONTEXT if follow else 0
-    tail = 0 if c.get('last_clip') else DROP
+    tail = tail_drop(c)
     # Follow-up clips lose the leading 5-frame grid offset as part of the 22-frame hold.
     requested = delivery_frames(intent) - (frame_start if follow else 0)
     # The next parent must contain the context after Geiru drop. The node also
@@ -96,12 +99,15 @@ def compile_motion(job, payload, paths):
         payload['prompt'],
         job['seed'],
         paths.get('first_png'),
-        None,
+        paths.get('last_png'),
         refs,
         resolution=payload['resolution'],
         length=prep['sampling_frames'],
         render_resolution=prep['render_resolution'],
     )
+    if 'last_png' in paths:
+        # AddGuide counts backwards from the raw sample, before MotionTrim removes the tail.
+        graph['1101']['inputs']['frame_idx'] = -1 - tail_drop(payload['continuation'])
     root = f'{NAMESPACE}/{task}'
     graph['92']['inputs']['filename_prefix'] = f'{root}/clip'
     video = graph['130']['inputs']
