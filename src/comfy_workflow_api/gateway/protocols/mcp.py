@@ -12,10 +12,10 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ...backend import ExternalGpuBusy
 from ...workflows import h3_image
-from ...workflows.image_contract import FAST, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, MAX_PROMPT_LENGTH, QUALITY, ImagePreset
+from ...workflows.image_contract import MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, MAX_PROMPT_LENGTH, ImagePreset
 from ...workflows.image_jobs import ACTIVE
 from ...workflows.image_jobs.request import ImageJobError, MAX_IMAGE_BYTES, MAX_IMAGE_TOTAL_BYTES, SIZE_HINT
-from ...workflows.qwen_uni.contract import CHATR, DEFAULT_MODEL, DEFAULT_PRESETS, MAX_REFERENCES, QWEN, SAMPLING
+from ...workflows.qwen_uni.contract import CHATR, DEFAULT_MODEL, DEFAULT_PRESETS, MAX_REFERENCES, QWEN
 from ...media_input import decode_pngs
 from ...workflows.tts.store import TTSError
 from ...version import VERSION
@@ -29,17 +29,10 @@ MAX_HTTP_BODY = 48 * 1024**2
 MAX_IMAGE_WAIT_SECONDS = 180
 UUID_PATTERN = r'^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
 _POLL_SECONDS = 0.5
-POSE_CONTROL_INSTRUCTION = (
-    'Set pose_control to true to explicitly request PoseStudio. '
-    'Bridge does not detect depth maps or infer pose intent from the number of references.'
-)
 SERVER_INSTRUCTIONS = (
-    'Use image_generate to create or edit one image. Select ChatR Omni or original Qwen UNI with model. '
-    'Use image_submit, image_status and image_result for background work or to resume after a wait timeout. '
-    f'{POSE_CONTROL_INSTRUCTION} '
-    'For images the host-generated request_id is also the task_id. Retry with the same ID and inputs. '
-    'Status tools include status_detail with measured phase progress, separate phase and result-ready ETA ranges, '
-    'observation freshness and a recommended next action. Use relevant facts when a user asks for progress.'
+    'Use image_generate for one PNG or image_submit for background work. '
+    'On timeout, use image_status with the original request_id as task_id. '
+    'When completed, call image_result. Reuse IDs only for identical retries.'
 )
 
 
@@ -47,29 +40,20 @@ class _Arguments(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
 
 
-def _describe_preset(model, preset, default):
-    default_label = ' (default)' if preset == default else ''
-    return f'{preset}{default_label} {SAMPLING[model][preset]["steps"]}'
-
-
 class _SubmitArguments(_Arguments):
     request_id: str = Field(pattern=UUID_PATTERN, description='Host-generated lowercase UUID. Also the image task_id.')
     prompt: str = Field(min_length=1, max_length=MAX_PROMPT_LENGTH)
-    model: str = Field(default=DEFAULT_MODEL, description=f'Choose {CHATR} for ChatR Omni or {QWEN} for original UNI.')
+    model: str = Field(default=DEFAULT_MODEL, description=f'{CHATR} for everyday use, {QWEN} for original Qwen UNI.')
     preset: ImagePreset = DEFAULT_PRESETS[DEFAULT_MODEL]
     size: str = Field(default='auto', max_length=16, description=SIZE_HINT)
     seed: str | None = Field(default=None, pattern=r'^[0-9]{1,20}$', examples=['42'],
                              description='Optional uint64 decimal string. Qwen edits select a fresh seed.')
     images: list[str] = Field(default_factory=list, max_length=h3_image.MAX_REFERENCES, description=(
-        'Ordered base64 PNGs supplied by the host. Ordinary edits can use any reference count allowed by the model. '
-        'When explicitly requesting depth-guided PoseStudio, supply a known pose depth map and a character reference. '
-        'Identify their roles in the prompt using <image1> and <image2>.'
+        f'For edits, send ordered base64 PNGs. ChatR/Qwen: up to {MAX_REFERENCES}, named <image1>, <image2> in the prompt.'
     ))
     pose_control: bool = Field(default=False, examples=[True], description=(
-        f'{POSE_CONTROL_INSTRUCTION} PoseStudio V3 runs only for ChatR Omni v0.2 edits with exactly two references '
-        'in fast or quality. Other ChatR and Qwen requests ignore the flag. '
-        'Omit or use false for regular edits. Keep the original value when retrying the same request ID. '
-        'Check pose_control_applied on completion.'
+        'Set true for depth-guided pose only. ChatR Omni v0.2 needs exactly two images: a depth map and a subject. '
+        'Name their roles in the prompt. No auto-detection. Omit for ordinary edits.'
     ))
 
 
@@ -203,54 +187,34 @@ def create_mcp_server(jobs, *, name, worker_ready, tts=None, tts_ready=None, nat
     models = jobs.models
     chatr_default = jobs.default_preset(CHATR)
     uni_default = jobs.default_preset(QWEN)
-    submit_description = (
-        f'Submit one image. Default model is {models[0]}. Use up to {MAX_REFERENCES} ordered PNGs for Qwen edits. '
-        f'{POSE_CONTROL_INSTRUCTION}'
-        ' PoseStudio V3 is available on ChatR Omni v0.2 with exactly two references in either preset.'
-    )
     instructions = SERVER_INSTRUCTIONS
-    result_description = 'Retrieve the verified PNG for a completed image task.'
-    if h3_image.MODEL in models:
-        h3 = jobs.api.settings['h3_image']
-        limit = h3['max_images']
-        h3_pose = f' {h3_image.MODEL} rejects pose_control=true.'
-        submit_description += (f' MiniMax H3 Image accepts up to {limit} ordered references subject to its pixel budget. '
-                               'Use <Picture 1> for the first PNG. Both presets run 6 steps.' + h3_pose)
-        instructions += f' Select {h3_image.MODEL} explicitly for MiniMax H3 still images.' + h3_pose
-        result_description += ' H3 Image reports model, seed_used and the executed sampling_config.'
 
     def model_schema(arguments):
         schema = arguments.model_json_schema()
-        # A single schema covers models with different defaults. Let the queue resolve omission.
-        preset = schema['properties']['preset']
+        fields = schema['properties']
+        # The queue resolves omitted presets per model.
+        preset = fields['preset']
         preset.pop('default', None)
         preset['description'] = (
-            f'ChatR {_describe_preset(CHATR, FAST, chatr_default)} steps, {_describe_preset(CHATR, QUALITY, chatr_default)}. '
-            f'Original UNI {_describe_preset(QWEN, FAST, uni_default)}, {_describe_preset(QWEN, QUALITY, uni_default)}. '
-            'Retry with the same model and preset.'
+            f'fast for speed, quality for detail. Defaults: ChatR {chatr_default}, Qwen UNI {uni_default}.'
         )
-        model = schema['properties']['model']
+        model = fields['model']
         model.update(enum=list(models), default=models[0])
+        fields['images']['maxItems'] = jobs.max_images
         if h3_image.MODEL in models:
-            model['description'] += f' Choose {h3_image.MODEL} for MiniMax H3 still images.'
-            preset['description'] += (' Omit for H3 Image. Both values run native Euler/simple, 6 steps, CFG 1, '
-                                      'denoise 1, no LoRA. The result reports sampling_config.')
-            schema['properties']['images']['description'] += (
-                f' H3 Image accepts 0–{limit} PNGs. Use <Picture N> in upload order, starting at 1. '
-                f'Each vision or VAE encoding may use up to {h3["max_reference_pixels"]} pixels. '
-                f'All encodings plus output must fit {h3["max_total_pixels"]} pixels.')
-            schema['properties']['pose_control']['description'] += h3_pose
-            schema['properties']['seed']['description'] += ' H3 uses the supplied seed or selects one per task.'
-        schema['properties']['images']['maxItems'] = jobs.max_images
+            limit = jobs.api.settings['h3_image']['max_images']
+            model['description'] += f' {h3_image.MODEL} for quick 2K images or a different style.'
+            preset['description'] += ' Omit for H3 Image.'
+            fields['images']['description'] += f' H3 Image: up to {limit}, named <Picture 1>, <Picture 2>.'
+            fields['pose_control']['description'] += ' H3 Image rejects true.'
         return schema
 
     tools = {
-        'image_submit': (submit, submit_description, model_schema(_SubmitArguments)),
-        'image_status': (status, 'Read image phase, scoped queue/step counts, elapsed time, ETA ranges and next action.',
+        'image_submit': (submit, 'Queue one image. Save task_id for image_status.', model_schema(_SubmitArguments)),
+        'image_status': (status, 'Check progress and follow status_detail.next_action.',
                          _TaskArguments.model_json_schema()),
-        'image_result': (result, result_description,
-                         _TaskArguments.model_json_schema()),
-        'image_generate': (generate, submit_description + ' Wait for the verified PNG or resume with the same task ID.',
+        'image_result': (result, 'Get the PNG after completion.', _TaskArguments.model_json_schema()),
+        'image_generate': (generate, 'Create or edit one image and wait for the PNG.',
                            model_schema(_GenerateArguments)),
     }
 

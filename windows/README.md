@@ -9,6 +9,10 @@ Bridge 用自己的 CPython 3.12 环境连接本机 ComfyUI，复用现有后端
 - Linux 与 Windows 都调用同一个 Python 包的 `shared.queues`、工作流编译器、版本化快照、SQLite 任务队列、HTTP/MCP 协议和结果验证。从仓库根运行 `git archive --format=zip -o bridge.zip HEAD src workflows examples tests/support pyproject.toml uv.lock windows`，解压到 app。Windows 发布包不含 Linux 部署目录。
 - Linux 运维脚本独立保留。Windows 不提供故障自动重启、热保护、硬件统计、休眠恢复、Breeze CPU TTS、原生 stdio、Omni 音视频参考或 retake。Windows 仍受系统和驱动本身的硬件保护。结果不会因请求中途失联而自动重新提交。
 
+## 0.34.1 图片工具说明
+
+图片 MCP 只列选模、提交与取图所需信息。用 `tools/list` 核对模型枚举、H3 图片上限和姿态开关。采样配置仍保留在结果中。由 0.34.0 升级时配置与工作流不变，队列空闲后仅重启 Bridge。
+
 ## MiniMax H3 Image 九图配置
 
 0.34.0 已在 Windows 实测文生图和 1、2、4、8、9 图编辑。新装时按需启用。核对[三份现有权重和节点](../docs/h3-image-integration.md#3-权重与执行图)后，将 [h3-image.toml](h3-image.toml) 中的 `[h3_image]` 合入私有配置。已有同名节时替换该节，保留 `[qwen_image]` 及其 ChatR 版本。移除已停用的实验转发键 `route_chatr` 和 `pony_temp.route_chatr_t2i`。回滚时一起恢复原正式包及匹配的私有配置，保留任务库和结果。

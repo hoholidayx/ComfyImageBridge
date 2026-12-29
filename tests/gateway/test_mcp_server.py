@@ -112,27 +112,21 @@ class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
         request_id = str(uuid4())
         references = (png_bytes('red'), png_bytes('blue'))
         async with self.client() as client:
-            self.assertIn('Qwen UNI', client.instructions or '')
+            self.assertIn('image_status', client.instructions or '')
             self.assertIn('image_generate', client.instructions or '')
             self.assertNotIn('video_submit', client.instructions or '')
-            pose_instruction = 'Set pose_control to true to explicitly request PoseStudio.'
-            depth_instruction = 'Bridge does not detect depth maps or infer pose intent from the number of references.'
-            self.assertIn(pose_instruction, client.instructions or '')
-            self.assertIn(depth_instruction, client.instructions or '')
             tools = {tool.name: tool for tool in (await client.list_tools()).tools}
             self.assertEqual(set(tools), {'image_submit', 'image_status', 'image_result', 'image_generate'})
             for name in ('image_submit', 'image_generate'):
                 tool = tools[name]
-                self.assertIn(pose_instruction, tool.description)
-                self.assertIn(depth_instruction, tool.description)
-                self.assertIn('ChatR Omni v0.2 with exactly two references', tool.description)
+                self.assertNotIn('pose_control', tool.description)
+                self.assertIn('Qwen UNI', tool.input_schema['properties']['model']['description'])
                 self.assertNotIn('pose_control', tool.input_schema['required'])
                 pose_property = tool.input_schema['properties']['pose_control']
                 self.assertEqual(pose_property['type'], 'boolean')
                 self.assertIs(pose_property['default'], False)
-                self.assertIn(pose_instruction, pose_property['description'])
-                self.assertIn(depth_instruction, pose_property['description'])
-                self.assertIn('Other ChatR and Qwen requests ignore the flag.', pose_property['description'])
+                for detail in ('Set true', 'depth map', 'ChatR Omni v0.2', 'exactly two', 'No auto-detection'):
+                    self.assertIn(detail, pose_property['description'])
             submit_schema = tools['image_submit'].input_schema
             self.assertNotIn('H3', json.dumps(submit_schema))
             self.assertIn('divisible by 32', submit_schema['properties']['size']['description'])
@@ -306,17 +300,18 @@ class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
         async with app.router.lifespan_context(app), AsyncClient(transport=ASGITransport(app), base_url=base) as http:
             async with Client(streamable_http_client(f'{base}/mcp', http_client=http)) as client:
                 tools = {tool.name: tool for tool in (await client.list_tools()).tools}
-                self.assertIn(H3_IMAGE, client.instructions)
+                self.assertNotIn(H3_IMAGE, client.instructions)
                 for name in ('image_submit', 'image_generate'):
                     props = tools[name].input_schema['properties']
                     self.assertEqual(props['model']['enum'], ['chatr-omni', 'qwen-image-2.1', H3_IMAGE])
                     self.assertEqual(props['model']['default'], 'chatr-omni')
                     self.assertEqual(props['images']['maxItems'], 10)
-                    self.assertIn('up to 9', tools[name].description)
-                    for detail in ('<Picture N>', '4194304', '21692416'):
-                        self.assertIn(detail, props['images']['description'])
-                    self.assertIn('6 steps', props['preset']['description'])
-                    self.assertIn('rejects pose_control=true', props['pose_control']['description'])
+                    self.assertIn('up to 9', props['images']['description'])
+                    self.assertIn('<Picture 1>', props['images']['description'])
+                    self.assertIn('2K', props['model']['description'])
+                    self.assertIn('Omit for H3 Image', props['preset']['description'])
+                    self.assertIn('H3 Image rejects true', props['pose_control']['description'])
+                    self.assertNotRegex(json.dumps(props), r'steps|CFG|Euler|VAE|LoRA|sampling_config')
                     pose = await client.call_tool(name, edit | {'pose_control': True})
                     self.assertTrue(pose.is_error)
                     self.assertEqual(pose.structured_content['error_code'], 'invalid_request')
@@ -416,7 +411,7 @@ class ManagedAppTests(unittest.IsolatedAsyncioTestCase):
                     if tool.name in ('image_submit', 'image_generate'):
                         properties = tool.input_schema['properties']
                         self.assertEqual(properties['model']['default'], 'qwen-image-2.1')
-                        self.assertIn('Original UNI fast (default) 6, quality 40.', properties['preset']['description'])
+                        self.assertIn('Qwen UNI fast.', properties['preset']['description'])
                 for variant, model, preset, steps, cfg in (
                         ('90k', 'chatr-omni', 'fast', 8, 1), ('90k', 'chatr-omni', 'quality', 35, 5),
                         ('v0.2', 'chatr-omni', 'fast', 8, 1), ('v0.2', 'chatr-omni', 'quality', 35, 5),
